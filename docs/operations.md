@@ -91,7 +91,7 @@ A running agent reads the policy file and a pinned trust root again on SIGHUP an
 | `cannot connect to <socket>` / `<socket> did not answer ...` | The runtime does not answer the CRI `Version` call within 5 s | Start the runtime, or set `runtime.containerd_socket` or `runtime.crio_socket` |
 | no runtime socket answers, or both | Neither or both runtimes run (D64) | Run one runtime, or point the keys at the right sockets |
 | `answers as "<name>", not <runtime>` | The socket belongs to the other runtime | Fix `[runtime]` |
-| `containerd <version> is older than 2.3.0` / `CRI-O <version> is older than 1.35.0` | The runtime is below the supported floor (D15, D63) | Upgrade it |
+| `<runtime> <version> is older than <floor>` | The runtime is below the oldest minor [`support.md`](support.md#runtimes) lists (D86, D266) | Upgrade it |
 | `reports the version "<text>", which is no release` | The version is not `major.minor.patch` | Report it: the agent cannot tell what it runs on |
 | `` `discard_unpacked_layers = true` `` | containerd deletes the layers it unpacked, so the node cannot serve them (D15) | Set it to `false` in `[plugins.'io.containerd.cri.v1.images']` (`[plugins.'io.containerd.grpc.v1.cri'.containerd]` in a config of version 2) |
 | `` `config_path` is not set `` | containerd reads no `hosts.toml`: `mirrors` is in use (D14) | Set `config_path = "/etc/containerd/certs.d"` under `[plugins.'io.containerd.cri.v1.images'.registry]`, and move `mirrors` to `hosts.toml` files |

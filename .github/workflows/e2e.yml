@@ -31,13 +31,13 @@ jobs:
       fail-fast: false
       matrix:
         leg:
-          - { runtime: containerd, version: "2.3", kubernetes: "1.37", newest: false }
-          - { runtime: containerd, version: "2.4", kubernetes: "1.37", newest: true }
+          - { runtime: containerd, version: "2.3", kubernetes: "1.38", newest: false }
+          - { runtime: containerd, version: "2.4", kubernetes: "1.38", newest: true }
+          - { runtime: containerd, version: "2.4", kubernetes: "1.37", newest: false }
           - { runtime: containerd, version: "2.4", kubernetes: "1.36", newest: false }
-          - { runtime: containerd, version: "2.4", kubernetes: "1.35", newest: false }
-          - { runtime: crio, version: "1.37", kubernetes: "1.37", newest: true }
+          - { runtime: crio, version: "1.38", kubernetes: "1.38", newest: true }
+          - { runtime: crio, version: "1.37", kubernetes: "1.37", newest: false }
           - { runtime: crio, version: "1.36", kubernetes: "1.36", newest: false }
-          - { runtime: crio, version: "1.35", kubernetes: "1.35", newest: false }
         platform:
           - os: ubuntu-26.04
             target: x86_64-unknown-linux-musl

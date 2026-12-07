@@ -4,9 +4,7 @@
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 kubeadmConfigPatches:
-  # kubelet client certificates live 10 minutes, so suites see a rotation within minutes (M0 spike 03, D16). kind
-  # v0.33.0 writes kubeadm v1beta3 below Kubernetes 1.36 (pkg/cluster/internal/kubeadm/config.go:677), where
-  # extraArgs is a map; a patch naming its apiVersion applies to that version only (pkg/internal/patch/resource.go:70).
+  # kubelet client certificates live 10 minutes, so suites see a rotation within minutes (M0 spike 03, D16).
   - |
     apiVersion: kubeadm.k8s.io/v1beta4
     kind: ClusterConfiguration
@@ -14,9 +12,3 @@ kubeadmConfigPatches:
       extraArgs:
         - name: cluster-signing-duration
           value: 10m
-  - |
-    apiVersion: kubeadm.k8s.io/v1beta3
-    kind: ClusterConfiguration
-    controllerManager:
-      extraArgs:
-        cluster-signing-duration: 10m

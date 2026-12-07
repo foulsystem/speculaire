@@ -331,9 +331,8 @@ fn readyz_is_503_until_the_gate_registers_and_build_info_names_the_runtime() {
         .and_then(|r| r.split_once(r#"",nri_version=""#))
         .unwrap_or_else(|| panic!("{named}"));
     assert_eq!(runtime_version.trim_start_matches('v'), release, "{named}");
-    // CRI-O 1.35 and 1.36 announce no NRI version, and NRI infers none from a version without a `v` (D64, D166).
-    let unknown =
-        runtime == Runtime::Crio && (release.starts_with("1.35.") || release.starts_with("1.36."));
+    // CRI-O 1.36 announces no NRI version, and NRI infers none from a version without a `v` (D64, D166).
+    let unknown = runtime == Runtime::Crio && release.starts_with("1.36.");
     assert_eq!(nri_version.is_empty(), unknown, "{named}");
     drop(held);
 }

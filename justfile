@@ -21,19 +21,19 @@ containerd_2_3 := "2.3.8"
 # renovate: datasource=github-releases depName=containerd/containerd
 containerd_2_4 := "2.4.3"
 # renovate: datasource=github-releases depName=cri-o/cri-o
-crio_1_35 := "1.35.13"
-# renovate: datasource=github-releases depName=cri-o/cri-o
 crio_1_36 := "1.36.10"
 # renovate: datasource=github-releases depName=cri-o/cri-o
 crio_1_37 := "1.37.5"
-# renovate: datasource=docker depName=docker.io/kindest/node
-node_1_35 := "v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0"
+# renovate: datasource=github-releases depName=cri-o/cri-o
+crio_1_38 := "1.38.0"
 # renovate: datasource=docker depName=docker.io/kindest/node
 node_1_36 := "v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed"
 # renovate: datasource=docker depName=docker.io/kindest/node
 node_1_37 := "v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
+# renovate: datasource=docker depName=docker.io/kindest/node
+node_1_38 := "v1.38.0-rc.1"
 # The Kubernetes minor of a containerd cluster when `just e2e` names none.
-kubernetes_newest := "1.37"
+kubernetes_newest := "1.38"
 # renovate: datasource=github-releases depName=kubernetes-sigs/kind
 kind_version := "0.33.0"
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
@@ -624,7 +624,7 @@ e2e runtime version kubernetes="": e2e-tools
         cargo run -p e2e --locked --quiet --bin catalog -- '{{ runtime }}' "$scrapes"
     fi
 
-# Build the node image and start the cluster, for debugging: just e2e-up containerd 2.4 1.35. The cluster has one
+# Build the node image and start the cluster, for debugging: just e2e-up containerd 2.4 1.36. The cluster has one
 # control plane and SPECULAIRE_E2E_WORKERS workers, 2 by default; the prewarm suite alone runs on more (D193).
 # SPECULAIRE_E2E_INSTALL=daemonset installs the chart, from the directory SPECULAIRE_CHART names or else at
 # `chart_rev`, instead of the unit (D208).
@@ -926,11 +926,11 @@ e2e-cluster runtime version kubernetes="":
     case '{{ runtime }} {{ version }}' in
         'containerd 2.3') release='{{ containerd_2_3 }}' ;;
         'containerd 2.4') release='{{ containerd_2_4 }}' ;;
-        'crio 1.35') release='{{ crio_1_35 }}' ;;
         'crio 1.36') release='{{ crio_1_36 }}' ;;
         'crio 1.37') release='{{ crio_1_37 }}' ;;
+        'crio 1.38') release='{{ crio_1_38 }}' ;;
         'containerd main' | 'crio main') release="${SPECULAIRE_E2E_COMMIT:?names the commit of main}" ;;
-        *) echo 'e2e: no {{ runtime }} {{ version }}: containerd 2.3, 2.4 or main, or crio 1.35, 1.36, 1.37 or main' >&2; exit 1 ;;
+        *) echo 'e2e: no {{ runtime }} {{ version }}: containerd 2.3, 2.4 or main, or crio 1.36, 1.37, 1.38 or main' >&2; exit 1 ;;
     esac
     kubernetes='{{ kubernetes }}'
     if [[ '{{ runtime }} {{ version }}' == 'crio 1.'* ]]; then
@@ -942,10 +942,10 @@ e2e-cluster runtime version kubernetes="":
     fi
     kubernetes="${kubernetes:-{{ kubernetes_newest }}}"
     case "$kubernetes" in
-        1.35) node='{{ node_1_35 }}' ;;
         1.36) node='{{ node_1_36 }}' ;;
         1.37) node='{{ node_1_37 }}' ;;
-        *) echo "e2e: no Kubernetes $kubernetes: 1.35, 1.36 or 1.37" >&2; exit 1 ;;
+        1.38) node='{{ node_1_38 }}' ;;
+        *) echo "e2e: no Kubernetes $kubernetes: 1.36, 1.37 or 1.38" >&2; exit 1 ;;
     esac
     leg="speculaire-{{ runtime }}{{ replace(version, ".", "") }}-k${kubernetes//./}"
     printf 'release=%s\nkubernetes=%s\nnode=%s\nfamily=%s\ninstall=%s\ncluster=%s\nscrapes=%s\n' "$release" \
