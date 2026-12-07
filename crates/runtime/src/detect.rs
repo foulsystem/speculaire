@@ -20,7 +20,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 pub enum Runtime {
     /// containerd, 2.3 and later (D15).
     Containerd,
-    /// CRI-O, 1.35 and later (D64).
+    /// CRI-O, from `crio::MINIMUM` (D64, D266).
     CriO,
 }
 
