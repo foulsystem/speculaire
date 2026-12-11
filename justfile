@@ -130,7 +130,8 @@ deny *checks:
     cargo deny check {{ checks }}
 
 # `e2e` runs only against a kind cluster, so it is left out; CI uploads the report of
-# `just cov --cobertura --output-path target/cobertura.xml` (D72).
+# `just cov --cobertura --output-path target/cobertura.xml` (D72). Under 80 % of lines, the ruleset's minimum, it fails
+# (D289).
 # Line coverage of the workspace's tests: a summary, and the report arguments ask for
 cov *report:
     #!/usr/bin/env bash
@@ -147,7 +148,7 @@ cov *report:
         export "CARGO_TARGET_$(tr 'a-z-' 'A-Z_' <<< "$host")_RUSTFLAGS=--remap-path-prefix=/usr/local/cargo=/usr/local/cargo"
     fi
     cargo llvm-cov nextest --no-report --workspace --exclude e2e --all-features --locked
-    cargo llvm-cov report --summary-only
+    cargo llvm-cov report --summary-only --fail-under-lines 80
     if [[ -n "{{ report }}" ]]; then
         cargo llvm-cov report {{ report }}
     fi

@@ -64,7 +64,8 @@ jobs:
       - run: just check
 
   # Line coverage, in the log and for the ruleset's `code_coverage` rule: pushes to main upload the baseline, pull
-  # requests the coverage it compares. The rule does not wait for an upload, so `required` needs this job (D72).
+  # requests the coverage it compares. The rule does not wait for an upload, so `required` needs this job (D72). Under
+  # 80 % of lines the job fails, the rule getting no report (D289).
   coverage:
     runs-on: ubuntu-26.04
     timeout-minutes: 30

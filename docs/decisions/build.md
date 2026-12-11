@@ -354,7 +354,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - In CI, PR #20's `deps (deny)` passes; a throwaway PR adding `bytesize` fails it on `just vet`, with the same message.
 - **Revisit when:** exemption renewals pass one a week, or the repository gains a write token for automation.
 
-## D72: Coverage gates through `required`, and nextest runs the tests (amends D27, D48)
+## D72: Coverage gates through `required`, and nextest runs the tests (amends D27, D48; amended by D289)
 
 - **Decision:**
   - `just cov` runs `cargo llvm-cov nextest` on the workspace without `e2e`, whose code runs only against a kind cluster. It prints a summary, and writes the report its arguments ask for. `rust-toolchain.toml` lists `llvm-tools`. `apps/speculaire/tests/agent.rs` counts the binary it starts.
@@ -1390,3 +1390,14 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - A heap profile needs a profiling allocator. mimalloc has none; jemalloc's would replace D46's allocator, and a counting `GlobalAlloc` wrapper needs `unsafe` and costs each allocation on the hot path (D107). Building mimalloc with `MI_STAT` changes D46's build. `just valgrind` profiles the heap of a local agent (D116).
 - **Cost:** the live heap stays unread, as mimalloc's release builds count no allocation (3.3.2 `include/mimalloc/types.h:81-86`); a glibc build, which runs only in tests and tools, has no allocator gauge.
 - **Revisit when:** an issue shows memory that neither gauge nor `just valgrind` explains, or mimalloc gains a sampling heap profile.
+
+## D289: The coverage job fails under 80 % of lines (amends D72)
+
+- **Decision:** `just cov` ends with `cargo llvm-cov report --summary-only --fail-under-lines 80`, so the `coverage` job, which `required` needs, fails when the workspace's tests, without `e2e`, cover less than 80 % of lines. `check` keeps its own nextest run.
+- **Because:**
+  - The upload gets a 404 (D72), so the ruleset's `code_coverage` rule blocks nothing, and the job ran every test a second time to check nothing: a pull request deleting tests passed.
+  - 80 % is the rule's own minimum (`docs/research/checkers.md`). The threshold is absolute: the rule's "drop at most 2" needs `main`'s baseline, which only the upload API keeps.
+  - `just check` stays the one local check (D48): a contributor runs it without llvm-tools, and `coverage` runs in a job of its own for `code-quality: write` (D72).
+- **Measured (2026-12-11):** `main` at b865efd, in the build image: 96.26 % of lines (35 288, 1 321 missed), 93.91 % of regions.
+- **Cost:** a pull request may still lower coverage by up to 16 points in one go; the job still repeats `check`'s tests.
+- **Revisit when:** the upload API accepts this repository's reports, and the rule gates each pull request against `main` (D72's revisit), or coverage falls within 2 points of 80 %.
