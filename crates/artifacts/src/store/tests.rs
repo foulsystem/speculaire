@@ -43,6 +43,22 @@ async fn a_blob_that_does_not_match_its_digest_is_refused_and_leaves_nothing() {
     );
 }
 
+/// A blob torn by a crash, or changed by hand: discovery fetches it again rather than verify reading it.
+#[tokio::test]
+async fn a_held_blob_that_no_longer_matches_its_digest_reads_as_absent_and_is_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let digest = digest_of(b"{}");
+    let store = Store::open(dir.path()).unwrap();
+    store.keep(&digest, b"{}").await.unwrap();
+    std::fs::write(store.path(&digest), b"{").unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let mut changes = store.changes.subscribe();
+    assert_eq!(store.read(&digest).await.unwrap(), None);
+    assert!(!store.contains(&digest));
+    assert_eq!(store.bytes(), 0);
+    assert_eq!(changes.try_recv().unwrap(), Change::Removed(digest));
+}
+
 #[tokio::test]
 async fn a_writer_dropped_before_its_commit_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
