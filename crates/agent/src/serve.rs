@@ -668,17 +668,15 @@ fn start_discovery(
         .with_context(|| format!("opening the artifact store {}", directory.display()))?;
     speculaire_artifacts::metrics::describe();
     let store = Arc::new(store);
-    let discovery = Arc::new(Discovery::new(
+    let (discovery, signatures) = discovery(
+        config,
         Arc::clone(&store),
         mirror.manifests(node),
         mirror.fetcher.clone(),
         registries,
-        config.mirror.address.get().get().to_string(),
-        Host::current(),
-        Limits::new(config.sbom.max_size.get()),
-    ));
+    );
+    let discovery = Arc::new(discovery);
     speculaire_verify::metrics::describe();
-    let signatures = Signatures::new(config.sbom.max_size.get());
     let engine = Engine::new(
         Arc::clone(&discovery),
         policies.clone(),
@@ -750,6 +748,28 @@ async fn linked_or_after(
     {
         info!("no reflector stream after {wait:?}: discovery starts without peers");
     }
+}
+
+/// Discovery into `store`, and the reader of what it finds, both bounded by `sbom.max_size` (D12, D150): the agent's
+/// and `speculaire verify`'s alike.
+pub(crate) fn discovery(
+    config: &Config,
+    store: Arc<Store>,
+    local: Arc<dyn speculaire_artifacts::Local>,
+    fetcher: Fetcher,
+    registries: Arc<dyn Registries>,
+) -> (Discovery, Signatures) {
+    let max_size = config.sbom.max_size.get().get();
+    let discovery = Discovery::new(
+        store,
+        local,
+        fetcher,
+        registries,
+        config.mirror.address.get().get().to_string(),
+        Host::current(),
+        Limits::new(max_size),
+    );
+    (discovery, Signatures::new(max_size))
 }
 
 /// The fetcher's live keys in `config`.

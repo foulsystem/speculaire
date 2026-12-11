@@ -116,7 +116,7 @@ impl Config {
                     stale_max: _,
                     cache,
                 },
-            sbom: Sbom { max_size: _ },
+            sbom: Sbom { max_size },
             artifacts:
                 Artifacts {
                     directory: artifact_directory,
@@ -223,6 +223,7 @@ impl Config {
             &running.verify.tuf_refresh,
         );
         keep(&mut kept, "verify.cache", cache, &running.verify.cache);
+        keep(&mut kept, "sbom.max_size", max_size, &running.sbom.max_size);
         keep(&mut kept, "mirror.address", mirror, &running.mirror.address);
         keep(
             &mut kept,
@@ -495,13 +496,13 @@ impl Default for Verify {
 #[serde(default)]
 pub struct Sbom {
     /// The largest SBOM the agent reads (D12).
-    pub max_size: ByteSize,
+    pub max_size: Restart<ByteSize>,
 }
 
 impl Default for Sbom {
     fn default() -> Self {
         Self {
-            max_size: ByteSize::mebibytes(64),
+            max_size: Restart(ByteSize::mebibytes(64)),
         }
     }
 }
@@ -1086,6 +1087,10 @@ mod tests {
         assert_eq!(new.metrics, running.metrics);
         assert_eq!(new.log.filter.as_str(), "debug");
         assert!(new.debug.pprof);
+        // Discovery and the signatures reader read it once, as they start.
+        let mut new = parse("[sbom]\nmax_size = \"1MiB\"\n").unwrap().0;
+        assert_eq!(new.keep_restart_keys(&running), ["sbom.max_size"]);
+        assert_eq!(new.sbom, running.sbom);
     }
 
     #[test]
