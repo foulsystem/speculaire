@@ -26,9 +26,11 @@ pub enum PushError {
 }
 
 /// Queues pushes for the agents streaming to this reflector, one stream at a time (D183).
+#[cfg(any(test, feature = "testing"))]
 #[derive(Clone, Debug, Default)]
-pub struct Pushes(Arc<Streams>);
+pub struct Pushes(pub(crate) Arc<Streams>);
 
+#[cfg(any(test, feature = "testing"))]
 impl Pushes {
     /// Queues a `Prewarm` of `image` for `node`'s stream, unless it waits already.
     ///
@@ -48,10 +50,6 @@ impl Pushes {
         let outbox = self.0.lock().outboxes.get(node).cloned();
         outbox.ok_or(PushError::NoStream)?.list(Arc::clone(list));
         Ok(())
-    }
-
-    pub(crate) fn streams(&self) -> &Arc<Streams> {
-        &self.0
     }
 }
 
@@ -112,7 +110,7 @@ impl Streams {
         zones
     }
 
-    /// Queues a `Prewarm` of `image` for `node`'s stream, as [`Pushes::prewarm`].
+    /// Queues a `Prewarm` of `image` for `node`'s stream, unless it waits already.
     pub(crate) fn prewarm(&self, node: &str, image: &Reference) -> Result<(), PushError> {
         let outbox = self.lock().outboxes.get(node).cloned();
         outbox.ok_or(PushError::NoStream)?.prewarm(image)
@@ -222,7 +220,7 @@ mod tests {
         let pushes = Pushes::default();
         let node: Arc<str> = Arc::from("a");
         assert_eq!(pushes.prewarm("a", &image(0)), Err(PushError::NoStream));
-        let outbox = pushes.streams().open(&node, None);
+        let outbox = pushes.0.open(&node, None);
         for n in 0..LIST_CAP {
             pushes.prewarm("a", &image(n)).unwrap();
         }
@@ -244,15 +242,15 @@ mod tests {
     fn a_later_stream_of_the_node_takes_its_pushes_over() {
         let pushes = Pushes::default();
         let node: Arc<str> = Arc::from("a");
-        let earlier = pushes.streams().open(&node, None);
-        let later = pushes.streams().open(&node, None);
+        let earlier = pushes.0.open(&node, None);
+        let later = pushes.0.open(&node, None);
         pushes.prewarm("a", &image(0)).unwrap();
         assert!(empty(&earlier.take()));
         // The earlier stream's end leaves the later one's outbox.
-        pushes.streams().close("a", &earlier);
+        pushes.0.close("a", &earlier);
         pushes.prewarm("a", &image(1)).unwrap();
         assert_eq!(later.take().images, [image(0), image(1)]);
-        pushes.streams().close("a", &later);
+        pushes.0.close("a", &later);
         assert_eq!(pushes.prewarm("a", &image(2)), Err(PushError::NoStream));
     }
 }

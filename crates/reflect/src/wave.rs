@@ -146,8 +146,6 @@ impl Waves {
 
     /// Moves each wave on at `now`, and returns the images to resolve, each with its last resolution.
     pub(crate) fn step(&mut self, now: Instant) -> Vec<(Image, Option<Resolution>)> {
-        let zones = self.streams.zones();
-        let streaming: HashSet<&str> = zones.values().flatten().map(|node| &**node).collect();
         let mut asks = Vec::new();
         for entry in &mut self.entries {
             if entry.due(now, self.plan.refresh) {
@@ -158,6 +156,18 @@ impl Waves {
                 entry.next = Next::Flight;
                 asks.push((entry.image.clone(), entry.resolution.clone()));
             }
+        }
+        // The streams are read only while a wave runs.
+        if !self
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.wave, Wave::Started { .. }))
+        {
+            return asks;
+        }
+        let zones = self.streams.zones();
+        let streaming: HashSet<&str> = zones.values().flatten().map(|node| &**node).collect();
+        for entry in &mut self.entries {
             entry.advance(
                 now,
                 &self.plan,
@@ -959,6 +969,12 @@ mod tests {
         ) -> Resolving<'a> {
             Box::pin(std::future::ready(Ok(self.0.clone())))
         }
+    }
+
+    #[test]
+    fn a_resolver_debugs_as_its_trait() {
+        let resolver: Arc<dyn Resolve> = Arc::new(Fixed(resolution(1, &[2])));
+        assert_eq!(format!("{resolver:?}"), "Resolve");
     }
 
     #[tokio::test(start_paused = true)]

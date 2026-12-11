@@ -2994,6 +2994,7 @@ dependencies = [
  "shuttle",
  "speculaire-oci",
  "speculaire-pki",
+ "speculaire-reflect",
  "tempfile",
  "thiserror",
  "tokio",

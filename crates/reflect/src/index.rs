@@ -189,17 +189,22 @@ impl Index {
     ) -> Result<(), Refused> {
         let mut inner = self.lock();
         let slot = inner.owned(stream)?;
-        let mut next = inner.agent(slot).digests.clone();
-        for key in removed {
-            if let Some(number) = inner.find(key) {
-                next.remove(number);
-            }
-        }
-        let fresh: HashSet<&Key> = added
+        // The limit is counted without a copy of the node's digests: the fit below is the one copy of a delta (D202).
+        let gone: HashSet<u32> = removed.iter().filter_map(|key| inner.find(key)).collect();
+        let added_numbers: HashSet<(&Key, Option<u32>)> =
+            added.iter().map(|key| (key, inner.find(key))).collect();
+        let digests = &inner.agent(slot).digests;
+        let gone_held = gone
             .iter()
-            .filter(|key| inner.find(key).is_none_or(|number| !next.contains(number)))
-            .collect();
-        if usize::try_from(next.len()).map_or(true, |held| held + fresh.len() > limit) {
+            .filter(|&&number| digests.contains(number))
+            .count();
+        let fresh = added_numbers
+            .iter()
+            .filter(|(_, number)| {
+                number.is_none_or(|number| gone.contains(&number) || !digests.contains(number))
+            })
+            .count();
+        if usize::try_from(digests.len()).map_or(true, |held| held - gone_held + fresh > limit) {
             return Err(Refused::Limit);
         }
         for key in removed {
@@ -687,6 +692,11 @@ mod tests {
             .unwrap();
         assert_eq!(index.held(), held(&[("a", &[2, 4]), ("b", &[3, 5])]));
         assert_eq!(index.apply(&b, &[digest(6)], &[], 2), Err(Refused::Limit));
+        // A held digest removed and added again counts as added.
+        assert_eq!(
+            index.apply(&b, &[digest(3), digest(6)], &[digest(3)], 2),
+            Err(Refused::Limit)
+        );
         assert_eq!(index.held(), held(&[("a", &[2, 4]), ("b", &[3, 5])]));
         index.leave(&a);
         assert_eq!(index.held(), held(&[("b", &[3, 5])]));

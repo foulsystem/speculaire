@@ -196,7 +196,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured:** `just bench-micro`, `speculaire-reflect`'s `seed`, 2 seeds among 10k nodes, on an Apple M5: median 459 µs (46 ns a node), one allocation of 48 B, the result.
 - **Revisit when:** the choice shows in a reflector's profile at a wave's start.
 
-## D183: A reflector queues what it pushes in one outbox per stream, which drops nothing (amends D105)
+## D183: A reflector queues what it pushes in one outbox per stream, which drops nothing (amends D105; amended by D285)
 
 - **Decision:**
   - **Outbox:** each `Announce` stream that takes pushes (D184) has one, from its `Hello` on: the latest `PrewarmList` and the images waiting for a `Prewarm`, in the order queued. A newer list replaces the waiting one, and an image queued again while it waits is kept once. With 64 images waiting (`push::LIST_CAP`), a 65th is refused to its caller with `PushError::Full`. Nothing in an outbox is ever dropped, so there is no drop metric.
@@ -492,3 +492,11 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured:** `load.yml` on this change, runs 48772239353 and 48775172336: every resync met on its first restart. x86 without zones drew a slow runner in the second, first fill 42.2 s, and resynced in 51.0 s; in run 48752877798, before, one with a first fill of 37.3 s took 70.4 then 70.8 s. The rest took 27.3 to 47.1 s. A resync's time past its first fill, the tail, averaged 7.7 s and at most 12.3 s over the eight resyncs, against 17.1 s and at most 33.1 s over the eight of runs 48641053808 and 48752877798.
 - **Cost:** while a reflector stays down, each agent tries it about every 5 s, not 30 s, and after 60 s logs a `warn` at each failure.
 - **Revisit when:** the reflector sheds load, which the agents then follow; or a resync of the `load` workflow's x86 job without zones misses 60 s again.
+
+## D285: A reflector's waves start with it, and only tests queue pushes by hand (amends D183)
+
+- **Decision:**
+  - `Settings::prewarm` holds the resolver and the plan's receiver; `Reflector::spawn` starts the waves with them. A reflector runs one set of waves for its life.
+  - `Pushes` and `Reflector::pushes` are behind the `testing` feature: in production the waves alone queue pushes.
+- **Because:** a second set of waves would leave the first's released images to every new stream, and no caller started one. A handle only tests call is API to keep for nothing.
+- **Revisit when:** a caller other than the waves pushes to agents.
