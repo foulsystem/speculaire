@@ -31,20 +31,6 @@ const KEY: &str = include_str!("data/test-key.pem");
 #[path = "oracle/crio.rs"]
 mod crio;
 
-fn oracle() -> Option<Oracle> {
-    match Oracle::from_env() {
-        Ok(Some(oracle)) => Some(oracle),
-        Ok(None) => {
-            eprintln!(
-                "skipped: {} is not set (`just oracle` sets it)",
-                speculaire_oracle_harness::ENV
-            );
-            None
-        }
-        Err(e) => panic!("{e}"),
-    }
-}
-
 /// Error messages differ between Go and Rust: only whether there is one is compared.
 fn normalise(value: &mut Value) {
     match value {
@@ -980,7 +966,9 @@ ca = "/etc/path/default"
 
 #[test]
 fn hosts_agree_with_containerd() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().expect("a temporary directory");
     let mut cases = hosts_cases(dir.path());
     // The seeds of the fuzz target: each is the `hosts.toml` of `docker.io`.
@@ -1812,7 +1800,9 @@ fn config_cases(root: &Path) -> Vec<(String, ConfigCase)> {
 
 #[test]
 fn config_agrees_with_containerd() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().expect("a temporary directory");
     let mut cases = config_cases(dir.path());
     for (n, text) in seeds_and_mutations("containerd_config", 400)

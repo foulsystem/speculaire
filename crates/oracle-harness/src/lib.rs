@@ -4,8 +4,8 @@
 //! oracle and the Rust port the same cases and requires the same answers.
 //!
 //! The tests find the binary through [`ENV`]: `just oracle` builds it and sets the variable. Without the variable
-//! [`Oracle::from_env`] returns `None`, and the test skips, as it does in `just check`; with the variable and no
-//! binary, it is an error, so a test cannot pass by skipping in the `oracle` job.
+//! [`Oracle::from_env_or_skip`] returns `None`, and the test skips, as it does in `just check`; with the variable and
+//! no binary, it panics, so a test cannot pass by skipping in the `oracle` job.
 //!
 //! `nri-runtime` is a session rather than a batch: [`Oracle::nri_runtime`] starts it, and [`nri::Runtime`] writes
 //! one command at a time and reads its answer.
@@ -31,9 +31,6 @@ const TIMEOUT: Duration = Duration::from_secs(300);
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// `SPECULAIRE_ORACLE` names a file that is not there.
-    #[error("{ENV} names {}, which does not exist", .0.display())]
-    Missing(PathBuf),
     /// The binary could not run, or its pipes failed.
     #[error("cannot run {}", path.display())]
     Run {
@@ -95,22 +92,26 @@ pub struct Oracle {
 }
 
 impl Oracle {
-    /// The binary [`ENV`] names, or `None` when the variable is unset.
+    /// The binary [`ENV`] names, or `None` when the variable is unset, after printing that the test skips.
     ///
-    /// # Errors
+    /// # Panics
     ///
     /// When the variable is set and names no file.
-    pub fn from_env() -> Result<Option<Self>, Error> {
+    #[must_use]
+    pub fn from_env_or_skip() -> Option<Self> {
         let Some(path) = std::env::var_os(ENV).map(PathBuf::from) else {
-            return Ok(None);
+            eprintln!("skipped: {ENV} is not set (`just oracle` sets it)");
+            return None;
         };
-        if !path.is_file() {
-            return Err(Error::Missing(path));
-        }
-        Ok(Some(Self {
+        assert!(
+            path.is_file(),
+            "{ENV} names {}, which does not exist",
+            path.display()
+        );
+        Some(Self {
             path,
             timeout: TIMEOUT,
-        }))
+        })
     }
 
     /// Runs `subcommand` on `cases`, and returns one answer per case, in order.
@@ -236,7 +237,7 @@ mod tests {
     #[test]
     fn the_variable_names_the_oracle_with_the_default_timeout() {
         // Only the `oracle` and `mutants` jobs set the variable (D79).
-        let oracle = Oracle::from_env().expect("the variable names a file, or is unset");
+        let oracle = Oracle::from_env_or_skip();
         let expected = std::env::var_os(ENV).map(|path| (PathBuf::from(path), TIMEOUT));
         assert_eq!(oracle.map(|o| (o.path, o.timeout)), expected);
     }
