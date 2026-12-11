@@ -6,13 +6,12 @@
 //! (D208): a stop labels the node out of the `DaemonSet`s, a restart deletes the pod, a kill or a reload signals the
 //! agent, and the logs are the pods'.
 
-use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use prost::Message as _;
+use speculaire_load::exposition::{Buckets, PROTOBUF};
 
 use crate::logs::{Entry, Log};
 use crate::registry::{docker, fail};
@@ -718,7 +717,7 @@ impl Cluster {
             "curl",
             "-sf",
             "-H",
-            "Accept: application/vnd.google.protobuf; proto=io.prometheus.client.MetricFamily; encoding=delimited",
+            &format!("Accept: {PROTOBUF}"),
             "http://127.0.0.1:7482/metrics",
         ]);
         let out = docker.output().map_err(|e| Failure {
@@ -767,163 +766,13 @@ impl Cluster {
         node: &str,
         name: &str,
         label: (&str, &str),
-    ) -> Result<Native, Failure> {
+    ) -> Result<Buckets, Failure> {
         let metrics = format!("the metrics of {node}");
         let exposition = self
             .exposition(node)?
             .ok_or_else(|| fail(&metrics, &"the agent does not answer"))?;
-        Native::decode(&exposition, name, Some(label)).map_err(|detail| fail(&metrics, &detail))
-    }
-}
-
-/// The names of the metric families in `exposition`, an agent's `/metrics` in the protobuf exposition.
-///
-/// # Errors
-///
-/// When `exposition` does not parse.
-pub fn families(mut exposition: &[u8]) -> Result<Vec<String>, String> {
-    let mut names = Vec::new();
-    while !exposition.is_empty() {
-        let family =
-            Family::decode_length_delimited(&mut exposition).map_err(|err| err.to_string())?;
-        names.push(family.name);
-    }
-    Ok(names)
-}
-
-/// A native histogram of non-negative samples: its count, and the count of each bucket by index (D34).
-#[derive(Clone, Debug, Default)]
-pub struct Native {
-    /// The samples.
-    pub count: u64,
-    /// The schema: the bucket of index `i` holds the samples above `2^((i - 1) / 2^schema)` up to `2^(i / 2^schema)`.
-    schema: Option<i32>,
-    /// The samples in the zero bucket.
-    zero: u64,
-    /// The samples of each positive bucket.
-    buckets: BTreeMap<i32, u64>,
-}
-
-impl Native {
-    /// The series of the native histogram `name` in `exposition`, an agent's `/metrics` in the protobuf exposition,
-    /// summed: those whose labels include `label`, or all of them without one. Empty when it has none.
-    ///
-    /// # Errors
-    ///
-    /// When `exposition` does not parse, or holds histograms of two schemas.
-    pub fn decode(
-        mut exposition: &[u8],
-        name: &str,
-        label: Option<(&str, &str)>,
-    ) -> Result<Self, String> {
-        let mut native = Self::default();
-        while !exposition.is_empty() {
-            let family =
-                Family::decode_length_delimited(&mut exposition).map_err(|err| err.to_string())?;
-            if family.name != name {
-                continue;
-            }
-            let histograms = family
-                .metric
-                .iter()
-                .filter(|metric| {
-                    label.is_none_or(|label| {
-                        metric
-                            .label
-                            .iter()
-                            .any(|pair| (pair.name.as_str(), pair.value.as_str()) == label)
-                    })
-                })
-                .filter_map(|metric| metric.histogram.as_ref());
-            for histogram in histograms {
-                native.add(histogram)?;
-            }
-        }
-        Ok(native)
-    }
-
-    /// The samples recorded after `before`, an earlier reading of the same histogram; `None` when `before` holds a
-    /// sample this does not, as when the agent restarted in between and its histograms started empty.
-    #[must_use]
-    pub fn since(&self, before: &Self) -> Option<Self> {
-        let Some(schema) = before.schema else {
-            return Some(self.clone());
-        };
-        if self.schema != Some(schema) {
-            return None;
-        }
-        let mut buckets = self.buckets.clone();
-        for (index, count) in &before.buckets {
-            let after = buckets.entry(*index).or_default();
-            *after = after.checked_sub(*count)?;
-        }
-        Some(Self {
-            count: self.count.checked_sub(before.count)?,
-            schema: self.schema,
-            zero: self.zero.checked_sub(before.zero)?,
-            buckets,
-        })
-    }
-
-    /// Adds the samples of `other`.
-    ///
-    /// # Errors
-    ///
-    /// When the two have different schemas.
-    pub fn merge(&mut self, other: &Self) -> Result<(), &'static str> {
-        let Some(schema) = other.schema else {
-            return Ok(());
-        };
-        if *self.schema.get_or_insert(schema) != schema {
-            return Err("histograms of two schemas");
-        }
-        self.count += other.count;
-        self.zero += other.zero;
-        for (index, count) in &other.buckets {
-            *self.buckets.entry(*index).or_default() += count;
-        }
-        Ok(())
-    }
-
-    /// Adds the buckets of `histogram`, whose spans give each first index after the previous span's end and whose
-    /// deltas give each count after the previous one.
-    fn add(&mut self, histogram: &Histogram) -> Result<(), &'static str> {
-        if *self.schema.get_or_insert(histogram.schema) != histogram.schema {
-            return Err("histograms of two schemas");
-        }
-        self.count += histogram.sample_count;
-        self.zero += histogram.zero_count;
-        let mut deltas = histogram.positive_delta.iter();
-        let (mut index, mut count) = (0_i32, 0_i64);
-        for span in &histogram.positive_span {
-            index += span.offset;
-            for _ in 0..span.length {
-                count += deltas.next().ok_or("fewer deltas than buckets")?;
-                let count = u64::try_from(count).map_err(|_| "a negative bucket count")?;
-                *self.buckets.entry(index).or_default() += count;
-                index += 1;
-            }
-        }
-        Ok(())
-    }
-
-    /// The upper bound of the bucket that holds the `percent`th percentile of the samples, in the samples' unit: no
-    /// sample of that rank is above it. 0 when the zero bucket holds it or there are no samples.
-    #[must_use]
-    pub fn percentile(&self, percent: u64) -> f64 {
-        let rank = (self.count * percent).div_ceil(100);
-        let mut seen = self.zero;
-        if seen >= rank {
-            return 0.0;
-        }
-        let base = 2_f64.powf(2_f64.powi(-self.schema.unwrap_or_default()));
-        for (index, count) in &self.buckets {
-            seen += count;
-            if seen >= rank {
-                return base.powi(*index);
-            }
-        }
-        f64::INFINITY
+        Buckets::parse(&exposition, name, Some(label))
+            .map_err(|detail| fail(&metrics, &format!("{detail:#}")))
     }
 }
 
@@ -980,57 +829,6 @@ fn rejections(addresses: &[IpAddr], port: Option<u16>) -> Vec<(&'static str, Str
             (tables, rule)
         })
         .collect()
-}
-
-/// What [`Cluster::histogram`] and [`families`] read of a `MetricFamily` of Prometheus' `metrics.proto`.
-#[derive(Clone, PartialEq, prost::Message)]
-struct Family {
-    #[prost(string, tag = "1")]
-    name: String,
-    #[prost(message, repeated, tag = "4")]
-    metric: Vec<Series>,
-}
-
-/// A `Metric`: its labels and its histogram.
-#[derive(Clone, PartialEq, prost::Message)]
-struct Series {
-    #[prost(message, repeated, tag = "1")]
-    label: Vec<LabelPair>,
-    #[prost(message, optional, tag = "7")]
-    histogram: Option<Histogram>,
-}
-
-/// A `LabelPair`.
-#[derive(Clone, PartialEq, prost::Message)]
-struct LabelPair {
-    #[prost(string, tag = "1")]
-    name: String,
-    #[prost(string, tag = "2")]
-    value: String,
-}
-
-/// A native `Histogram`: its count of samples, its zero bucket and its positive buckets.
-#[derive(Clone, PartialEq, prost::Message)]
-struct Histogram {
-    #[prost(uint64, tag = "1")]
-    sample_count: u64,
-    #[prost(sint32, tag = "5")]
-    schema: i32,
-    #[prost(uint64, tag = "7")]
-    zero_count: u64,
-    #[prost(message, repeated, tag = "12")]
-    positive_span: Vec<Span>,
-    #[prost(sint64, repeated, tag = "13")]
-    positive_delta: Vec<i64>,
-}
-
-/// A `BucketSpan`: `length` buckets from `offset` after the previous span's end, or from index 0 for the first.
-#[derive(Clone, PartialEq, prost::Message)]
-struct Span {
-    #[prost(sint32, tag = "1")]
-    offset: i32,
-    #[prost(uint32, tag = "2")]
-    length: u32,
 }
 
 /// `iptables` rules of a node, each with its command (`iptables` or `ip6tables`), deleted when this drops.
@@ -1208,133 +1006,6 @@ impl Metrics {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
-
-    use prost::Message as _;
-
-    use super::{Family, Histogram, LabelPair, Native, Series, Span};
-
-    #[test]
-    fn the_percentile_is_the_upper_bound_of_the_bucket_of_its_rank_across_spans_and_series() {
-        // Schema 0: the bucket of index i ends at 2^i. Buckets -1 and 0 hold 1 and 2 samples, then bucket 2 holds 3.
-        let histogram = Histogram {
-            sample_count: 7,
-            schema: 0,
-            zero_count: 1,
-            positive_span: vec![
-                Span {
-                    offset: -1,
-                    length: 2,
-                },
-                Span {
-                    offset: 1,
-                    length: 1,
-                },
-            ],
-            positive_delta: vec![1, 1, 1],
-        };
-        let mut native = Native::default();
-        native.add(&histogram).unwrap();
-        native.add(&histogram).unwrap();
-        assert_eq!(native.count, 14);
-        assert_eq!(native.percentile(10), 0.0);
-        assert_eq!(native.percentile(20), 0.5);
-        assert_eq!(native.percentile(50), 1.0);
-        assert_eq!(native.percentile(99), 4.0);
-        let other = Histogram {
-            schema: 3,
-            ..histogram
-        };
-        assert!(native.add(&other).is_err());
-    }
-
-    #[test]
-    fn the_samples_since_a_reading_are_the_difference_and_none_after_a_restart() {
-        // Schema 0: one sample in bucket 0, up to 1, then two more in bucket 2, up to 4.
-        let mut before = Native::default();
-        before
-            .add(&Histogram {
-                sample_count: 1,
-                schema: 0,
-                zero_count: 0,
-                positive_span: vec![Span {
-                    offset: 0,
-                    length: 1,
-                }],
-                positive_delta: vec![1],
-            })
-            .unwrap();
-        let mut after = Native::default();
-        after
-            .add(&Histogram {
-                sample_count: 3,
-                schema: 0,
-                zero_count: 0,
-                positive_span: vec![
-                    Span {
-                        offset: 0,
-                        length: 1,
-                    },
-                    Span {
-                        offset: 1,
-                        length: 1,
-                    },
-                ],
-                positive_delta: vec![1, 1],
-            })
-            .unwrap();
-        let since = after.since(&before).unwrap();
-        assert_eq!(since.count, 2);
-        assert_eq!(since.percentile(1), 4.0);
-        assert_eq!(after.since(&Native::default()).unwrap().count, 3);
-        assert!(before.since(&after).is_none());
-
-        let mut set = since.clone();
-        set.merge(&before).unwrap();
-        assert_eq!(set.count, 3);
-        assert_eq!(set.percentile(34), 4.0);
-        assert_eq!(set.percentile(33), 1.0);
-    }
-
-    #[test]
-    fn the_exposition_gives_the_sum_of_the_named_histogram_over_the_series_with_the_label() {
-        // One sample in bucket 0 per series: two series of `gate`, one of them labelled, and one of `other`.
-        let histogram = Histogram {
-            sample_count: 1,
-            schema: 0,
-            zero_count: 0,
-            positive_span: vec![Span {
-                offset: 0,
-                length: 1,
-            }],
-            positive_delta: vec![1],
-        };
-        let series = |label: Vec<LabelPair>| Series {
-            label,
-            histogram: Some(histogram.clone()),
-        };
-        let path = LabelPair {
-            name: "path".to_owned(),
-            value: "nri".to_owned(),
-        };
-        let mut exposition = Vec::new();
-        for family in [
-            Family {
-                name: "other".to_owned(),
-                metric: vec![series(Vec::new())],
-            },
-            Family {
-                name: "gate".to_owned(),
-                metric: vec![series(vec![path]), series(Vec::new())],
-            },
-        ] {
-            family.encode_length_delimited(&mut exposition).unwrap();
-        }
-        assert_eq!(Native::decode(&exposition, "gate", None).unwrap().count, 2);
-        let labelled = Native::decode(&exposition, "gate", Some(("path", "nri"))).unwrap();
-        assert_eq!(labelled.count, 1);
-        assert_eq!(Native::decode(&exposition, "none", None).unwrap().count, 0);
-        assert!(Native::decode(&exposition[1..], "gate", None).is_err());
-    }
 
     /// Every `.rs` file under `dir`.
     fn sources(dir: &Path, into: &mut Vec<PathBuf>) {

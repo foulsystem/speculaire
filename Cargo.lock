@@ -739,10 +739,10 @@ name = "e2e"
 version = "0.2.1"
 dependencies = [
  "jiff",
- "prost",
  "rcgen",
  "serde_json",
  "speculaire-artifacts",
+ "speculaire-load",
  "speculaire-oci",
  "speculaire-reflect",
  "speculaire-runtime",

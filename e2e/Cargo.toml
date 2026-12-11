@@ -11,14 +11,15 @@ publish.workspace = true
 [dependencies]
 # The times `crictl logs --timestamps` gives each line of an agent's pod (D208).
 jiff.workspace = true
-# The agent's metrics in the protobuf exposition, the only one with native histograms (D34).
-prost.workspace = true
 # The certificates of the Bearer registry that the relay suite pulls from.
 rcgen.workspace = true
-# The manifests the harness pushes to its upstreams, and zot'"'"'s access log.
+# The manifests the harness pushes to its upstreams, and zot's access log.
 serde_json.workspace = true
 # The recorded Sigstore fixtures (D141), read as discovery records them, and their signers.
 speculaire-artifacts = { workspace = true, features = ["testing"] }
+# The agent's metrics in the protobuf exposition, the only one with native histograms (D34), read as the load reads the
+# reflector's.
+speculaire-load.workspace = true
 
 [lints]
 workspace = true

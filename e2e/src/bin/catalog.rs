@@ -7,8 +7,8 @@
 use std::collections::BTreeSet;
 use std::process::ExitCode;
 
-use e2e::node::families;
 use e2e::{Runtime, catalog};
+use speculaire_load::exposition::families;
 
 fn main() -> ExitCode {
     match run(&std::env::args().skip(1).collect::<Vec<_>>()) {
@@ -40,7 +40,8 @@ fn run(args: &[String]) -> Result<Option<Vec<&'static str>>, String> {
         let path = entry.map_err(|err| format!("{dir}: {err}"))?.path();
         let exposition =
             std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()))?;
-        emitted.extend(families(&exposition).map_err(|err| format!("{}: {err}", path.display()))?);
+        emitted
+            .extend(families(&exposition).map_err(|err| format!("{}: {err:#}", path.display()))?);
         scrapes += 1;
     }
     let required: Vec<_> = catalog::rows()?

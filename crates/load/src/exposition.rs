@@ -1,4 +1,4 @@
-//! What the load reads of the reflector's `/metrics`: gauges from the text format, and native histograms from the
+//! What the load and the e2e suites read of a `/metrics`: gauges from the text format, and native histograms from the
 //! protobuf format (D34), whose quantiles the text format does not carry.
 
 use std::collections::BTreeMap;
@@ -8,11 +8,12 @@ use anyhow::{Context as _, ensure};
 use prost::Message as _;
 
 /// The `Accept` header that asks the exporter for the protobuf exposition.
-pub(crate) const PROTOBUF: &str =
+pub const PROTOBUF: &str =
     "application/vnd.google.protobuf; proto=io.prometheus.client.MetricFamily; encoding=delimited";
 
 /// The value of the gauge `name`, without labels, in a text exposition.
-pub(crate) fn gauge(text: &str, name: &str) -> Option<f64> {
+#[must_use]
+pub fn gauge(text: &str, name: &str) -> Option<f64> {
     text.lines().find_map(|line| {
         line.strip_prefix(name)?
             .strip_prefix(' ')?
@@ -22,9 +23,24 @@ pub(crate) fn gauge(text: &str, name: &str) -> Option<f64> {
     })
 }
 
+/// The names of the metric families in a protobuf exposition.
+///
+/// # Errors
+///
+/// When `exposition` does not parse.
+pub fn families(mut exposition: &[u8]) -> anyhow::Result<Vec<String>> {
+    let mut names = Vec::new();
+    while !exposition.is_empty() {
+        let family = Family::decode_length_delimited(&mut exposition)
+            .context("the protobuf exposition does not parse")?;
+        names.push(family.name);
+    }
+    Ok(names)
+}
+
 /// A native histogram's counts: its samples and buckets at one scrape (Prometheus' `metrics.proto`).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Buckets {
+pub struct Buckets {
     /// Every bucket's upper bound is `2^(key × 2^-schema)`.
     schema: i32,
     /// Samples at or under the zero threshold, which the exporter keeps under a microsecond.
@@ -34,20 +50,37 @@ pub(crate) struct Buckets {
 }
 
 impl Buckets {
-    /// The histogram without labels named `name` in a protobuf exposition; empty when it has no sample yet.
-    pub(crate) fn parse(mut exposition: &[u8], name: &str) -> anyhow::Result<Self> {
+    /// The series of the histogram `name` in a protobuf exposition, summed: those whose labels include `label`, or all
+    /// of them without one. Empty when it has none, or no sample yet.
+    ///
+    /// # Errors
+    ///
+    /// When `exposition` does not parse, or a series is not a native histogram.
+    pub fn parse(
+        mut exposition: &[u8],
+        name: &str,
+        label: Option<(&str, &str)>,
+    ) -> anyhow::Result<Self> {
+        let mut sum = Self::default();
         while !exposition.is_empty() {
             let family = Family::decode_length_delimited(&mut exposition)
                 .context("the protobuf exposition does not parse")?;
             if family.name != name {
                 continue;
             }
-            let Some(histogram) = family.metric.into_iter().find_map(|m| m.histogram) else {
-                break;
-            };
-            return Self::from_histogram(histogram);
+            for series in family.metric {
+                let labelled = label.is_none_or(|label| {
+                    series
+                        .label
+                        .iter()
+                        .any(|pair| (pair.name.as_str(), pair.value.as_str()) == label)
+                });
+                if let Some(histogram) = series.histogram.filter(|_| labelled) {
+                    sum.merge(&Self::from_histogram(histogram)?)?;
+                }
+            }
         }
-        Ok(Self::default())
+        Ok(sum)
     }
 
     fn from_histogram(histogram: Histogram) -> anyhow::Result<Self> {
@@ -81,34 +114,59 @@ impl Buckets {
         Ok(buckets)
     }
 
-    /// The samples recorded between `self` and the later `after`, at the coarser schema of the two.
-    pub(crate) fn since(&self, after: &Self) -> anyhow::Result<Self> {
-        let schema = self.schema.min(after.schema);
-        let (before, after) = (self.at(schema)?, after.at(schema)?);
-        let mut positive = BTreeMap::new();
-        for (key, count) in after.positive {
-            let earlier = before.positive.get(&key).copied().unwrap_or(0);
-            let new = count
-                .checked_sub(earlier)
-                .context("a bucket count went down: the reflector restarted between the scrapes")?;
-            if new > 0 {
-                positive.insert(key, new);
-            }
+    /// The samples recorded after `before`, an earlier scrape of the same histogram, at the coarser schema of the two.
+    ///
+    /// # Errors
+    ///
+    /// When a bucket holds fewer samples than in `before`, as when the process restarted in between and its histograms
+    /// started empty.
+    pub fn since(&self, before: &Self) -> anyhow::Result<Self> {
+        let schema = self.common(before);
+        let (mut after, before) = (self.at(schema)?, before.at(schema)?);
+        for (key, count) in before.positive {
+            let bucket = after.positive.entry(key).or_default();
+            *bucket = bucket
+                .checked_sub(count)
+                .context("a bucket count went down: the process restarted between the scrapes")?;
         }
-        Ok(Self {
-            schema,
-            zero: after.zero.checked_sub(before.zero).context(
-                "the zero bucket went down: the reflector restarted between the scrapes",
-            )?,
-            positive,
-        })
+        after.positive.retain(|_, count| *count > 0);
+        after.zero = after
+            .zero
+            .checked_sub(before.zero)
+            .context("the zero bucket went down: the process restarted between the scrapes")?;
+        Ok(after)
+    }
+
+    /// Adds the samples of `other`, at the coarser schema of the two.
+    ///
+    /// # Errors
+    ///
+    /// When the two schemas are too far apart to rescale.
+    pub fn merge(&mut self, other: &Self) -> anyhow::Result<()> {
+        let schema = self.common(other);
+        let other = other.at(schema)?;
+        *self = self.at(schema)?;
+        for (key, count) in other.positive {
+            *self.positive.entry(key).or_default() += count;
+        }
+        self.zero += other.zero;
+        Ok(())
+    }
+
+    /// The schema both fit: the coarser of the two, but a histogram without positive buckets fits any.
+    fn common(&self, other: &Self) -> i32 {
+        match (self.positive.is_empty(), other.positive.is_empty()) {
+            (true, _) => other.schema,
+            (false, true) => self.schema,
+            (false, false) => self.schema.min(other.schema),
+        }
     }
 
     /// The same counts in buckets of `schema`, no finer than this one's: a bucket `k` goes to `⌈k / 2^shift⌉`.
     fn at(&self, schema: i32) -> anyhow::Result<Self> {
         let shift = self.schema - schema;
         ensure!(
-            (0..31).contains(&shift),
+            self.positive.is_empty() || (0..31).contains(&shift),
             "cannot rescale schema {} to {schema}",
             self.schema
         );
@@ -127,13 +185,15 @@ impl Buckets {
     }
 
     /// How many samples.
-    pub(crate) fn count(&self) -> u64 {
+    #[must_use]
+    pub fn count(&self) -> u64 {
         self.zero + self.positive.values().sum::<u64>()
     }
 
     /// The upper bound of the bucket that holds the `q` quantile, in seconds: a value the quantile does not exceed.
     /// `None` without samples.
-    pub(crate) fn quantile(&self, q: f64) -> Option<Duration> {
+    #[must_use]
+    pub fn quantile(&self, q: f64) -> Option<Duration> {
         let total = self.count();
         if total == 0 {
             return None;
@@ -161,7 +221,7 @@ impl Buckets {
     }
 }
 
-/// What the load reads of a `MetricFamily`.
+/// What [`families`] and [`Buckets::parse`] read of a `MetricFamily`.
 #[derive(Clone, PartialEq, prost::Message)]
 struct Family {
     #[prost(string, tag = "1")]
@@ -170,14 +230,25 @@ struct Family {
     metric: Vec<Series>,
 }
 
-/// A `Metric`: only its histogram.
+/// A `Metric`: its labels and its histogram.
 #[derive(Clone, PartialEq, prost::Message)]
 struct Series {
+    #[prost(message, repeated, tag = "1")]
+    label: Vec<LabelPair>,
     #[prost(message, optional, tag = "7")]
     histogram: Option<Histogram>,
 }
 
-/// A native `Histogram`'s count, schema, zero bucket and positive buckets; the reflector records no negative duration.
+/// A `LabelPair`.
+#[derive(Clone, PartialEq, prost::Message)]
+struct LabelPair {
+    #[prost(string, tag = "1")]
+    name: String,
+    #[prost(string, tag = "2")]
+    value: String,
+}
+
+/// A native `Histogram`'s count, schema, zero bucket and positive buckets; no duration is negative.
 #[derive(Clone, PartialEq, prost::Message)]
 struct Histogram {
     #[prost(uint64, tag = "1")]
@@ -206,22 +277,48 @@ mod tests {
     use super::*;
 
     fn exposition(name: &str, histogram: Histogram) -> Vec<u8> {
+        labelled(name, vec![("", histogram)])
+    }
+
+    /// An exposition with a family `other`, then the family `name` of one series per `(path, histogram)`, labelled
+    /// `path` when it is not empty.
+    fn labelled(name: &str, series: Vec<(&str, Histogram)>) -> Vec<u8> {
         let mut bytes = Vec::new();
         Family {
             name: "other".into(),
-            metric: vec![Series { histogram: None }],
+            metric: vec![Series::default()],
         }
         .encode_length_delimited(&mut bytes)
         .unwrap();
         Family {
             name: name.into(),
-            metric: vec![Series {
-                histogram: Some(histogram),
-            }],
+            metric: series
+                .into_iter()
+                .map(|(path, histogram)| Series {
+                    label: Vec::from_iter((!path.is_empty()).then(|| LabelPair {
+                        name: "path".into(),
+                        value: path.into(),
+                    })),
+                    histogram: Some(histogram),
+                })
+                .collect(),
         }
         .encode_length_delimited(&mut bytes)
         .unwrap();
         bytes
+    }
+
+    /// A histogram of schema 0 with `count` samples in bucket `key`.
+    fn one_bucket(key: i32, count: u64) -> Histogram {
+        Histogram {
+            sample_count: count,
+            positive_span: vec![Span {
+                offset: key,
+                length: 1,
+            }],
+            positive_delta: vec![i64::try_from(count).unwrap()],
+            ..Histogram::default()
+        }
     }
 
     fn buckets(schema: i32, zero: u64, positive: &[(i32, u64)]) -> Buckets {
@@ -263,14 +360,40 @@ mod tests {
             },
         );
         assert_eq!(
-            Buckets::parse(&bytes, "h").unwrap(),
+            Buckets::parse(&bytes, "h", None).unwrap(),
             buckets(3, 2, &[(-5, 4), (-4, 3), (0, 6)])
         );
         assert_eq!(
-            Buckets::parse(&bytes, "absent").unwrap(),
+            Buckets::parse(&bytes, "absent", None).unwrap(),
             Buckets::default()
         );
-        assert!(Buckets::parse(&[0xff], "h").is_err());
+        assert!(Buckets::parse(&[0xff], "h", None).is_err());
+        assert_eq!(families(&bytes).unwrap(), ["other", "h"]);
+        assert!(families(&[0xff]).is_err());
+    }
+
+    #[test]
+    fn the_series_with_the_label_are_summed() {
+        let bytes = labelled(
+            "h",
+            vec![
+                ("nri", one_bucket(-3, 2)),
+                ("image_id", one_bucket(-1, 1)),
+                ("nri", one_bucket(-1, 4)),
+            ],
+        );
+        assert_eq!(
+            Buckets::parse(&bytes, "h", Some(("path", "nri"))).unwrap(),
+            buckets(0, 0, &[(-3, 2), (-1, 4)])
+        );
+        assert_eq!(
+            Buckets::parse(&bytes, "h", None).unwrap(),
+            buckets(0, 0, &[(-3, 2), (-1, 5)])
+        );
+        assert_eq!(
+            Buckets::parse(&bytes, "h", Some(("path", "none"))).unwrap(),
+            Buckets::default()
+        );
     }
 
     #[test]
@@ -279,7 +402,7 @@ mod tests {
             sample_count: 3,
             ..Histogram::default()
         };
-        assert!(Buckets::parse(&exposition("h", classic), "h").is_err());
+        assert!(Buckets::parse(&exposition("h", classic), "h", None).is_err());
     }
 
     #[test]
@@ -292,7 +415,7 @@ mod tests {
             positive_delta: vec![1],
             ..Histogram::default()
         };
-        assert!(Buckets::parse(&exposition("h", short), "h").is_err());
+        assert!(Buckets::parse(&exposition("h", short), "h", None).is_err());
         let negative = Histogram {
             positive_span: vec![Span {
                 offset: 0,
@@ -301,7 +424,7 @@ mod tests {
             positive_delta: vec![-1],
             ..Histogram::default()
         };
-        assert!(Buckets::parse(&exposition("h", negative), "h").is_err());
+        assert!(Buckets::parse(&exposition("h", negative), "h", None).is_err());
     }
 
     #[test]
@@ -309,11 +432,29 @@ mod tests {
         let before = buckets(3, 1, &[(1, 5), (2, 1)]);
         let after = buckets(3, 3, &[(1, 5), (2, 4), (7, 2)]);
         assert_eq!(
-            before.since(&after).unwrap(),
+            after.since(&before).unwrap(),
             buckets(3, 2, &[(2, 3), (7, 2)])
         );
-        assert!(after.since(&before).is_err());
-        assert!(buckets(3, 3, &[]).since(&buckets(3, 1, &[])).is_err());
+        assert!(before.since(&after).is_err());
+        assert!(buckets(3, 1, &[]).since(&buckets(3, 3, &[])).is_err());
+        // A bucket of the earlier scrape that the later one lacks: the process restarted.
+        assert!(
+            buckets(3, 0, &[(2, 1)])
+                .since(&buckets(3, 0, &[(1, 1)]))
+                .is_err()
+        );
+        // An empty earlier scrape, of any schema, takes nothing away.
+        assert_eq!(after.since(&Buckets::default()).unwrap(), after);
+    }
+
+    #[test]
+    fn merged_histograms_add_up_at_the_coarser_schema() {
+        let mut sum = Buckets::default();
+        sum.merge(&buckets(3, 1, &[(1, 1), (2, 1)])).unwrap();
+        assert_eq!(sum, buckets(3, 1, &[(1, 1), (2, 1)]));
+        sum.merge(&buckets(2, 2, &[(1, 3)])).unwrap();
+        assert_eq!(sum, buckets(2, 3, &[(1, 5)]));
+        assert!(sum.merge(&buckets(40, 0, &[(1, 1)])).is_err());
     }
 
     #[test]
@@ -322,10 +463,14 @@ mod tests {
         let before = buckets(3, 0, &[(-3, 1), (-2, 1), (1, 1), (2, 1)]);
         let after = buckets(2, 0, &[(-1, 3), (1, 2), (2, 1)]);
         assert_eq!(
-            before.since(&after).unwrap(),
+            after.since(&before).unwrap(),
             buckets(2, 0, &[(-1, 1), (2, 1)])
         );
-        assert!(buckets(40, 0, &[]).since(&buckets(3, 0, &[])).is_err());
+        assert!(
+            buckets(3, 0, &[(1, 1)])
+                .since(&buckets(40, 0, &[(1, 1)]))
+                .is_err()
+        );
     }
 
     #[test]

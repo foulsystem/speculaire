@@ -847,12 +847,16 @@ fn latency(worker: &Worker) -> &'static str {
         .cluster
         .histogram(&worker.node, "speculaire_gate_seconds", ("path", path))
         .unwrap();
-    let p99 = seconds.percentile(99);
+    let p99 = seconds.quantile(0.99);
     eprintln!(
-        "{}: speculaire_gate_seconds{{path=\"{path}\"}} p99 {p99} s over {} decisions",
-        worker.node, seconds.count
+        "{}: speculaire_gate_seconds{{path=\"{path}\"}} p99 {p99:?} over {} decisions",
+        worker.node,
+        seconds.count()
     );
-    assert!(seconds.count > 0 && p99 <= 0.15, "p99 {p99} s");
+    assert!(
+        p99.is_some_and(|p99| p99 <= Duration::from_millis(150)),
+        "p99 {p99:?}"
+    );
     path
 }
 
