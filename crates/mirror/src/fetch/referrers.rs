@@ -4,6 +4,8 @@
 //! A list is a hint: the caller fetches each manifest it names by digest, which checks it (D7), and keeps it only when
 //! the manifest itself says what it is about.
 
+use std::collections::HashSet;
+
 use futures_util::future::join_all;
 use http_body_util::{BodyExt as _, Limited};
 use speculaire_oci::manifest;
@@ -42,13 +44,13 @@ impl Fetcher {
                         .unwrap_or_default()
                 }
             });
-        let mut union: Vec<Descriptor> = Vec::new();
-        for descriptor in join_all(asked).await.into_iter().flatten() {
-            if !union.iter().any(|kept| kept.digest == descriptor.digest) {
-                union.push(descriptor);
-            }
-        }
-        union
+        let mut seen = HashSet::new();
+        join_all(asked)
+            .await
+            .into_iter()
+            .flatten()
+            .filter(|descriptor| seen.insert(descriptor.digest.clone()))
+            .collect()
     }
 }
 
