@@ -257,18 +257,52 @@ impl Store {
         Discovering { store: self, id }
     }
 
-    /// The content of the blob `digest`, if held.
+    /// The content of the blob `digest`, if held. A blob whose bytes no longer match `digest`, torn by a crash or
+    /// changed by hand, is deleted and absent: discovery fetches it again.
     ///
     /// # Errors
     ///
-    /// When the blob is held but cannot be read.
+    /// When the blob is held but cannot be read, or, no longer matching, deleted.
     pub async fn read(&self, digest: &Digest) -> Result<Option<Vec<u8>>, Error> {
         let path = self.path(digest);
-        match tokio::fs::read(&path).await {
-            Ok(bytes) => Ok(Some(bytes)),
+        let mut hash = Hash::new(digest);
+        let read = {
+            let path = path.clone();
+            // Off the runtime: a blob may be as large as `sbom.max_size`.
+            tokio::task::spawn_blocking(move || {
+                let bytes = std::fs::read(&path)?;
+                hash.update(&bytes);
+                let matches = hash.matches();
+                // Deleted by another reader or a collection meanwhile, it is absent all the same: `NotFound` below.
+                if !matches {
+                    std::fs::remove_file(&path)?;
+                }
+                Ok::<_, io::Error>((bytes, matches))
+            })
+            .await
+            .unwrap_or_else(|err| Err(io::Error::other(err)))
+        };
+        match read {
+            Ok((bytes, true)) => Ok(Some(bytes)),
+            Ok((bytes, false)) => {
+                warn!(%digest, "a blob that no longer matches its digest is deleted");
+                self.removed(digest.clone(), bytes.len() as u64);
+                Ok(None)
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(io_error(&path, e)),
         }
+    }
+
+    /// Counts the blob `digest` of `size` bytes as deleted.
+    fn removed(&self, digest: Digest, size: u64) {
+        // Saturating: a blob replaced by hand may be larger than counted.
+        self.bytes
+            .update(Ordering::Relaxed, Ordering::Relaxed, |bytes| {
+                bytes.saturating_sub(size)
+            });
+        // With no follower, the change is dropped: a follower starts from a listing.
+        let _ = self.changes.send(Change::Removed(digest));
     }
 
     /// A writer of the blob `digest`, which checks the digest while it writes.
@@ -435,14 +469,9 @@ impl Store {
             }
             let size = meta.len();
             std::fs::remove_file(&path).map_err(|e| io_error(&path, e))?;
-            // Saturating: a blob replaced by hand may be larger than counted.
-            self.bytes
-                .update(Ordering::Relaxed, Ordering::Relaxed, |bytes| {
-                    bytes.saturating_sub(size)
-                });
             debug!(%digest, size, "a blob no listed root names is deleted");
             drop(pending);
-            let _ = self.changes.send(Change::Removed(digest));
+            self.removed(digest, size);
         }
         Ok(graced)
     }
@@ -563,6 +592,11 @@ impl Writer {
         }
         self.file
             .flush()
+            .await
+            .map_err(|e| io_error(&self.path, e))?;
+        // Synced before the link: a crash leaves the blob whole or absent, never torn under its name.
+        self.file
+            .sync_data()
             .await
             .map_err(|e| io_error(&self.path, e))?;
         let target = store.path(&self.digest);
