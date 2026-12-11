@@ -450,10 +450,6 @@ criteria = "safe-to-deploy"
 version = "0.28.4"
 criteria = "safe-to-deploy"
 
-[[exemptions.oci-spec]]
-version = "0.10.0"
-criteria = "safe-to-deploy"
-
 [[exemptions.oid-registry]]
 version = "0.8.1"
 criteria = "safe-to-deploy"

@@ -1,20 +1,19 @@
 //! Image references and platforms against containerd's own code (D29, D70): the same cases go to `speculaire-oracle`
 //! and to the Rust port, and the answers must be the same.
 //!
-//! The cases are the test data of `distribution/reference` v0.6.0 and `containerd/platforms` v1.0.0-rc.5 (the seeds
-//! of the fuzz targets, and a mutation of each), the image names of the e2e suites, and platforms listed by hand.
+//! The cases are the test data of `distribution/reference` v0.6.0 (the seeds of the fuzz target, and a mutation of
+//! each), the image names of the e2e suites, and platforms and indexes made up here.
 //! Without `SPECULAIRE_ORACLE` the tests skip, as in `just check`; `just oracle` sets it.
 
 #![expect(clippy::panic, reason = "a test file: its helpers report by panicking")]
 
 use std::path::{Path, PathBuf};
 
-use oci_spec::image::{Arch, Os, Platform, PlatformBuilder};
 use serde::Serialize;
 use serde_json::{Value, json};
 use speculaire_oci::index::Index;
 use speculaire_oci::manifest::{self, Children};
-use speculaire_oci::platform::{self, Host, Matcher};
+use speculaire_oci::platform::{Host, Matcher, Platform};
 use speculaire_oci::reference::Reference;
 use speculaire_oracle_harness::Oracle;
 
@@ -184,7 +183,6 @@ struct Plat {
     os: String,
     architecture: String,
     variant: String,
-    os_version: String,
     os_features: Vec<String>,
 }
 
@@ -194,182 +192,42 @@ impl Plat {
             os: os.to_owned(),
             architecture: architecture.to_owned(),
             variant: variant.to_owned(),
-            os_version: String::new(),
             os_features: Vec::new(),
         }
     }
 
     fn platform(&self) -> Platform {
-        let mut builder = PlatformBuilder::default()
-            .os(Os::from(self.os.as_str()))
-            .architecture(Arch::from(self.architecture.as_str()));
-        if !self.variant.is_empty() {
-            builder = builder.variant(self.variant.clone());
+        Platform::new(
+            &self.os,
+            &self.architecture,
+            &self.variant,
+            !self.os_features.is_empty(),
+        )
+    }
+
+    fn host(&self) -> Host {
+        Host {
+            os: self.os.clone(),
+            arch: self.architecture.clone(),
+            variant: self.variant.clone(),
         }
-        if !self.os_version.is_empty() {
-            builder = builder.os_version(self.os_version.clone());
-        }
-        if !self.os_features.is_empty() {
-            builder = builder.os_features(self.os_features.clone());
-        }
-        builder.build().expect("a platform")
     }
 }
 
+/// A `platform` case that asks how `Only` of the node's `platform` matches and orders the candidates.
 #[derive(Serialize)]
 struct PlatformCase {
-    host: bool,
-    specifier: Option<String>,
-    platform: Option<Plat>,
+    platform: Plat,
     candidates: Vec<Plat>,
 }
 
-fn plat_json(platform: &Platform) -> Value {
-    json!({
-        "os": platform.os().to_string(),
-        "architecture": platform.architecture().to_string(),
-        "variant": platform.variant().clone().unwrap_or_default(),
-        "os_version": platform.os_version().clone().unwrap_or_default(),
-        "os_features": platform.os_features().clone().unwrap_or_default(),
-    })
-}
-
-fn matching(matcher: &Matcher, candidates: &[Platform]) -> Value {
-    json!({
+fn our_matching(case: &PlatformCase) -> Value {
+    let matcher = Matcher::only(&case.platform.host()).expect("a Linux node");
+    let candidates: Vec<Platform> = case.candidates.iter().map(Plat::platform).collect();
+    json!({"only": {
         "matches": candidates.iter().map(|c| matcher.matches(c)).collect::<Vec<_>>(),
         "less": candidates.iter().map(|a| candidates.iter().map(|b| matcher.less(a, b)).collect::<Vec<_>>()).collect::<Vec<_>>(),
-    })
-}
-
-fn our_platform(case: &PlatformCase, host: &Host) -> Value {
-    let mut answer = serde_json::Map::new();
-    if let Some(specifier) = &case.specifier {
-        match platform::parse(specifier, host) {
-            Err(_) => {
-                answer.insert("parse_error".to_owned(), json!(true));
-            }
-            Ok(parsed) => {
-                answer.insert("parsed".to_owned(), plat_json(&parsed));
-                answer.insert("format".to_owned(), json!(platform::format(&parsed)));
-                answer.insert(
-                    "format_all".to_owned(),
-                    json!(platform::format_all(&parsed)),
-                );
-            }
-        }
-    }
-    if let Some(node) = &case.platform {
-        let node = node.platform();
-        answer.insert(
-            "normalized".to_owned(),
-            plat_json(&platform::normalize(&node, host)),
-        );
-        answer.insert("format".to_owned(), json!(platform::format(&node)));
-        answer.insert("format_all".to_owned(), json!(platform::format_all(&node)));
-        let candidates: Vec<Platform> = case.candidates.iter().map(Plat::platform).collect();
-        if let (Ok(only), Ok(strict)) = (
-            Matcher::only(&node, host),
-            Matcher::only_strict(&node, host),
-        ) {
-            answer.insert("only".to_owned(), matching(&only, &candidates));
-            answer.insert("only_strict".to_owned(), matching(&strict, &candidates));
-        }
-    }
-    // The oracle leaves out what is empty.
-    for key in ["format", "format_all"] {
-        if answer.get(key).is_some_and(|text| text == "") {
-            answer.remove(key);
-        }
-    }
-    Value::Object(answer)
-}
-
-fn specifiers() -> Vec<String> {
-    let mut specifiers: Vec<String> = [
-        "linux/amd64",
-        "linux/x86_64",
-        "linux/x86-64",
-        "linux/amd64/v1",
-        "linux/amd64/v3",
-        "linux/arm64",
-        "linux/aarch64",
-        "linux/arm64/v8",
-        "linux/arm64/8",
-        "linux/arm64/v8.0",
-        "linux/arm64/v8.2",
-        "linux/arm64/v9",
-        "linux/arm64/9.0",
-        "linux/arm64/v9.4",
-        "linux/arm64/",
-        "linux/arm",
-        "linux/arm/v7",
-        "linux/arm/7",
-        "linux/arm/v6",
-        "linux/arm/5",
-        "linux/armhf",
-        "linux/armel",
-        "linux/i386",
-        "linux/386",
-        "linux/ppc64le",
-        "linux/s390x",
-        "linux/riscv64",
-        "linux/wasm",
-        "darwin/arm64",
-        "macos/arm64",
-        "MacOS/ARM64",
-        "freebsd/amd64",
-        "windows/amd64",
-        "windows(10.0.17763)/amd64",
-        "windows(10.0.17763+win32k)/amd64",
-        "windows(10.0+a+b)/amd64",
-        "windows(a%2Bb)/amd64",
-        "windows(a%2)/amd64",
-        "windows(a%zz)/amd64",
-        "windows(+a)/amd64",
-        "windows(a+)/amd64",
-        "windows(a++b)/amd64",
-        "windows(%20)/amd64",
-        "windows()/amd64",
-        "windows(",
-        "linux(1)",
-        "linux",
-        "windows",
-        "darwin",
-        "amd64",
-        "arm64",
-        "arm",
-        "aarch64",
-        "armhf",
-        "armel",
-        "x86_64",
-        "i386",
-        "arm64(1.0)",
-        "plan9",
-        "unknown",
-        "nothing",
-        "",
-        "*",
-        "linux/*",
-        "*/amd64",
-        "linux/amd64/v8/extra",
-        "linux/amd64/v8/extra/more",
-        "/amd64",
-        "linux/",
-        "linux//amd64",
-        "li nux/amd64",
-        "linux/am d64",
-        "linux/../amd64",
-        "linux/./amd64",
-        "../amd64",
-        "linux/amd64/..",
-        "linux/..",
-        "linux/arm64/../v9",
-        "linux/a.b/c-d_e",
-    ]
-    .map(str::to_owned)
-    .into();
-    specifiers.extend(seeds_and_mutations("platform", 20));
-    specifiers
+    }})
 }
 
 fn platforms_for_matching() -> Vec<Plat> {
@@ -414,37 +272,8 @@ fn platforms_agree_with_containerd() {
     let Some(oracle) = Oracle::from_env_or_skip() else {
         return;
     };
-    // The oracle's own platform decides what a specifier that names one half means.
-    let probe = PlatformCase {
-        host: true,
-        specifier: None,
-        platform: None,
-        candidates: Vec::new(),
-    };
-    let answers: Vec<Value> = oracle
-        .ask("platform", &[&probe])
-        .expect("the oracle answers");
-    let host = Host {
-        os: answers[0]["host"]["os"].as_str().expect("an OS").to_owned(),
-        arch: answers[0]["host"]["architecture"]
-            .as_str()
-            .expect("an architecture")
-            .to_owned(),
-        variant: String::new(),
-    };
     let candidates = platforms_for_matching();
     let mut cases: Vec<(String, PlatformCase)> = Vec::new();
-    for specifier in specifiers() {
-        cases.push((
-            format!("parse {specifier:?}"),
-            PlatformCase {
-                host: false,
-                specifier: Some(specifier),
-                platform: None,
-                candidates: Vec::new(),
-            },
-        ));
-    }
     // Every platform is a node, in turn, against every candidate; a Windows node has no matcher here.
     for node in &candidates {
         let numeric_variant = node
@@ -453,31 +282,20 @@ fn platforms_agree_with_containerd() {
             .unwrap_or(&node.variant)
             .parse::<i64>()
             .is_ok_and(|n| n > 1000);
-        if node.os.eq_ignore_ascii_case("windows") || numeric_variant {
+        if node.os.eq_ignore_ascii_case("windows")
+            || numeric_variant
+            || !node.os_features.is_empty()
+        {
             continue;
         }
         cases.push((
             format!("match {}/{}/{}", node.os, node.architecture, node.variant),
             PlatformCase {
-                host: false,
-                specifier: None,
-                platform: Some(node.clone()),
+                platform: node.clone(),
                 candidates: candidates.clone(),
             },
         ));
     }
-    let mut featured = Plat::new("linux", "amd64", "");
-    featured.os_features = vec!["c".to_owned(), "a".to_owned(), "a".to_owned()];
-    featured.os_version = "1.0+x".to_owned();
-    cases.push((
-        "features".to_owned(),
-        PlatformCase {
-            host: false,
-            specifier: None,
-            platform: Some(featured),
-            candidates,
-        },
-    ));
     // Go lowers each character alone: `İ` is `i` and `Σ` is `σ`, at the end of a word too.
     for (os, arch) in [
         ("L\u{130}NUX", "AMD64"),
@@ -487,12 +305,11 @@ fn platforms_agree_with_containerd() {
         cases.push((
             format!("lower {os}/{arch}"),
             PlatformCase {
-                host: false,
-                specifier: None,
-                platform: Some(Plat::new(os, arch, "")),
+                platform: Plat::new(os, arch, ""),
                 candidates: vec![
                     Plat::new("linux", "amd64", ""),
                     Plat::new("linux", "386", ""),
+                    Plat::new("linux\u{3c3}", "arm64", ""),
                 ],
             },
         ));
@@ -502,7 +319,7 @@ fn platforms_agree_with_containerd() {
     let labelled: Vec<(String, Value, Value)> = cases
         .iter()
         .zip(theirs)
-        .map(|((label, case), theirs)| (label.clone(), our_platform(case, &host), theirs))
+        .map(|((label, case), theirs)| (label.clone(), our_matching(case), theirs))
         .collect();
     expect_same("platform", &labelled);
 }
@@ -546,13 +363,8 @@ const DOCKER_MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+j
 
 /// The config digest of the image manifest [`Index::platform_manifest`] picks, as `images.Manifest` answers it.
 fn our_pick(case: &PickCase) -> Option<String> {
-    let host = Host {
-        os: case.platform.os.clone(),
-        arch: case.platform.architecture.clone(),
-        variant: case.platform.variant.clone(),
-    };
     let index = Index::parse(case.index.content.as_bytes()).ok()?;
-    let picked = index.platform_manifest(&host)?.to_string();
+    let picked = index.platform_manifest(&case.platform.host())?.to_string();
     let blob = case.blobs.iter().find(|blob| blob.digest() == picked)?;
     match manifest::children(blob.content.as_bytes()).ok()? {
         Children::Image { config, .. } => Some(config.to_string()),
@@ -716,6 +528,55 @@ fn index_picks_agree_with_containerd() {
         "oracle: containerd picks an image in {picked} of {} indexes",
         labelled.len()
     );
+    expect_same("platform pick", &labelled);
+}
+
+/// An entry containerd never fetches does not stop it running the image it picks: one without a digest, with a bad
+/// one, or with a platform that lacks its OS or architecture. A bad digest it picks fails the pull.
+#[test]
+fn index_entries_containerd_does_not_fetch_do_not_stop_a_pick() {
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
+    let node = Plat::new("linux", "amd64", "v2");
+    let runnable = || image(&node, OCI_MANIFEST, "runnable");
+    let mut descriptor = runnable().1.descriptor();
+    descriptor["platform"] = json!({"os": "linux", "architecture": "amd64"});
+    let odd = [
+        json!({"platform": {"os": "windows"}}),
+        json!({"mediaType": OCI_MANIFEST, "platform": {"architecture": "arm64"}}),
+        json!({"mediaType": OCI_MANIFEST, "digest": "sha256:00", "platform": {"os": "linux", "architecture": "s390x"}}),
+        json!({"mediaType": OCI_MANIFEST, "digest": format!("md5:{}", "ab".repeat(16)), "platform": {"os": "linux", "architecture": "arm"}}),
+        json!({"mediaType": OCI_MANIFEST, "digest": descriptor["digest"], "size": 1, "platform": {"os": null, "architecture": "arm64", "variant": null}}),
+        // Picked: containerd cannot fetch it.
+        json!({"mediaType": OCI_MANIFEST, "digest": "sha256:00", "platform": {"os": "linux", "architecture": "amd64", "variant": "v2"}}),
+    ];
+    let cases: Vec<PickCase> = odd
+        .iter()
+        .map(|entry| {
+            let (config, manifest) = runnable();
+            PickCase {
+                platform: node.clone(),
+                index: Blob::new(
+                    "application/vnd.oci.image.index.v1+json",
+                    &json!({"schemaVersion": 2, "manifests": [descriptor, entry]}),
+                ),
+                blobs: vec![config, manifest],
+            }
+        })
+        .collect();
+    let theirs: Vec<Value> = oracle.ask("platform", &cases).expect("the oracle answers");
+    let labelled: Vec<(String, Value, Value)> = cases
+        .iter()
+        .zip(theirs)
+        .map(|(case, theirs)| {
+            (
+                case.index.content.clone(),
+                json!(our_pick(case)),
+                theirs["pick"]["config"].clone(),
+            )
+        })
+        .collect();
     expect_same("platform pick", &labelled);
 }
 

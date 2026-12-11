@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 use speculaire_agent::config;
-use speculaire_oci::platform::{self as oci_platform, Host, Matcher};
+use speculaire_oci::platform::Host;
 use speculaire_oci::reference::{DockerRef, Reference, Repository};
 use speculaire_oci::tagged::Tagged;
 use speculaire_registry_config::containerd::config::{self as containerd_config_file, Registry};
@@ -54,7 +54,6 @@ pub const TARGETS: &[(&str, Entry)] = &[
     ("mirror_request", mirror_request),
     ("peer_response", peer_response),
     ("reference", reference),
-    ("platform", platform),
     ("node_subject", node_subject),
     ("reflect", reflect),
     ("reflect_frame", reflect_frame),
@@ -254,28 +253,6 @@ pub fn reference(data: &[u8]) {
     }
     if let Some(tagged) = Tagged::parse(text) {
         assert_eq!(Tagged::parse(&tagged.to_string()), Some(tagged), "{text}");
-    }
-}
-
-/// A platform specifier as containerd parses it (D15, D81).
-///
-/// A platform that parses normalizes to itself, and matches itself.
-///
-/// # Panics
-///
-/// When parsing or matching panics, or a parsed platform breaks one of those.
-pub fn platform(data: &[u8]) {
-    let Ok(text) = std::str::from_utf8(data) else {
-        return;
-    };
-    let host = Host::current();
-    let Ok(parsed) = oci_platform::parse(text, &host) else {
-        return;
-    };
-    let normal = oci_platform::normalize(&parsed, &host);
-    assert_eq!(oci_platform::normalize(&normal, &host), normal, "{text}");
-    if let Ok(strict) = Matcher::only_strict(&parsed, &host) {
-        assert!(strict.matches(&parsed), "{text}");
     }
 }
 
@@ -556,7 +533,7 @@ pub fn manifest(data: &[u8]) {
         assert_eq!(Digest::parse(&digest.to_string()).as_ref(), Ok(digest));
     }
     if let Children::Image { layers, .. } = &found {
-        assert_eq!(found.digests().len(), layers.len() + 1);
+        assert_eq!(found.digests().count(), layers.len() + 1);
     }
 }
 
@@ -1028,7 +1005,7 @@ pub fn referrers(data: &[u8]) {
             };
             if let Some(manifest) = index.platform_manifest(&host) {
                 digest(manifest);
-                index.attestations(manifest).into_iter().for_each(digest);
+                index.attestations(manifest).for_each(digest);
             }
         }
         index.images().for_each(digest);

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"runtime"
 
 	"github.com/containerd/containerd/v2/core/content"
 	"github.com/containerd/containerd/v2/core/images"
@@ -80,32 +79,20 @@ type Plat struct {
 	OS           string   `json:"os"`
 	Architecture string   `json:"architecture"`
 	Variant      string   `json:"variant"`
-	OSVersion    string   `json:"os_version"`
 	OSFeatures   []string `json:"os_features"`
 }
 
 func (p Plat) spec() specs.Platform {
-	return specs.Platform{OS: p.OS, Architecture: p.Architecture, Variant: p.Variant, OSVersion: p.OSVersion, OSFeatures: p.OSFeatures}
+	return specs.Platform{OS: p.OS, Architecture: p.Architecture, Variant: p.Variant, OSFeatures: p.OSFeatures}
 }
 
-func plat(p specs.Platform) *Plat {
-	features := p.OSFeatures
-	if features == nil {
-		features = []string{}
-	}
-	return &Plat{OS: p.OS, Architecture: p.Architecture, Variant: p.Variant, OSVersion: p.OSVersion, OSFeatures: features}
-}
-
-// PlatformCase is one `platform` case. A Specifier is parsed. A Platform is normalized and formatted, and matched
-// against the Candidates by `Only` and `OnlyStrict`, and picks the image of Index, whose blobs are Blobs, as
-// containerd picks it for that platform. Host asks for the platform of the oracle itself.
+// PlatformCase is one `platform` case: a node's Platform, matched against the Candidates by `Only`, and the image
+// of Index, whose blobs are Blobs, that containerd picks for it.
 type PlatformCase struct {
-	Host       bool    `json:"host"`
-	Specifier  *string `json:"specifier"`
-	Platform   *Plat   `json:"platform"`
-	Candidates []Plat  `json:"candidates"`
-	Index      *Blob   `json:"index"`
-	Blobs      []Blob  `json:"blobs"`
+	Platform   Plat   `json:"platform"`
+	Candidates []Plat `json:"candidates"`
+	Index      *Blob  `json:"index"`
+	Blobs      []Blob `json:"blobs"`
 }
 
 // Blob is a blob of a content store, with the media type its descriptor gives it.
@@ -161,15 +148,8 @@ type Matching struct {
 
 // PlatformAnswer is the answer to a PlatformCase.
 type PlatformAnswer struct {
-	Host       *Plat     `json:"host,omitempty"`
-	Parsed     *Plat     `json:"parsed,omitempty"`
-	ParseError string    `json:"parse_error,omitempty"`
-	Normalized *Plat     `json:"normalized,omitempty"`
-	Format     string    `json:"format,omitempty"`
-	FormatAll  string    `json:"format_all,omitempty"`
-	Only       *Matching `json:"only,omitempty"`
-	OnlyStrict *Matching `json:"only_strict,omitempty"`
-	Pick       *Pick     `json:"pick,omitempty"`
+	Only *Matching `json:"only"`
+	Pick *Pick     `json:"pick,omitempty"`
 }
 
 func matching(m platforms.MatchComparer, candidates []specs.Platform) *Matching {
@@ -190,34 +170,14 @@ func platformCase(line []byte) (any, error) {
 	if err := json.Unmarshal(line, &c); err != nil {
 		return nil, err
 	}
-	var answer PlatformAnswer
-	if c.Host {
-		answer.Host = &Plat{OS: runtime.GOOS, Architecture: runtime.GOARCH, OSFeatures: []string{}}
+	p := c.Platform.spec()
+	var candidates []specs.Platform
+	for _, candidate := range c.Candidates {
+		candidates = append(candidates, candidate.spec())
 	}
-	if c.Specifier != nil {
-		parsed, err := platforms.Parse(*c.Specifier)
-		if err != nil {
-			answer.ParseError = err.Error()
-		} else {
-			answer.Parsed = plat(parsed)
-			answer.Format = platforms.Format(parsed)
-			answer.FormatAll = platforms.FormatAll(parsed)
-		}
-	}
-	if c.Platform != nil {
-		p := c.Platform.spec()
-		answer.Normalized = plat(platforms.Normalize(p))
-		answer.Format = platforms.Format(p)
-		answer.FormatAll = platforms.FormatAll(p)
-		var candidates []specs.Platform
-		for _, candidate := range c.Candidates {
-			candidates = append(candidates, candidate.spec())
-		}
-		answer.Only = matching(platforms.Only(p), candidates)
-		answer.OnlyStrict = matching(platforms.OnlyStrict(p), candidates)
-		if c.Index != nil {
-			answer.Pick = pick(p, *c.Index, c.Blobs)
-		}
+	answer := PlatformAnswer{Only: matching(platforms.Only(p), candidates)}
+	if c.Index != nil {
+		answer.Pick = pick(p, *c.Index, c.Blobs)
 	}
 	return answer, nil
 }

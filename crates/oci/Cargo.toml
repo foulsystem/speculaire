@@ -10,7 +10,6 @@ publish.workspace = true
 
 [dependencies]
 aws-lc-rs.workspace = true
-oci-spec.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

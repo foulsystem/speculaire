@@ -491,13 +491,6 @@ user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
-[[publisher.unicode-xid]]
-version = "0.2.6"
-when = "2024-09-19"
-user-id = 1139
-user-login = "Manishearth"
-user-name = "Manish Goregaokar"
-
 [[publisher.wasi]]
 version = "0.11.1+wasi-snapshot-preview1"
 when = "2025-06-10"
@@ -1233,7 +1226,7 @@ aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/mai
 [[audits.mozilla.wildcard-audits.unicode-xid]]
 who = "Manish Goregaokar <manishsmail@gmail.com>"
 criteria = "safe-to-deploy"
-user-id = 1139 # Manish Goregaokar (Manishearth)
+user-id = 1139
 start = "2019-07-25"
 end = "2027-04-23"
 notes = "All code written or reviewed by Manish"

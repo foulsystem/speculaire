@@ -35,12 +35,12 @@ pub enum Children {
 
 impl Children {
     /// Every digest, the config first.
-    #[must_use]
-    pub fn digests(&self) -> Vec<&Digest> {
-        match self {
-            Self::Image { config, layers } => std::iter::once(config).chain(layers).collect(),
-            Self::Index { manifests } => manifests.iter().collect(),
-        }
+    pub fn digests(&self) -> impl Iterator<Item = &Digest> {
+        let (config, rest) = match self {
+            Self::Image { config, layers } => (Some(config), layers),
+            Self::Index { manifests } => (None, manifests),
+        };
+        config.into_iter().chain(rest)
     }
 }
 
@@ -139,7 +139,6 @@ mod tests {
         assert_eq!(
             parsed
                 .digests()
-                .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>(),
             [digest(1), digest(2), digest(3)]
@@ -174,7 +173,7 @@ mod tests {
                 manifests: Vec::new()
             }
         );
-        assert_eq!(empty.digests().len(), 0);
+        assert_eq!(empty.digests().count(), 0);
     }
 
     #[test]

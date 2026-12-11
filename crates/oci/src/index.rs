@@ -4,11 +4,10 @@
 //! annotations: `vnd.docker.reference.type: attestation-manifest`, and `vnd.docker.reference.digest`, the manifest it
 //! attests (buildkit v0.34.1 `docs/attestations/attestation-storage.md:92-124`).
 
-use oci_spec::image::{Arch, Os, Platform, PlatformBuilder};
 use serde::Deserialize;
 
 use crate::manifest::MAX_DESCRIPTORS;
-use crate::platform::{Host, Matcher};
+use crate::platform::{Host, Matcher, Platform};
 use crate::reference::Digest;
 use crate::referrers::{Error, MANIFEST};
 
@@ -25,7 +24,8 @@ pub struct Index {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
-    digest: Digest,
+    /// `None` when absent or invalid: containerd fetches no such entry, and fails the pull when it picks one.
+    digest: Option<Digest>,
     role: Role,
 }
 
@@ -54,15 +54,13 @@ struct RawEntry {
     annotations: Option<RawAnnotations>,
 }
 
-/// A platform with the spec's dotted names, which `oci-spec` 0.10's `Platform` does not read.
+/// A platform as Go reads it: a field absent or `null` is empty.
 #[derive(Deserialize)]
 struct RawPlatform {
-    architecture: String,
-    os: String,
-    #[serde(rename = "os.version")]
-    os_version: Option<String>,
+    architecture: Option<String>,
+    os: Option<String>,
     #[serde(rename = "os.features")]
-    os_features: Option<Vec<String>>,
+    os_features: Option<Vec<Option<String>>>,
     variant: Option<String>,
 }
 
@@ -76,46 +74,21 @@ struct RawAnnotations {
 
 impl RawPlatform {
     fn parse(self) -> Platform {
-        platform(
-            &self.os,
-            &self.architecture,
-            self.variant,
-            self.os_version,
-            self.os_features,
+        Platform::new(
+            self.os.as_deref().unwrap_or_default(),
+            self.architecture.as_deref().unwrap_or_default(),
+            self.variant.as_deref().unwrap_or_default(),
+            self.os_features
+                .is_some_and(|features| !features.is_empty()),
         )
     }
-}
-
-/// An OCI platform; an empty optional field is absent.
-fn platform(
-    os: &str,
-    architecture: &str,
-    variant: Option<String>,
-    os_version: Option<String>,
-    os_features: Option<Vec<String>>,
-) -> Platform {
-    let mut builder = PlatformBuilder::default()
-        .os(Os::from(os))
-        .architecture(Arch::from(architecture));
-    if let Some(variant) = variant.filter(|text| !text.is_empty()) {
-        builder = builder.variant(variant);
-    }
-    if let Some(version) = os_version.filter(|text| !text.is_empty()) {
-        builder = builder.os_version(version);
-    }
-    if let Some(features) = os_features.filter(|list| !list.is_empty()) {
-        builder = builder.os_features(features);
-    }
-    builder
-        .build()
-        .expect("the builder's required OS and architecture are set")
 }
 
 impl RawEntry {
     /// The entry, or `None` for one `BuildKit` says to ignore: another reference type, or an attestation manifest that
     /// does not name a valid digest.
-    fn parse(self) -> Result<Option<Entry>, Error> {
-        let digest = Digest::parse(&self.digest.ok_or(Error::Missing("digest"))?)?;
+    fn parse(self) -> Option<Entry> {
+        let digest = self.digest.and_then(|text| Digest::parse(&text).ok());
         let annotations = self.annotations.unwrap_or(RawAnnotations {
             reference_type: None,
             reference_digest: None,
@@ -124,10 +97,10 @@ impl RawEntry {
             Some(ATTESTATION_MANIFEST) => {
                 match annotations.reference_digest.as_deref().map(Digest::parse) {
                     Some(Ok(of)) => Role::Attestation(of),
-                    _ => return Ok(None),
+                    _ => return None,
                 }
             }
-            Some(_) => return Ok(None),
+            Some(_) => return None,
             None => {
                 let platform = self.platform.map(RawPlatform::parse);
                 match self.media_type.as_deref() {
@@ -136,7 +109,7 @@ impl RawEntry {
                 }
             }
         };
-        Ok(Some(Entry { digest, role }))
+        Some(Entry { digest, role })
     }
 }
 
@@ -145,18 +118,15 @@ impl Index {
     ///
     /// # Errors
     ///
-    /// When the bytes are no JSON object with a `manifests` array, it lists too many, an entry lacks its digest or
-    /// has a bad one, or a platform lacks its OS or architecture.
+    /// When the bytes are no JSON object with a `manifests` array of objects, a field has the wrong type, or it lists
+    /// too many.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let raw: RawIndex = serde_json::from_slice(bytes)?;
         let manifests = raw.manifests.ok_or(Error::NotAnIndex)?;
         if manifests.len() > MAX_DESCRIPTORS {
             return Err(Error::TooMany);
         }
-        let entries = manifests
-            .into_iter()
-            .filter_map(|entry| entry.parse().transpose())
-            .collect::<Result<_, _>>()?;
+        let entries = manifests.into_iter().filter_map(RawEntry::parse).collect();
         Ok(Self { entries })
     }
 
@@ -167,12 +137,11 @@ impl Index {
     /// Of the entries whose platform the host runs, or that have none, the best match comes first, the first listed
     /// among equals, and one without a platform last. Attestation manifests are never picked. containerd checks the
     /// config's platform of an entry without one, which this cannot: such an entry stands for an image the host runs.
-    /// `None` when nothing matches, when the pick is a nested index or a type containerd does not run, or for a
-    /// Windows host.
+    /// `None` when nothing matches, when the pick is a nested index, a type containerd does not run or has no valid
+    /// digest, or for a Windows host.
     #[must_use]
     pub fn platform_manifest(&self, host: &Host) -> Option<&Digest> {
-        let node = platform(&host.os, &host.arch, Some(host.variant.clone()), None, None);
-        let matcher = Matcher::only(&node, host).ok()?;
+        let matcher = Matcher::only(host)?;
         let (best, _) = self
             .entries
             .iter()
@@ -194,14 +163,16 @@ impl Index {
                 }
             })?;
         match best.role {
-            Role::Image(_) => Some(&best.digest),
+            Role::Image(_) => best.digest.as_ref(),
             Role::Other(_) | Role::Attestation(_) => None,
         }
     }
 
-    /// Every manifest the index names, attestation manifests included, in index order.
+    /// Every manifest the index names with a valid digest, attestation manifests included, in index order.
     pub fn manifests(&self) -> impl Iterator<Item = &Digest> {
-        self.entries.iter().map(|entry| &entry.digest)
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.digest.as_ref())
     }
 
     /// The image manifests a runtime may pick, one per platform the index serves, in index order.
@@ -209,17 +180,15 @@ impl Index {
         self.entries
             .iter()
             .filter(|entry| matches!(entry.role, Role::Image(_)))
-            .map(|entry| &entry.digest)
+            .filter_map(|entry| entry.digest.as_ref())
     }
 
     /// The attestation manifests of the entry `of`, in index order.
-    #[must_use]
-    pub fn attestations(&self, of: &Digest) -> Vec<&Digest> {
+    pub fn attestations(&self, of: &Digest) -> impl Iterator<Item = &Digest> {
         self.entries
             .iter()
-            .filter(|entry| matches!(&entry.role, Role::Attestation(subject) if subject == of))
-            .map(|entry| &entry.digest)
-            .collect()
+            .filter(move |entry| matches!(&entry.role, Role::Attestation(subject) if subject == of))
+            .filter_map(|entry| entry.digest.as_ref())
     }
 }
 
@@ -348,9 +317,9 @@ mod tests {
             built.platform_manifest(&host("amd64", "")),
             Some(&digest(3))
         );
-        assert_eq!(built.attestations(&digest(3)), [&digest(9), &digest(7)]);
-        assert_eq!(built.attestations(&digest(1)), [&digest(8)]);
-        assert_eq!(built.attestations(&digest(2)), Vec::<&Digest>::new());
+        assert!(built.attestations(&digest(3)).eq(&[digest(9), digest(7)]));
+        assert!(built.attestations(&digest(1)).eq(&[digest(8)]));
+        assert_eq!(built.attestations(&digest(2)).count(), 0);
         assert!(built.manifests().eq([9, 1, 3, 8, 7].map(digest).iter()));
         assert!(built.images().eq([1, 3].map(digest).iter()));
         // Even with the host's platform, an attestation manifest is never the platform's.
@@ -358,7 +327,7 @@ mod tests {
             attestation(9, 3).replace("unknown\",\"os\":\"unknown", "amd64\",\"os\":\"linux")
         ]);
         assert_eq!(only.platform_manifest(&host("amd64", "")), None);
-        assert_eq!(only.attestations(&digest(3)), [&digest(9)]);
+        assert!(only.attestations(&digest(3)).eq(&[digest(9)]));
     }
 
     #[test]
@@ -377,24 +346,36 @@ mod tests {
     }
 
     #[test]
+    fn entries_without_a_valid_digest_are_kept_but_never_named() {
+        let text = format!(
+            r#"{{"manifests":[
+                {{"mediaType":"{MANIFEST}","platform":{{"os":"linux","architecture":"amd64","variant":"v2"}}}},
+                {{"mediaType":"{MANIFEST}","digest":"sha256:00","platform":{{"architecture":"amd64","variant":null}}}},
+                {{"mediaType":"{MANIFEST}","digest":"{}","platform":{{"os":null,"architecture":"386"}}}}
+            ]}}"#,
+            digest(1)
+        );
+        let parsed = Index::parse(text.as_bytes()).unwrap();
+        assert_eq!(parsed.entries.len(), 3);
+        assert!(parsed.manifests().eq([&digest(1)]));
+        assert!(parsed.images().eq([&digest(1)]));
+        // containerd picks the best match, then fails to fetch it.
+        assert_eq!(parsed.platform_manifest(&host("amd64", "v2")), None);
+        assert_eq!(parsed.platform_manifest(&host("amd64", "")), None);
+        assert_eq!(parsed.platform_manifest(&host("386", "")), Some(&digest(1)));
+    }
+
+    #[test]
     fn what_is_no_index_is_refused() {
         assert!(matches!(Index::parse(b"{}"), Err(Error::NotAnIndex)));
-        assert!(matches!(
-            Index::parse(br#"{"manifests":[{"mediaType":"x"}]}"#),
-            Err(Error::Missing("digest"))
-        ));
-        assert!(matches!(
-            Index::parse(br#"{"manifests":[{"digest":"sha256:00"}]}"#),
-            Err(Error::Digest(_))
-        ));
         for text in [
             "",
             "[]",
             r#"{"manifests":null}"#,
-            &format!(
-                r#"{{"manifests":[{{"digest":"{}","platform":{{"os":"linux"}}}}]}}"#,
-                digest(1)
-            ),
+            r#"{"manifests":[1]}"#,
+            r#"{"manifests":[{"digest":1}]}"#,
+            r#"{"manifests":[{"platform":{"os":1}}]}"#,
+            r#"{"manifests":[{"platform":{"os.features":[1]}}]}"#,
         ] {
             assert!(Index::parse(text.as_bytes()).is_err(), "{text:?}");
         }
@@ -415,19 +396,22 @@ mod tests {
     }
 
     #[test]
-    fn dotted_platform_fields_are_read() {
-        let text = format!(
-            r#"{{"manifests":[{{"mediaType":"{MANIFEST}","digest":"{}","platform":{{"os":"linux","architecture":"amd64","os.version":"1","os.features":["b"]}}}}]}}"#,
-            digest(1)
-        );
-        let parsed = Index::parse(text.as_bytes()).unwrap();
-        let Role::Image(Some(platform)) = &parsed.entries[0].role else {
-            panic!("an image with a platform: {parsed:?}");
+    fn a_platform_with_os_features_is_never_picked() {
+        let featured = |features: &str| {
+            format!(
+                r#"{{"manifests":[{{"mediaType":"{MANIFEST}","digest":"{}","platform":{{"os":"linux","architecture":"amd64","os.version":"1","os.features":{features}}}}}]}}"#,
+                digest(1)
+            )
         };
-        assert_eq!(platform.os_version().as_deref(), Some("1"));
-        assert_eq!(
-            platform.os_features().as_deref(),
-            Some(&["b".to_owned()][..])
-        );
+        let pick = |text: String| {
+            Index::parse(text.as_bytes())
+                .unwrap()
+                .platform_manifest(&host("amd64", ""))
+                .cloned()
+        };
+        assert_eq!(pick(featured(r#"["b"]"#)), None);
+        assert_eq!(pick(featured("[null]")), None);
+        assert_eq!(pick(featured("[]")), Some(digest(1)));
+        assert_eq!(pick(featured("null")), Some(digest(1)));
     }
 }

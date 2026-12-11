@@ -174,7 +174,7 @@ impl Relay {
                 continue;
             };
             if let Ok(children) = manifest::children(&bytes) {
-                pending.extend(children.digests().into_iter().cloned());
+                pending.extend(children.digests().cloned());
             }
         }
         protected
