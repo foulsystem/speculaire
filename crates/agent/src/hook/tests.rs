@@ -121,6 +121,19 @@ fn a_ready_pod_is_not_waited_on_though_a_run_before_failed() {
 }
 
 #[test]
+fn an_init_container_that_failed_then_succeeded_is_waited_on() {
+    let init = json!({
+        "name": "unconfigure",
+        "state": {"terminated": {"exitCode": 0, "reason": "Completed"}},
+        "lastState": {"terminated": {"exitCode": 1, "reason": "Error", "message": "refused, then fixed"}},
+    });
+    assert!(matches!(
+        progress(&daemonset(1, 1, 1, 0), &[pod("a", UID, false, &init)]),
+        Progress::Waiting { .. }
+    ));
+}
+
+#[test]
 fn what_is_not_an_object_is_refused() {
     assert!(DaemonSet::parse(b"[]").is_err());
     assert!(Pods::parse(b"{}").is_err());

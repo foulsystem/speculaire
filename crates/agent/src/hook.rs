@@ -398,13 +398,16 @@ impl Pod {
             .any(|c| c.kind == "Ready" && c.status == "True")
     }
 
-    /// `<container> failed: <message>` of the first init container whose last run failed.
+    /// `<container> failed: <message>` of the first init container whose last run failed; one that succeeded since has
+    /// not.
     fn failure(&self) -> Option<String> {
         self.status.init_container_statuses.iter().find_map(|c| {
-            [&c.state, &c.last_state]
-                .into_iter()
-                .find_map(|state| state.terminated.as_ref().filter(|t| t.exit_code != 0))
-                .map(|t| format!("{} failed: {}", c.name, t.why()))
+            let last = c
+                .state
+                .terminated
+                .as_ref()
+                .or(c.last_state.terminated.as_ref())?;
+            (last.exit_code != 0).then(|| format!("{} failed: {}", c.name, last.why()))
         })
     }
 
