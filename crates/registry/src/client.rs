@@ -422,23 +422,26 @@ async fn follow(
     .await
 }
 
-/// One request, and the redirects it gets. The `Authorization` goes to the endpoint's own authority only.
+/// One request, and the redirects it gets. The `Authorization` goes to the endpoint's own authority only. A `301`,
+/// `302` or `303` to a request other than `GET` or `HEAD` is followed as a `GET` without its body and headers, as Go's
+/// client does (go1.27.4 `src/net/http/client.go:514-527,830-835`), so a token endpoint's form goes nowhere else.
 async fn follow_uri(
     client: &HyperClient,
     endpoint: &Endpoint,
     method: &Method,
     mut uri: Uri,
-    headers: &[(HeaderName, HeaderValue)],
-    body: Bytes,
+    mut headers: &[(HeaderName, HeaderValue)],
+    mut body: Bytes,
     authorization: Option<&HeaderValue>,
 ) -> Result<Response, Error> {
+    let mut method = method.clone();
     let failed = |message: String| Error::Request {
         authority: endpoint.authority.clone(),
         message,
     };
     for _ in 0..=MAX_REDIRECTS {
         let mut builder = http::Request::builder()
-            .method(method.clone())
+            .method(&method)
             .uri(uri.clone())
             .header(USER_AGENT, HeaderValue::from_static(AGENT));
         for (name, value) in headers {
@@ -480,6 +483,9 @@ async fn follow_uri(
         if let (true, Some(location)) = (redirect, location) {
             uri =
                 resolve(&uri, location).ok_or_else(|| failed("a redirect to no URL".to_owned()))?;
+            if parts.status.as_u16() <= 303 && method != Method::GET && method != Method::HEAD {
+                (method, headers, body) = (Method::GET, &[], Bytes::new());
+            }
             continue;
         }
         return Ok(Response {

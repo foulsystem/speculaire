@@ -373,6 +373,48 @@ async fn an_identity_token_is_traded_at_the_token_endpoint_by_a_form() {
     );
 }
 
+/// A `302` to a token endpoint's form is followed as a `GET` without the form, as Go's client does: the identity token
+/// does not go to the host it points to.
+#[tokio::test]
+async fn a_form_redirected_by_a_302_is_not_sent_again() {
+    let elsewhere = serve(None, Box::new(|_| respond(200, &[], r#"{"token":"tok1"}"#))).await;
+    let to = format!("http://{}/token", elsewhere.authority());
+    let auth = serve(
+        None,
+        Box::new(move |_| respond(302, &[("location", &to)], "")),
+    )
+    .await;
+    let realm = format!(r#"Bearer realm="http://{}/token""#, auth.authority());
+    let registry = serve(
+        None,
+        Box::new(move |seen| {
+            if seen.authorization.as_deref() == Some("Bearer tok1") {
+                respond(200, &[], "manifest")
+            } else {
+                respond(401, &[(WWW_AUTHENTICATE.as_str(), &realm)], "")
+            }
+        }),
+    )
+    .await;
+    let response = Client::new()
+        .send(
+            &endpoint(&registry),
+            &Credentials::Login {
+                username: "alice".to_owned(),
+                password: SecretString::from("s3cret".to_owned()),
+                identity_token: Some(SecretString::from("refresh me".to_owned())),
+            },
+            &get("/app/web/manifests/1", "app/web"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status, StatusCode::OK);
+    assert!(auth.last().form.contains("refresh_token=refresh%20me"));
+    let seen = elsewhere.last();
+    assert_eq!(seen.form, "");
+    assert_eq!(seen.headers.get("content-type"), None);
+}
+
 #[tokio::test]
 async fn a_token_the_registry_stops_accepting_is_replaced_once() {
     let issued = Arc::new(Mutex::new(vec!["old"]));
@@ -568,7 +610,7 @@ async fn redirects_are_followed_and_the_password_stays_with_the_registry() {
         cdn_seen.headers["accept"],
         "application/vnd.oci.image.index.v1+json"
     );
-    // A redirect to a path on the same host keeps the token.
+    // A redirect to a path on the same host keeps the token, and a GET its headers.
     let response = client
         .send(
             &endpoint(&fake),
@@ -578,6 +620,10 @@ async fn redirects_are_followed_and_the_password_stays_with_the_registry() {
         .await
         .unwrap();
     assert_eq!(text(response).await, "manifest");
+    assert_eq!(
+        fake.last().headers["accept"],
+        "application/vnd.oci.image.index.v1+json"
+    );
 }
 
 #[tokio::test]
