@@ -17,40 +17,10 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
-  # `just musl` on each architecture's runner, as in ci.yml (D58).
   musl:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-26.04
-            target: x86_64-unknown-linux-musl
-            arch: amd64
-          - os: ubuntu-26.04-arm
-            target: aarch64-unknown-linux-musl
-            arch: arm64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
-      - env:
-          TARGET: ${{ matrix.target }}
-        run: just musl "$TARGET"
-      # Named by the architecture packaging/Containerfile copies it for.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: speculaire-${{ matrix.arch }}
-          path: target/musl/${{ matrix.target }}/speculaire
-          if-no-files-found: error
-          retention-days: 7
+    uses: ./.github/workflows/musl.yml
 
   image:
     needs: musl
@@ -73,6 +43,10 @@ jobs:
         with:
           pattern: speculaire-*
           path: ${{ runner.temp }}/context
+      # Named by the architecture packaging/Containerfile copies it for.
+      - run: |
+          mv "$RUNNER_TEMP/context/speculaire-x86_64-unknown-linux-musl" "$RUNNER_TEMP/context/speculaire-amd64"
+          mv "$RUNNER_TEMP/context/speculaire-aarch64-unknown-linux-musl" "$RUNNER_TEMP/context/speculaire-arm64"
       - env:
           TOKEN: ${{ github.token }}
         run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"

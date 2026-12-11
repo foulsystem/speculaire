@@ -1,0 +1,49 @@
+name: musl
+
+# The static-PIE binaries we ship, natively on each architecture in the build image (D13, D57, D58), for the workflows
+# that call it: `just musl` fails unless the binary is static-pie and carries its cargo-auditable list. Each is the
+# artifact `speculaire-<target>`, which drops the executable bit. release.yml builds its own, at the verified tag.
+on:
+  workflow_call:
+    inputs:
+      conformance:
+        description: Run the distribution-spec conformance suite against the mirror of each binary (D85)
+        type: boolean
+        default: false
+
+# Each job grants only what it needs.
+permissions: {}
+
+jobs:
+  musl:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+        with:
+          # renovate: datasource=crate depName=just
+          just-version: "1.59.0"
+      - env:
+          TARGET: ${{ matrix.target }}
+        run: just musl "$TARGET"
+      - if: inputs.conformance
+        run: just conformance
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: speculaire-${{ matrix.target }}
+          path: target/musl/${{ matrix.target }}/speculaire
+          if-no-files-found: error
+          retention-days: 7

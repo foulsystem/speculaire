@@ -17,7 +17,13 @@ on:
 permissions: {}
 
 jobs:
+  musl:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/musl.yml
+
   load:
+    needs: musl
     strategy:
       fail-fast: false
       matrix:
@@ -42,9 +48,14 @@ jobs:
         with:
           # renovate: datasource=crate depName=just
           just-version: "1.59.0"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: speculaire-${{ matrix.arch }}-unknown-linux-musl
+          path: target/musl/${{ matrix.arch }}-unknown-linux-musl
+      # Artifacts drop the executable bit.
       - env:
           TARGET: ${{ matrix.arch }}-unknown-linux-musl
-        run: just musl "$TARGET"
+        run: chmod +x "target/musl/$TARGET/speculaire"
       # The report goes to the job summary, a missed target or not.
       # The input reaches the shell as data, split into words with no glob.
       - shell: bash
