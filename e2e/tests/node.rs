@@ -1,6 +1,6 @@
 //! The node image and the installed binary: what every later suite assumes.
 
-use e2e::{Cluster, Runtime, TEST_IMAGE};
+use e2e::{Cluster, Runtime, TEST_IMAGE, poll};
 
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
@@ -9,18 +9,22 @@ fn every_node_is_ready_on_the_pinned_runtime_and_kubernetes() {
     let runtime = format!("{}://{}", cluster.runtime().scheme(), cluster.release());
     // A kubelet that asked its runtime for its version while the runtime reloaded (`speculaire configure` reloads CRI-O)
     // reports `Unknown` until its next status update, at most 10 s later.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    let nodes = loop {
-        let nodes = cluster.nodes().unwrap();
-        if nodes
-            .iter()
-            .all(|node| node.ready && node.runtime == runtime)
-            || std::time::Instant::now() > deadline
-        {
-            break nodes;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(2));
-    };
+    let nodes = poll(
+        std::time::Duration::from_secs(60),
+        || {
+            format!(
+                "not every node is ready on {runtime}: {:?}",
+                cluster.nodes()
+            )
+        },
+        || {
+            let nodes = cluster.nodes().unwrap();
+            nodes
+                .iter()
+                .all(|node| node.ready && node.runtime == runtime)
+                .then_some(nodes)
+        },
+    );
     assert_eq!(
         nodes.len(),
         3,
@@ -28,8 +32,6 @@ fn every_node_is_ready_on_the_pinned_runtime_and_kubernetes() {
     );
     let kubelet = format!("v{}.", cluster.kubernetes());
     for node in &nodes {
-        assert!(node.ready, "{node:?}");
-        assert_eq!(node.runtime, runtime, "{node:?}");
         assert!(
             node.kubelet.starts_with(&kubelet),
             "{node:?}: want {kubelet}*"

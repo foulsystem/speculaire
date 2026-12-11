@@ -10,11 +10,11 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use e2e::Cluster;
 use e2e::daemonset::{NAMESPACE, RELEASE};
 use e2e::logs::tail;
 use e2e::node::TRUSTED_ROOT;
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, runnable_policy};
+use e2e::{Cluster, until};
 
 /// The longest an edit of `policy.yaml` may take to start the pod it refused (D210): the kubelet's sync of the agent's
 /// pod, every `SyncFrequency` (1 min) plus up to half of it, `config.poll_interval` (10 s), and two of the kubelet's
@@ -150,18 +150,16 @@ fn edit(text: &str, from: &str, to: &str) -> String {
 
 /// Waits until the agent on `node` warns, since `since`, that a reload kept the running `key`.
 fn warned(cluster: &Cluster, node: &str, since: SystemTime, key: &str) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let logs = cluster.agent_logs(node, Some(since)).unwrap();
-        if logs
-            .iter()
-            .any(|entry| entry.message.starts_with(KEPT) && entry.field("key") == Some(key))
-        {
-            return;
-        }
-        assert!(Instant::now() < deadline, "{node}: {}", tail(&logs, 30));
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    let logs = || cluster.agent_logs(node, Some(since)).unwrap();
+    until(
+        Duration::from_secs(60),
+        || format!("{node}: {}", tail(&logs(), 30)),
+        || {
+            logs()
+                .iter()
+                .any(|entry| entry.message.starts_with(KEPT) && entry.field("key") == Some(key))
+        },
+    );
 }
 
 /// Runs a pod of `image` on `node`, sees the gate refuse it, then has `kubectl` edit `policy.yaml` alone to `allowing`:

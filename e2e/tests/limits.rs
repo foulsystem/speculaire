@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 use e2e::logs::tail;
 use e2e::registry::Proxy;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, Upstream};
-use e2e::{Cluster, IpFamily, Runtime};
+use e2e::{Cluster, IpFamily, Runtime, poll, until};
 
 const STORE: &str = "/var/lib/speculaire/artifacts";
 
@@ -223,19 +223,12 @@ impl Worker {
 
     /// Waits until the agent's logs since `since` have a message holding `line`, 10 s at most.
     fn logs(&self, since: SystemTime, line: &str) {
-        let start = Instant::now();
-        loop {
-            let logs = self.cluster.agent_logs(&self.name, Some(since)).unwrap();
-            if logs.iter().any(|entry| entry.message.contains(line)) {
-                return;
-            }
-            assert!(
-                start.elapsed() < Duration::from_secs(10),
-                "no `{line}` in the logs:\n{}",
-                tail(&logs, 30)
-            );
-            sleep(Duration::from_millis(200));
-        }
+        let logs = || self.cluster.agent_logs(&self.name, Some(since)).unwrap();
+        until(
+            Duration::from_secs(10),
+            || format!("no `{line}` in the logs:\n{}", tail(&logs(), 30)),
+            || logs().iter().any(|entry| entry.message.contains(line)),
+        );
     }
 
     /// Whether the store holds every artifact of `image`.
@@ -294,18 +287,15 @@ fn a_429_to_discovery_pauses_its_host_for_every_image_until_retry_after() {
 
     worker.sh(&format!("crictl pull {HOST}/{SIGNED}"));
     // The time of the 429, as the test sees it: the agent got it a moment before.
-    let start = Instant::now();
-    let (refused, refused_at) = loop {
-        let requests = proxy.requests().unwrap();
-        if let Some(at) = requests.iter().position(|r| r.status == 429) {
-            break (at, Instant::now());
-        }
-        assert!(
-            start.elapsed() < Duration::from_secs(10),
-            "no 429: {requests:?}"
-        );
-        sleep(Duration::from_millis(100));
-    };
+    let (refused, refused_at) = poll(
+        Duration::from_secs(10),
+        || format!("no 429: {:?}", proxy.requests().unwrap()),
+        || {
+            let requests = proxy.requests().unwrap();
+            let at = requests.iter().position(|r| r.status == 429)?;
+            Some((at, Instant::now()))
+        },
+    );
     for image in [&signed, &limited] {
         if image.reference == LIMITED {
             // The second image, pulled from the same host within the window.
@@ -340,23 +330,25 @@ fn a_429_to_discovery_pauses_its_host_for_every_image_until_retry_after() {
     }
 
     // Then both images' artifacts, without another pull.
-    while !(worker.holds(&signed) && worker.holds(&limited)) {
-        assert!(
-            refused_at.elapsed() < WITHIN,
-            "the store lacks artifacts {} s after the 429: {:?}\n{}{}",
-            refused_at.elapsed().as_secs(),
-            proxy.requests().unwrap().split_off(refused + 1),
-            worker.sh(&format!("ls -R {STORE}")),
-            tail(
-                &worker
-                    .cluster
-                    .agent_logs(&worker.name, Some(since))
-                    .unwrap(),
-                30
+    until(
+        WITHIN.saturating_sub(refused_at.elapsed()),
+        || {
+            format!(
+                "the store lacks artifacts {} s after the 429: {:?}\n{}{}",
+                refused_at.elapsed().as_secs(),
+                proxy.requests().unwrap().split_off(refused + 1),
+                worker.sh(&format!("ls -R {STORE}")),
+                tail(
+                    &worker
+                        .cluster
+                        .agent_logs(&worker.name, Some(since))
+                        .unwrap(),
+                    30
+                )
             )
-        );
-        sleep(Duration::from_millis(200));
-    }
+        },
+        || worker.holds(&signed) && worker.holds(&limited),
+    );
     println!(
         "both images' artifacts held {} ms after the 429",
         refused_at.elapsed().as_millis()

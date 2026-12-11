@@ -246,11 +246,11 @@ fn an_agent_stopped_while_it_serves_leaves_lookups_within_1_s_and_finishes_the_u
     let nodes = &nodes;
     let (gone, stopped) = std::thread::scope(|scope| {
         let pull = scope.spawn(|| nodes.pull(&nodes.b, &image));
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while nodes.metric(&nodes.a, UPLOAD_BYTES) < sent + f64::from(1 << 20) {
-            assert!(Instant::now() < deadline, "A sent B no layer");
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        until(
+            Duration::from_secs(20),
+            || "A sent B no layer".to_owned(),
+            || nodes.metric(&nodes.a, UPLOAD_BYTES) >= sent + f64::from(1 << 20),
+        );
         // Both ends are read on the nodes' clock: `docker exec` takes a loaded host hundreds of milliseconds to start
         // the stop and to return each lookup, which the bound is not about.
         let start = Instant::now();

@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use e2e::node::CONFIG;
-use e2e::{Cluster, IpFamily, Runtime};
+use e2e::{Cluster, IpFamily, Runtime, poll, until};
 
 /// containerd's config, to which the suite adds the validator section.
 const CONTAINERD: &str = "/etc/containerd/config.toml";
@@ -126,37 +126,36 @@ impl Node {
     /// Waits until kube-scheduler runs in a pod that carries [`TOLERATE`] or not, as `annotated` says, in a container
     /// other than `other`, and returns that container's ID.
     fn scheduler(&self, annotated: bool, other: &str) -> String {
-        let deadline = Instant::now() + Duration::from_secs(90);
-        loop {
-            let pods: serde_json::Value = serde_json::from_str(
-                &self.sh("crictl pods --name kube-scheduler --state ready -o json"),
-            )
-            .unwrap();
-            let found = pods["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|pod| (pod["annotations"][TOLERATE] == "true") == annotated)
-                .filter_map(|pod| pod["id"].as_str())
-                .flat_map(|pod| {
-                    self.sh(&format!(
-                        "crictl ps -q --name kube-scheduler --state running --pod {pod}"
-                    ))
-                    .lines()
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-                })
-                .find(|id| id != other);
-            if let Some(id) = found {
-                return id;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "{}: kube-scheduler does not run, annotated {annotated}",
-                self.name
-            );
-            std::thread::sleep(Duration::from_millis(500));
-        }
+        poll(
+            Duration::from_secs(90),
+            || {
+                format!(
+                    "{}: kube-scheduler does not run, annotated {annotated}",
+                    self.name
+                )
+            },
+            || {
+                let pods: serde_json::Value = serde_json::from_str(
+                    &self.sh("crictl pods --name kube-scheduler --state ready -o json"),
+                )
+                .unwrap();
+                pods["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|pod| (pod["annotations"][TOLERATE] == "true") == annotated)
+                    .filter_map(|pod| pod["id"].as_str())
+                    .flat_map(|pod| {
+                        self.sh(&format!(
+                            "crictl ps -q --name kube-scheduler --state running --pod {pod}"
+                        ))
+                        .lines()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                    })
+                    .find(|id| id != other)
+            },
+        )
     }
 
     /// The file that holds the runtime's validator section.
@@ -415,10 +414,8 @@ fn break_glass(node: &Node) {
     };
     mode("audit", "enforce");
     node.start("default", "speculaire-e2e-glass");
-    let deadline = Instant::now() + Duration::from_secs(90);
-    loop {
-        let state = node
-            .cluster
+    let state = || {
+        node.cluster
             .kubectl(&[
                 "get",
                 "pod",
@@ -426,13 +423,13 @@ fn break_glass(node: &Node) {
                 "-o",
                 r"jsonpath={.status.containerStatuses[0].state.waiting.message}",
             ])
-            .unwrap();
-        if state.contains("unmatched") {
-            break;
-        }
-        assert!(Instant::now() < deadline, "enforce: {state:?}");
-        std::thread::sleep(Duration::from_millis(500));
-    }
+            .unwrap()
+    };
+    until(
+        Duration::from_secs(90),
+        || format!("enforce: {:?}", state()),
+        || state().contains("unmatched"),
+    );
 
     // Step 1: back to audit, the rejected pod starts on kubelet's next retry.
     mode("enforce", "audit");

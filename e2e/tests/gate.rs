@@ -1061,7 +1061,7 @@ fn prewarmed(worker: &Worker, runnable: &str) {
             &[r#"result="allow""#, r#"trigger="manifest""#],
         )
     };
-    let deadline = written + Duration::from_secs(30);
+    let within = Duration::from_secs(30).saturating_sub(written.elapsed());
     let held = |node: &String| cluster.lists(node, runnable).unwrap();
     let waves = || {
         cluster.reflectors().map(|reflector| {
@@ -1072,16 +1072,18 @@ fn prewarmed(worker: &Worker, runnable: &str) {
         })
     };
     let before = waves();
-    while !(held(&worker.node) && allowed() > 0 && elsewhere.iter().all(held)) {
-        assert!(
-            Instant::now() < deadline,
-            "{}: {:?}, list waves {before:?} then {:?}",
-            worker.node,
-            worker.series("speculaire_verifications_total"),
-            waves()
-        );
-        std::thread::sleep(Duration::from_millis(250));
-    }
+    until(
+        within,
+        || {
+            format!(
+                "{}: {:?}, list waves {before:?} then {:?}",
+                worker.node,
+                worker.series("speculaire_verifications_total"),
+                waves()
+            )
+        },
+        || held(&worker.node) && allowed() > 0 && elsewhere.iter().all(held),
+    );
     eprintln!(
         "{}: prewarmed {:?} after the write",
         worker.node,

@@ -6,14 +6,14 @@
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use e2e::balancer::PORT;
 use e2e::logs::tail;
 use e2e::node::Metrics;
 use e2e::reflector::KUBELET;
 use e2e::upstream::Kind;
-use e2e::{Cluster, IpFamily};
+use e2e::{Cluster, IpFamily, until};
 
 fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
     cluster.exec(node, &["sh", "-c", script]).unwrap()
@@ -31,19 +31,17 @@ fn answers(cluster: &Cluster, client: &str) -> BTreeSet<String> {
 /// Waits until the connections through the balancer reach `expected` only: it checks its backends every second.
 fn wait_answers(cluster: &Cluster, client: &str, expected: &[&str]) {
     let expected: BTreeSet<String> = expected.iter().map(|&n| n.to_owned()).collect();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let answers = answers(cluster, client);
-        if answers == expected {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{answers:?}, not {expected:?}\n{}",
-            diagnostics(cluster, client)
-        );
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    until(
+        Duration::from_secs(30),
+        || {
+            let answers = answers(cluster, client);
+            format!(
+                "{answers:?}, not {expected:?}\n{}",
+                diagnostics(cluster, client)
+            )
+        },
+        || answers(cluster, client) == expected,
+    );
 }
 
 /// The reflectors' logs, a `Members` call from `client` to each reflector and to the balancer, and Envoy's log.
@@ -236,14 +234,11 @@ fn an_agent_stops_starts_and_comes_back_after_a_kill() {
     let pid = || cluster.agent_pid(&client).unwrap();
     let killed = pid();
     cluster.kill_agent(&client).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while [killed, None].contains(&pid()) {
-        assert!(
-            Instant::now() < deadline,
-            "systemd did not restart the agent"
-        );
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    until(
+        Duration::from_secs(30),
+        || "systemd did not restart the agent".to_owned(),
+        || ![killed, None].contains(&pid()),
+    );
     cluster.wait_ready(&client).unwrap();
     cluster.reset_agent(&client).unwrap();
 }
