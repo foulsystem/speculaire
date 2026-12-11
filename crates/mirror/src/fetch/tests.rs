@@ -283,6 +283,28 @@ pub(crate) fn assert_counted(handle: &PrometheusHandle, lines: &[&str]) {
     }
 }
 
+/// A download dropped before its end, by a client that hung up or content larger than wanted, counts as an `error`.
+#[tokio::test]
+async fn a_download_dropped_before_its_end_counts_as_an_error() {
+    let (handle, _guard) = recorder();
+    let mut nodes = Nodes::new();
+    let blob = pattern(SIZE, 0);
+    let digest = sha(&blob);
+    let (a, _) = nodes.peer("node-a", &[(&digest, &blob)], 4).await;
+    let fetcher = nodes.fetcher(vec![a], SETTINGS);
+    let mut download = fetcher.download(Kind::Blob, &digest).await.unwrap();
+    assert!(download.next().await.unwrap().is_some());
+    drop(download);
+    assert!(fetcher.whole_up_to(Kind::Blob, &digest, 1).await.is_none());
+    assert_counted(
+        &handle,
+        &[
+            r#"speculaire_peer_fetches_total{result="error",zone="none"} 2"#,
+            r#"speculaire_peer_fetch_seconds_count{result="error",zone="none"} 2"#,
+        ],
+    );
+}
+
 #[tokio::test]
 async fn a_blob_and_a_manifest_come_whole_from_a_peer_that_holds_them() {
     let (handle, _guard) = recorder();
@@ -1124,6 +1146,13 @@ fn a_head_gives_the_size_only_for_the_content_asked_for() {
             partial,
             vec![("content-length", "6"), ("content-range", "bytes 5-9/10")],
             5,
+            Err(Fetched::Error),
+        ),
+        // A range past its own end.
+        (
+            partial,
+            vec![("content-length", "1"), ("content-range", "bytes 10-5/6")],
+            10,
             Err(Fetched::Error),
         ),
         (
