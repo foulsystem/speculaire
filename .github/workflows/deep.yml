@@ -108,7 +108,14 @@ jobs:
           just-version: "1.59.0"
       # The stable of rust-toolchain.toml, which builds Kani's driver.
       - run: rustup toolchain install
-      - run: cargo install --locked kani-verifier@"$KANI_VERSION"
+      # Kani's driver compiles from source for minutes; a pull request's later pushes restore it.
+      - id: kani-driver
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/bin/*kani
+          key: kani-${{ env.KANI_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+      - if: steps.kani-driver.outputs.cache-hit != 'true'
+        run: cargo install --locked kani-verifier@"$KANI_VERSION"
       - run: cargo kani setup
       - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
