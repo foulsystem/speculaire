@@ -293,6 +293,22 @@ fn user_at(registries: &CrioRegistries, name: &str) -> Option<String> {
 }
 
 #[test]
+fn a_docker_hub_login_is_found_under_docker_io_and_its_namespaces() {
+    let node = Node::new();
+    // go.podman.io/image looks a login up by `reference.Domain()`, `docker.io`, not the API's host.
+    node.put(
+        "/run/containers/0/auth.json",
+        r#"{"auths":{"docker.io/myorg":{"auth":"YWxpY2U6czNjcmV0"}}}"#,
+    );
+    let registries = node.registries();
+    assert_eq!(
+        user_at(&registries, "docker.io/myorg/app"),
+        Some("alice".to_owned())
+    );
+    assert_eq!(user_at(&registries, "docker.io/library/busybox"), None);
+}
+
+#[test]
 fn a_credential_file_that_is_not_valid_leaves_the_hosts_that_reach_it_anonymous_and_is_reported_once()
  {
     let node = Node::new();
