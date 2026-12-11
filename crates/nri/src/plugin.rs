@@ -461,7 +461,11 @@ fn configuration(request: ConfigureRequest) -> Configuration {
         runtime_version,
         nri_version,
         registration_timeout: millis(registration_timeout),
-        request_timeout: millis(request_timeout),
+        // NRI before v0.7.0 announces none (v0.7.0 `pkg/api/api.proto:120`): zero would refuse every request at once.
+        request_timeout: match millis(request_timeout) {
+            Duration::ZERO => REQUEST_TIMEOUT,
+            timeout => timeout,
+        },
     }
 }
 
@@ -793,6 +797,12 @@ mod tests {
         );
         assert_eq!(announced.registration_timeout, Duration::ZERO);
         assert_eq!(announced.request_timeout, Duration::from_secs(2));
+        // A runtime that announces no request timeout waits NRI's default, not none.
+        let unannounced = configuration(ConfigureRequest {
+            request_timeout: 0,
+            ..ConfigureRequest::default()
+        });
+        assert_eq!(unannounced.request_timeout, REQUEST_TIMEOUT);
         for nri in ["", version::UNKNOWN, version::DEVEL] {
             assert_eq!(
                 read("containerd", "v2.4.2", nri).nri_version,
