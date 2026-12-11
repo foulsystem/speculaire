@@ -17,7 +17,7 @@
 //! It runs on Linux only: the RSS comes from `/proc/<pid>/status`.
 
 mod agents;
-mod exposition;
+pub mod exposition;
 mod node;
 mod peer;
 mod prewarm;
@@ -286,7 +286,7 @@ async fn measure(
     let mut answered = 0;
     let seconds = steady.elapsed().as_secs_f64();
     for (before, reflector) in before.iter().zip(reflectors) {
-        let theirs = before.since(&reflector.lookups().await?)?;
+        let theirs = reflector.lookups().await?.since(before)?;
         m.lookup_p99 = m.lookup_p99.max(theirs.quantile(0.99));
         answered += theirs.count();
         m.steady_rss = m.steady_rss.max(Some(reflector.memory("VmRSS")?));

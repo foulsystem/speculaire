@@ -143,7 +143,7 @@ fn every_scraped_metric_is_in_the_catalog() {
         cluster.wait_ready(&node).unwrap();
         // The protobuf exposition, the only one with native histograms (D34).
         let exposition = cluster.exposition(&node).unwrap().unwrap();
-        let names = e2e::node::families(&exposition).unwrap();
+        let names = speculaire_load::exposition::families(&exposition).unwrap();
         assert!(
             names.iter().any(|name| name == "speculaire_build_info"),
             "{node}: {names:?}"

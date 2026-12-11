@@ -365,7 +365,7 @@ impl Agent {
     pub(crate) async fn lookups(&self) -> anyhow::Result<Buckets> {
         let (status, body) = get(self.metrics, "/metrics", PROTOBUF).await?;
         ensure!(status == 200, "/metrics answered {status}");
-        Buckets::parse(&body, LOOKUP)
+        Buckets::parse(&body, LOOKUP, None)
     }
 
     /// A size in `/proc/<pid>/status`, such as `VmRSS` or `VmHWM`, in bytes.

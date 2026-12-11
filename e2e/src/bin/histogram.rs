@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use e2e::node::Native;
+use speculaire_load::exposition::Buckets;
 
 fn main() -> ExitCode {
     match run(&std::env::args().skip(1).collect::<Vec<_>>()) {
@@ -28,9 +28,12 @@ fn run(args: &[String]) -> Result<(u64, f64), String> {
             "usage: histogram <name> <percent> <before> <after> [<before> <after>]...".to_owned(),
         );
     };
-    let percent = percent
-        .parse()
-        .map_err(|err| format!("percent {percent}: {err}"))?;
+    let quantile = percent
+        .parse::<u8>()
+        .ok()
+        .filter(|percent| *percent <= 100)
+        .map(|percent| f64::from(percent) / 100.0)
+        .ok_or_else(|| format!("percent {percent}: not an integer from 0 to 100"))?;
     let (pairs, []) = readings.as_chunks::<2>() else {
         return Err("readings come in pairs, a before and an after".to_owned());
     };
@@ -39,14 +42,15 @@ fn run(args: &[String]) -> Result<(u64, f64), String> {
     }
     let read = |path: &String| {
         let bytes = std::fs::read(path).map_err(|err| format!("{path}: {err}"))?;
-        Native::decode(&bytes, name, None).map_err(|err| format!("{path}: {err}"))
+        Buckets::parse(&bytes, name, None).map_err(|err| format!("{path}: {err:#}"))
     };
-    let mut set = Native::default();
+    let mut set = Buckets::default();
     for [before, after] in pairs {
-        let since = read(after)?.since(&read(before)?).ok_or_else(|| {
-            format!("{after} holds fewer samples than {before}: the agent restarted in between")
-        })?;
-        set.merge(&since)?;
+        let since = read(after)?
+            .since(&read(before)?)
+            .map_err(|err| format!("{before} to {after}: {err:#}"))?;
+        set.merge(&since).map_err(|err| format!("{err:#}"))?;
     }
-    Ok((set.count, set.percentile(percent)))
+    let seconds = set.quantile(quantile).unwrap_or_default();
+    Ok((set.count(), seconds.as_secs_f64()))
 }

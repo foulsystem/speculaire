@@ -791,7 +791,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Inputs:** `just bench <kubeconfig>` builds a missing `just musl` binary itself. `bench.yml` installs protoc: building the e2e crate needs it, and its absence failed the nightly of 2026-11-21 (44894951306).
 - **Because:**
   - D35's third run prices what an operator turns on first, audit under a policy. A policy no bench image matches leaves each decision `unmatched` and verifies nothing; one they fail prices discovery, verification and the gate's wait for a verdict.
-  - The text exposition omits native histograms (D34): reading the protobuf one reuses the e2e harness's `Native` (D174) over a parser in shell.
+  - The text exposition omits native histograms (D34): reading the protobuf one reuses `speculaire_load::exposition`, the decoder the load and the e2e suites (D174) share, over a parser in shell.
   - One look, apart from the reset, names every leftover at once and runs alone in a test; the reset keeps its wait for containerd's garbage collection.
 - **Measured:** the dispatched run 44945169635 (2026-11-21, Kubernetes 1.37.0, containerd 2.4.2, Spegel v0.8.1) took 16 minutes on arm64 and 20 on amd64, `just bench` 5.3 and 6.3. Per set, 8 decisions over the nodes: on each worker and in each phase, one for the bench image and one `unmatched`. Gate p99 in ms, amd64 / arm64:
 

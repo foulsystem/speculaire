@@ -58,7 +58,7 @@ impl Nodes {
                 ("result", "no_reflector"),
             )
             .unwrap()
-            .count
+            .count()
     }
 
     /// What `node`'s mirror left to the upstream: the blob requests that fell through on containerd, the bytes it
