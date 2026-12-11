@@ -27,7 +27,7 @@ use speculaire_oci::platform::Host;
 use speculaire_oci::reference::Digest;
 use speculaire_oci::referrers::{self, Descriptor, Referrer};
 use speculaire_registry::{Client, Request, Response, link};
-use speculaire_runtime::registries::{Reference, Registries, Source};
+use speculaire_runtime::registries::{Endpoint, Reference, Registries, Source};
 use tokio::time::Instant;
 use tracing::{debug, info, instrument, warn};
 
@@ -373,7 +373,7 @@ impl Discovery {
         root: &Digest,
         held: Option<&Bytes>,
     ) -> Result<Fetched<Option<Bytes>>, Paused> {
-        let Some(response) = self
+        let Some((response, _)) = self
             .send(upstream, Method::HEAD, &path, manifest::ACCEPT)
             .await?
         else {
@@ -489,11 +489,10 @@ impl Discovery {
         target: &Digest,
     ) -> Result<Vec<Descriptor>, Paused> {
         let repository = &upstream.source.repository;
-        let root = &upstream.source.candidates[0].root;
         let mut descriptors = Vec::new();
         let mut path = format!("/{repository}/referrers/{target}");
         for page in 0..self.limits.pages {
-            let Some(response) = self
+            let Some((response, answered)) = self
                 .send(upstream, Method::GET, &path, referrers::INDEX)
                 .await?
             else {
@@ -509,7 +508,7 @@ impl Discovery {
                 .iter()
                 .filter_map(|value| value.to_str().ok())
                 .find_map(link::next)
-                .and_then(|next| below(next, root));
+                .and_then(|next| below(next, &answered.root));
             let Some(bytes) = self.body(upstream, response, None).await else {
                 return Ok(descriptors);
             };
@@ -636,7 +635,7 @@ impl Discovery {
         digest: &Digest,
     ) -> Result<bool, Error> {
         let path = format!("/{}/blobs/{digest}", upstream.source.repository);
-        let Some(response) = self.send(upstream, Method::GET, &path, "*/*").await? else {
+        let Some((response, _)) = self.send(upstream, Method::GET, &path, "*/*").await? else {
             return Ok(false);
         };
         if response.status != StatusCode::OK {
@@ -675,7 +674,7 @@ impl Discovery {
 
     /// The tag at `path`, asked by `HEAD` and fetched only when it exists (D38).
     async fn tag(&self, upstream: &Upstream, path: String) -> Result<Fetched<Bytes>, Paused> {
-        let Some(response) = self
+        let Some((response, _)) = self
             .send(upstream, Method::HEAD, &path, manifest::ACCEPT)
             .await?
         else {
@@ -697,7 +696,7 @@ impl Discovery {
         path: String,
         digest: Option<&Digest>,
     ) -> Result<Fetched<Bytes>, Paused> {
-        let Some(response) = self
+        let Some((response, _)) = self
             .send(upstream, Method::GET, &path, manifest::ACCEPT)
             .await?
         else {
@@ -747,18 +746,18 @@ impl Discovery {
     }
 
     /// Asks each candidate of the upstream's source in turn, its paused hosts passed: the first answer that is no
-    /// refusal, whatever its status, else `None`.
+    /// refusal, whatever its status, with the candidate that gave it, else `None`.
     ///
     /// # Errors
     ///
     /// When a host refused, or was paused, and no other answered.
-    async fn send(
+    async fn send<'u>(
         &self,
-        upstream: &Upstream,
+        upstream: &'u Upstream,
         method: Method,
         path: &str,
         accept: &'static str,
-    ) -> Result<Option<Response>, Paused> {
+    ) -> Result<Option<(Response, &'u Endpoint)>, Paused> {
         let request = Request {
             method,
             path: path.to_owned(),
@@ -780,7 +779,7 @@ impl Discovery {
                 Ok(response) => {
                     let Some(refusal) = response.refusal() else {
                         self.pauses.answered(host);
-                        return Ok(Some(response));
+                        return Ok(Some((response, endpoint)));
                     };
                     metrics::fetched(&upstream.label, Outcome::RateLimited);
                     let until = self.pauses.refused(host, refusal, Instant::now());

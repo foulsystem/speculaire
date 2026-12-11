@@ -448,6 +448,36 @@ async fn the_api_pages_are_followed_and_no_fallback_tag_is_asked() {
     );
 }
 
+/// The next page's link is below the root of the candidate that answered, not of the first.
+#[tokio::test]
+async fn the_api_pages_of_a_later_candidate_are_followed_below_its_root() {
+    let first = Endpoint {
+        root: "/v2/prefixed".to_owned(),
+        ..Endpoint::new(false, closed().await)
+    };
+    let test = Test::with(Limits::new(1024), |registry| {
+        vec![first, registry.endpoint()]
+    })
+    .await;
+    let root = test.root();
+    let (_, one) = test.bundle(&root, BUNDLE, b"one");
+    let (second, two) = test.bundle(&root, EMPTY, b"two");
+    let page = format!("/app/referrers/{root}?n=1&last=x");
+    test.referrers(
+        &format!("/app/referrers/{root}"),
+        &[one],
+        Some(&format!("/v2{page}")),
+    );
+    test.referrers(&page, &[two], None);
+
+    let artifacts = test.discover(&root).await.unwrap();
+
+    assert!(
+        artifacts.iter().any(|artifact| artifact.manifest == second),
+        "{artifacts:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_referrer_of_another_subject_and_a_cosign_attestation_are_dropped_the_latter_unfetched() {
     let test = Test::start().await;
