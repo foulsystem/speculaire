@@ -3,8 +3,9 @@
 //
 // `version` reads nothing and prints the containerd and NRI versions the oracle links. Every other subcommand reads
 // cases as JSON lines on stdin and prints one JSON line per case on stdout (D70): `hosts` and `config` run containerd's
-// registry configuration code, `registries`, `certs` and `auth` that of go.podman.io/image, which CRI-O links; `reference` and `platform` run the image reference and platform
-// parsers of containerd's CRI plugin; `nri-version` runs NRI's inference of a runtime's NRI version.
+// registry configuration code, `registries`, `certs` and `auth` that of go.podman.io/image, which CRI-O links;
+// `reference` runs the image reference parser of containerd's CRI plugin, and `platform` its platform matcher and
+// pick of an index's image; `nri-version` runs NRI's inference of a runtime's NRI version.
 //
 // `nri-runtime` is a session: each JSON line is a command to an NRI runtime on pkg/adaptation, which drives plugins
 // as containerd and CRI-O do, or to its raw mode, which writes frames pkg/adaptation never sends (nri.go, nriraw.go).

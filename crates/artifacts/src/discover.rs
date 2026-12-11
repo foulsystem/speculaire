@@ -300,7 +300,7 @@ impl Discovery {
     fn platform(&self, index: Option<&[u8]>) -> Option<(Digest, Vec<Digest>)> {
         let index = Index::parse(index?).ok()?;
         let platform = index.platform_manifest(&self.platform)?;
-        let attestations = index.attestations(platform).into_iter().cloned().collect();
+        let attestations = index.attestations(platform).cloned().collect();
         Some((platform.clone(), attestations))
     }
 

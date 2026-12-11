@@ -58,7 +58,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
   - The residual gap is a retag to an image with identical layers but a different config. It is accepted on 2.3 with the warning, and closed on 2.4.
 - **Revisit when:** containerd 2.3 reaches end of life. Then drop the 2.3 path.
 
-## D81: References and platforms are parsed as containerd's CRI plugin parses them, by a port that only its parser can build (amends D11, D15, D70)
+## D81: References and platforms are parsed as containerd's CRI plugin parses them, by a port that only its parser can build (amends D11, D15, D70; amended by D284)
 
 - **Decision:**
   - `crates/oci` (`speculaire-oci`) holds `reference` and `platform`. A `Reference` is `domain/path` with an optional tag and digest, built only by `Reference::parse_docker_ref` (what `ParseDockerRef` makes of an image name: normalized, with `latest` when there is no tag or digest, and only the digest when there are both) or `parse_normalized_named` (the same, a missing tag staying missing). It has no constructor from parts and no `From<String>`, so one that exists is normalized. Policies match its `name()` (D11).
@@ -487,3 +487,13 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Measured:** `crates/runtime/src/containerd/settings/tests.rs` fails before the change on a 2.4 node exporting the default list and on a 2.3 node without a config file, and passes after; the oracle agrees on the pull of each new config case.
 - **Cost:** a node that keeps containerd's default `config_path` must set it before the agent starts. `docs/support.md` § Known limits lists it.
 - **Revisit when:** a containerd release splits `config_path` in the transfer service, or exports how CRI pulls.
+
+## D284: The platform port is the matcher of an index's entries, and an entry containerd never fetches is no error (amends D13, D81)
+
+- **Decision:**
+  - `platform` keeps `Normalize` and `Only` of the node's `Host`, with `Match` and `Less`; `Parse`, `Format`, `FormatAll` and `OnlyStrict` go, with the `platform` fuzz target and their oracle cases. A `Platform` is ours, normalized once as it is read: OS, architecture, variant, and whether it lists OS features. `oci-spec` leaves the workspace.
+  - `Index::parse` reads an entry as Go's `json.Unmarshal` does: a field absent or `null` is empty. An entry without a valid digest stays, and is never named: when it is the best match, `platform_manifest` is `None`, as containerd's pull fails fetching it.
+- **Because:**
+  - Nothing parsed a specifier or formatted a platform outside the tests: the port and its oracle cases checked code no path ran.
+  - containerd only fetches the entry it picks. An index with an entry it ignores, such as one lacking a digest or an OS, made the gate's pick `None` where containerd runs an image (`index_entries_containerd_does_not_fetch_do_not_stop_a_pick` in `crates/oci/tests/oracle.rs`).
+- **Revisit when:** D81's revisit condition holds, or a caller needs to read a platform specifier.

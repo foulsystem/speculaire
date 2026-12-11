@@ -65,10 +65,6 @@ metrics-exporter-prometheus = { version = "0.18.3", default-features = false, fe
 ] }
 mime = "0.3.18"
 percent-encoding = "2.3.2"
-# D81: the platform of an image index is oci-spec's; the reference is ours.
-oci-spec = { version = "0.10.0", default-features = false, features = [
-  "image",
-] }
 # D14: the local CA and certificates of the mirror, generated with the aws-lc-rs provider (D13).
 rcgen = { version = "0.14.10", default-features = false, features = [
   "aws_lc_rs",
