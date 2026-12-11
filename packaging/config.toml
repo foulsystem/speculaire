@@ -71,7 +71,7 @@
 
 [sbom]
 # The largest SBOM, or other artifact blob, the agent fetches and reads; a larger one is rejected by its listed size
-# (D12, D150).
+# (D12, D150). Restart.
 #max_size = "64MiB"
 
 [artifacts]

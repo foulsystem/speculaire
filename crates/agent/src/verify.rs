@@ -5,12 +5,11 @@
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use speculaire_artifacts::{Discovery, Limits, Local, Store};
+use speculaire_artifacts::Store;
 use speculaire_mirror::fetch::Fetcher;
-use speculaire_oci::platform::Host;
 use speculaire_oci::reference::Reference;
 use speculaire_runtime::Node;
-use speculaire_verify::{Policies, Report, Signatures};
+use speculaire_verify::{Policies, Report};
 
 use crate::config::Config;
 use crate::trust;
@@ -42,17 +41,13 @@ pub fn verify(config: &Config, node: &Node, image: &str) -> anyhow::Result<Repor
     }
     let directory = tempfile::tempdir().context("creating an artifact store")?;
     let store = Arc::new(Store::open(directory.path()).context("opening an artifact store")?);
-    let local: Arc<dyn Local> = Arc::<Store>::clone(&store);
-    let max_size = config.sbom.max_size.get();
-    let discovery = Discovery::new(
+    let (discovery, signatures) = crate::serve::discovery(
+        config,
         Arc::clone(&store),
-        local,
+        Arc::<Store>::clone(&store),
         // Never linked to a peer: it fetches nothing.
         Fetcher::new(crate::serve::fetch_settings(config)),
         registries,
-        config.mirror.address.get().get().to_string(),
-        Host::current(),
-        Limits::new(max_size),
     );
     let runtime = tokio::runtime::Runtime::new().context("starting the runtime")?;
     Ok(runtime.block_on(async {
@@ -61,7 +56,6 @@ pub fn verify(config: &Config, node: &Node, image: &str) -> anyhow::Result<Repor
             Ok(artifacts) => artifacts,
             Err(e) => return Report::undiscovered(image.to_owned(), &matched, &e),
         };
-        let signatures = Signatures::new(max_size);
         Report::check(
             image.to_owned(),
             &signatures,
