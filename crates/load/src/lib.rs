@@ -209,7 +209,9 @@ pub async fn run(settings: &Settings) -> anyhow::Result<Report> {
 
     deltas.abort();
     // The swaps in flight land, and the reflectors' count of pairs is exact again.
-    settled(&reflectors, scenario.agents, pairs).await?;
+    settled(&reflectors, scenario.agents, pairs)
+        .await?
+        .context("a reflector lost pairs in the steady phase")?;
     let mut peak = 0;
     // The resync is the run of one reflector's: two restarted share the runner with twice the streams (D193). Each
     // stop ends the reflector's peak, so it is read before.
