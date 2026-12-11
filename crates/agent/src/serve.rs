@@ -937,13 +937,13 @@ async fn open_reflector(
         .collect();
     let mut settings = Settings::new(members);
     settings.zones = zones.clone();
+    settings.prewarm = Some((Arc::clone(resolver), plans.clone()));
     let opened = match listen::listen(address).await {
         Ok(listener) => Reflector::spawn(listener, identity.credentials(), settings),
         Err(err) => Err(err),
     };
     match opened {
-        Ok(mut opened) => {
-            opened.prewarm(Arc::clone(resolver), plans.clone());
+        Ok(opened) => {
             *reflector = Some(opened);
             status.reflector_listening();
         }

@@ -1,6 +1,7 @@
 //! What a member prewarms: `prewarm.images` as written, and what each resolves to upstream (D51, D185, D186).
 
 use std::error::Error;
+use std::fmt;
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::pin::Pin;
@@ -114,4 +115,10 @@ pub trait Resolve: Send + Sync {
     /// What `image` names now. `known` is its last resolution: one that still holds may be answered without fetching
     /// it again, as a tag's manifest digest tells.
     fn resolve<'a>(&'a self, image: &'a Reference, known: Option<&'a Resolution>) -> Resolving<'a>;
+}
+
+impl fmt::Debug for dyn Resolve {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Resolve")
+    }
 }

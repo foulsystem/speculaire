@@ -21,7 +21,9 @@ pub mod metrics;
 pub mod prewarm;
 pub mod push;
 pub use key::Key;
-pub use outbox::{PushError, Pushes};
+pub use outbox::PushError;
+#[cfg(feature = "testing")]
+pub use outbox::Pushes;
 pub use seed::seeds;
 pub use server::{
     LOOKUP_PEERS, Limits, MIN_PROTOCOL_VERSION, Member, PROTOCOL_VERSION, Reflector,

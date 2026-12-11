@@ -269,12 +269,17 @@ impl Lookups {
     }
 
     async fn ask(&self, digest: &Digest) -> Result<Vec<Peer>, LookupError> {
-        let mut queues: Vec<mpsc::Sender<Ask>> = self.0.links().values().cloned().collect();
-        fastrand::shuffle(&mut queues);
-        let mut queues = queues.into_iter();
-        let first = queues.next().ok_or(LookupError::NoMember)?;
+        // Two members at random, the first asked first: only their queues are cloned.
+        let (first, second) = {
+            let links = self.0.links();
+            let mut chosen = fastrand::choose_multiple(links.values(), 2);
+            fastrand::shuffle(&mut chosen);
+            let mut chosen = chosen.into_iter().cloned();
+            (chosen.next(), chosen.next())
+        };
+        let first = first.ok_or(LookupError::NoMember)?;
         let key = Key::from(digest);
-        Ok(hedged(ask(first, key), queues.next().map(|q| ask(q, key))).await?)
+        Ok(hedged(ask(first, key), second.map(|q| ask(q, key))).await?)
     }
 }
 

@@ -11,6 +11,8 @@ publish.workspace = true
 # D104: what `just bench-micro` measures, in `src/bench.rs`.
 [features]
 bench = []
+# D183: queuing pushes by hand, for the tests of an agent where no wave runs.
+testing = []
 
 [dependencies]
 aws-lc-rs.workspace = true
@@ -43,6 +45,8 @@ prost-build.workspace = true
 divan.workspace = true
 metrics-exporter-prometheus.workspace = true
 speculaire-pki = { workspace = true, features = ["testing"] }
+# The integration tests queue pushes by hand.
+speculaire-reflect = { path = ".", features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

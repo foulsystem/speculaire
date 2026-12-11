@@ -21,7 +21,7 @@ use crate::frame::{self, FrameError, Reader};
 use crate::index::Index;
 use crate::message::{Lookup, Request};
 use crate::metrics::{self, Reason, ServerSeries};
-use crate::outbox::{Outbox, Pending, Pushes, Streams};
+use crate::outbox::{Outbox, Pending, Streams};
 use crate::prewarm::{Plan, Resolve};
 use crate::proto::{self, reflector_message};
 use crate::session::{Rejection, Reply, Session};
@@ -64,6 +64,9 @@ pub struct Settings {
     pub limits: Limits,
     /// Which holders a lookup answers, read at each lookup: `peer.zones` (D221).
     pub zones: watch::Receiver<Zones>,
+    /// The waves to run, if any (D51, D185, D186): of the plan the receiver holds, then of each it changes to, with
+    /// the images the resolver resolves.
+    pub prewarm: Option<(Arc<dyn Resolve>, watch::Receiver<Plan>)>,
 }
 
 impl Settings {
@@ -76,6 +79,7 @@ impl Settings {
             limits: Limits::default(),
             // A receiver keeps the last value its dropped sender sent.
             zones: watch::channel(Zones::default()).1,
+            prewarm: None,
         }
     }
 }
@@ -113,12 +117,13 @@ impl Default for Limits {
 pub struct Reflector {
     address: SocketAddr,
     index: Arc<Index>,
-    pushes: Pushes,
+    #[cfg(feature = "testing")]
+    streams: Arc<Streams>,
     stop: CancellationToken,
     accept: JoinHandle<()>,
     /// Ends once every connection has dropped its [`Api`], whose sender it holds.
     ended: mpsc::Receiver<()>,
-    /// The task of [`Reflector::prewarm`].
+    /// The task of [`Settings::prewarm`].
     waves: Option<JoinHandle<()>>,
 }
 
@@ -131,18 +136,27 @@ impl Reflector {
     pub fn spawn(
         listener: TcpListener,
         credentials: &Arc<Credentials>,
-        settings: Settings,
+        mut settings: Settings,
     ) -> io::Result<Self> {
         let address = listener.local_addr()?;
         let mut tls = credentials.server();
         tls.alpn_protocols = vec![frame::ALPN.to_vec()];
         let stop = CancellationToken::new();
         let index = Arc::default();
-        let pushes = Pushes::default();
+        let streams = Arc::<Streams>::default();
         let (held, ended) = mpsc::channel(1);
+        let waves = settings.prewarm.take().map(|(resolver, plans)| {
+            let waves = Waves::new(
+                plans.borrow().clone(),
+                tokio::time::Instant::now(),
+                Arc::clone(&index),
+                Arc::clone(&streams),
+            );
+            tokio::spawn(wave::run(waves, resolver, plans, stop.clone()))
+        });
         let api = Api {
             index: Arc::clone(&index),
-            streams: Arc::clone(pushes.streams()),
+            streams: Arc::clone(&streams),
             members: proto::MembersResponse {
                 members: settings
                     .members
@@ -167,27 +181,13 @@ impl Reflector {
         Ok(Self {
             address,
             index,
-            pushes,
+            #[cfg(feature = "testing")]
+            streams,
             stop,
             accept,
             ended,
-            waves: None,
+            waves,
         })
-    }
-
-    /// Runs the waves of the plan `plans` holds, then of each it changes to, with the images `resolver` resolves
-    /// (D51, D185, D186), until the reflector stops. A second call replaces the first.
-    pub fn prewarm(&mut self, resolver: Arc<dyn Resolve>, plans: watch::Receiver<Plan>) {
-        let waves = Waves::new(
-            plans.borrow().clone(),
-            tokio::time::Instant::now(),
-            Arc::clone(&self.index),
-            Arc::clone(self.pushes.streams()),
-        );
-        let task = tokio::spawn(wave::run(waves, resolver, plans, self.stop.clone()));
-        if let Some(replaced) = self.waves.replace(task) {
-            replaced.abort();
-        }
     }
 
     /// Where the reflector listens.
@@ -197,9 +197,10 @@ impl Reflector {
     }
 
     /// Queues what the reflector sends its agents unasked (D183).
+    #[cfg(feature = "testing")]
     #[must_use]
-    pub fn pushes(&self) -> Pushes {
-        self.pushes.clone()
+    pub fn pushes(&self) -> crate::Pushes {
+        crate::Pushes(Arc::clone(&self.streams))
     }
 
     /// Refuses every connection as stopping and waits for each to end (D39, D103): agents then announce to the
@@ -561,9 +562,9 @@ mod schedules {
                             .expect("a valid reference")
                     };
                     let (mut ours, mut theirs) = tokio::io::duplex(1 << 16);
-                    let pushes = Pushes::default();
+                    let streams = Streams::default();
                     let node: Arc<str> = Arc::from("a");
-                    let outbox = pushes.streams().open(&node, None);
+                    let outbox = streams.open(&node, None);
                     // The loop of `exchange`, which answers each `Ping`, until the agent closes.
                     let exchange = shuttle::future::spawn(async move {
                         let mut reader = Reader::new(frame::LIMIT);
@@ -583,7 +584,9 @@ mod schedules {
                     });
                     let queue = shuttle::future::spawn(async move {
                         for n in 0..IMAGES {
-                            pushes.prewarm("a", &image(n)).expect("room for each image");
+                            streams
+                                .prewarm("a", &image(n))
+                                .expect("room for each image");
                         }
                     });
                     let ping = proto::AgentMessage {
