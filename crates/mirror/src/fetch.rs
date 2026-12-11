@@ -460,7 +460,7 @@ impl Download {
 
     /// Ends the download once its whole body was hashed: a body that `matched` its digest counts `ok`; one that did not
     /// counts `digest_mismatch` and denies every peer that sent part of it (D52).
-    pub fn finish(self, matched: bool) {
+    pub fn finish(mut self, matched: bool) {
         let result = if matched {
             Fetched::Ok
         } else {
@@ -468,8 +468,18 @@ impl Download {
             Fetched::DigestMismatch
         };
         // The whole body came: the peer that sent its end is still the current one.
-        if let Some(current) = self.current {
+        if let Some(current) = self.current.take() {
             current.attempt.end(&self.shared.series, result);
+        }
+    }
+}
+
+impl Drop for Download {
+    /// A download dropped before [`Download::finish`], by a client that hung up or content larger than wanted, ends
+    /// its current request as an `error`.
+    fn drop(&mut self) {
+        if let Some(current) = self.current.take() {
+            current.attempt.end(&self.shared.series, Fetched::Error);
         }
     }
 }
@@ -646,7 +656,7 @@ pub fn read_head(status: StatusCode, headers: &HeaderMap, offset: u64) -> Result
                 (Some(first), Some(last), Some(size), length)
                     if first == offset
                         && last.checked_add(1) == Some(size)
-                        && size - first == length =>
+                        && size.checked_sub(first) == Some(length) =>
                 {
                     Ok(size)
                 }
