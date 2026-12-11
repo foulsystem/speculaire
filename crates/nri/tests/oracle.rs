@@ -27,20 +27,6 @@ use tokio::time::Instant;
 /// A plugin connects, registers and synchronizes well within this.
 const SETTLE: Duration = Duration::from_secs(30);
 
-fn oracle() -> Option<Oracle> {
-    match Oracle::from_env() {
-        Ok(Some(oracle)) => Some(oracle),
-        Ok(None) => {
-            eprintln!(
-                "skipped: {} is not set (`just oracle` sets it)",
-                speculaire_oracle_harness::ENV
-            );
-            None
-        }
-        Err(e) => panic!("{e}"),
-    }
-}
-
 /// Records what it is given; rejects the containers named `reject`, holds those named `hold` past any deadline.
 /// Configure answers `Reject` when `rejects_on_failure`.
 #[derive(Debug, Default)]
@@ -145,7 +131,9 @@ fn create(name: &str) -> Create {
 
 #[test]
 fn the_plugin_registers_collects_a_split_synchronize_and_answers_with_the_runtimes_timeouts() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = oracle.nri_runtime().unwrap();
     let mut start = Start::new(socket(&dir), "containerd", "v2.4.3");
@@ -221,7 +209,9 @@ fn the_plugin_registers_collects_a_split_synchronize_and_answers_with_the_runtim
 /// plugin (`pkg/adaptation/plugin.go:957-983` at v0.12.5, D198).
 #[test]
 fn past_the_request_timeout_nri_fails_the_creation_only_when_the_plugin_rejects_on_failure() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     for rejects_on_failure in [true, false] {
         let dir = tempfile::tempdir().unwrap();
         let mut runtime = oracle.nri_runtime().unwrap();
@@ -260,7 +250,9 @@ fn past_the_request_timeout_nri_fails_the_creation_only_when_the_plugin_rejects_
 
 #[test]
 fn the_plugin_infers_the_nri_version_cri_o_leaves_empty() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     for (runtime_version, nri_version) in [
         ("v1.35.10", NriVersion::Inferred("v0.11.0")),
         // CRI-O announces its version without a `v` (`internal/version/version.go:26` at v1.37.2), which neither NRI
@@ -294,7 +286,9 @@ fn the_plugin_infers_the_nri_version_cri_o_leaves_empty() {
 
 #[test]
 fn the_registration_fails_after_its_timeout_when_the_runtime_does_not_answer() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = oracle.nri_runtime().unwrap();
     // The raw mode answers nothing on ConnID 2, where the plugin registers.
@@ -311,7 +305,9 @@ fn the_registration_fails_after_its_timeout_when_the_runtime_does_not_answer() {
 
 #[test]
 fn a_frame_over_the_maximum_payload_closes_the_trunk() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = oracle.nri_runtime().unwrap();
     runtime.raw(&socket(&dir), Duration::from_secs(5)).unwrap();
@@ -328,7 +324,9 @@ fn a_frame_over_the_maximum_payload_closes_the_trunk() {
 
 #[test]
 fn with_conn_2_stalled_create_container_on_conn_1_is_answered() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = oracle.nri_runtime().unwrap();
     runtime.raw(&socket(&dir), Duration::from_secs(5)).unwrap();
@@ -442,7 +440,9 @@ fn every_justfile_runtime_pin_is_listed() {
 
 #[test]
 fn the_nri_version_inferred_is_nris_for_every_listed_runtime_version() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let cases = version_cases();
     let answers: Vec<VersionAnswer> = oracle.ask("nri-version", &cases).unwrap();
     assert_eq!(answers.len(), cases.len());

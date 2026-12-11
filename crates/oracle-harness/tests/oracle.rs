@@ -2,8 +2,6 @@
 //! inference table of `pkg/api`, and `nri-runtime` against NRI's own `pkg/stub` plugin and a client that reads the raw
 //! mode's frames. Without `SPECULAIRE_ORACLE` the tests skip, as in `just check`; `just oracle` sets it.
 
-#![expect(clippy::panic, reason = "a test file: its helpers report by panicking")]
-
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::os::unix::net::UnixStream;
@@ -20,20 +18,6 @@ const MAX_PAYLOAD: usize = 10 + (4 << 20);
 
 /// A plugin connects, registers and synchronizes well within this.
 const SETTLE: Duration = Duration::from_secs(30);
-
-fn oracle() -> Option<Oracle> {
-    match Oracle::from_env() {
-        Ok(Some(oracle)) => Some(oracle),
-        Ok(None) => {
-            eprintln!(
-                "skipped: {} is not set (`just oracle` sets it)",
-                speculaire_oracle_harness::ENV
-            );
-            None
-        }
-        Err(e) => panic!("{e}"),
-    }
-}
 
 fn socket(dir: &tempfile::TempDir) -> PathBuf {
     dir.path().join("nri.sock")
@@ -72,7 +56,9 @@ fn create() -> Create {
 
 #[test]
 fn nri_infers_the_version_each_runtime_links() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let case = |runtime: &str, version: &str| VersionCase {
         runtime: runtime.to_owned(),
         version: version.to_owned(),
@@ -95,7 +81,9 @@ fn nri_infers_the_version_each_runtime_links() {
 
 #[test]
 fn the_runtime_drives_a_stub_through_configure_split_synchronize_and_create() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = oracle.nri_runtime().unwrap();
     let mut start = Start::new(socket(&dir), "containerd", "v2.4.2");
@@ -133,7 +121,9 @@ fn the_runtime_drives_a_stub_through_configure_split_synchronize_and_create() {
 
 #[test]
 fn a_stub_infers_the_nri_version_cri_o_leaves_empty() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = oracle.nri_runtime().unwrap();
     let mut start = Start::new(socket(&dir), "cri-o", "v1.35.10");
@@ -147,7 +137,9 @@ fn a_stub_infers_the_nri_version_cri_o_leaves_empty() {
 
 #[test]
 fn a_required_plugin_missing_rejects_every_container() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = oracle.nri_runtime().unwrap();
     let mut start = Start::new(socket(&dir), "containerd", "v2.4.2");
@@ -181,7 +173,9 @@ fn header(stream: &mut UnixStream) -> (u32, usize) {
 
 #[test]
 fn the_raw_mode_writes_an_oversized_frame_as_is() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = oracle.nri_runtime().unwrap();
     runtime.raw(&socket(&dir), Duration::from_secs(5)).unwrap();
@@ -203,7 +197,9 @@ fn the_raw_mode_writes_an_oversized_frame_as_is() {
 
 #[test]
 fn the_raw_mode_stalls_conn_2_while_it_answers_on_conn_1() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = oracle.nri_runtime().unwrap();
     runtime.raw(&socket(&dir), Duration::from_secs(5)).unwrap();

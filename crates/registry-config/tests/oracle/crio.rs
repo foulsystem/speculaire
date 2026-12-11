@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 use secrecy::ExposeSecret;
 use serde::Serialize;
 use serde_json::{Value, json};
+use speculaire_oracle_harness::Oracle;
 use speculaire_registry_config::crio::auth::{self, Lookup};
 use speculaire_registry_config::crio::{Context, certs, registries};
 
-use super::{CA, KEY, expect_same, oracle, seeds, seeds_and_mutations};
+use super::{CA, KEY, expect_same, seeds, seeds_and_mutations};
 
 /// The files of the CRI-O e2e node: the only one is a drop-in named like the main file (`e2e/node/crio`).
 const NODE_REGISTRIES: &str = include_str!("../data/crio/node-registries.conf");
@@ -81,7 +82,9 @@ fn labelled<T: Serialize>(
     ours: impl Fn(&T) -> Value,
     adjust: impl Fn(&mut Value, &mut Value),
 ) {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let asked: Vec<_> = cases.iter().map(|(_, case)| case).collect();
     let theirs: Vec<Value> = oracle.ask(subcommand, &asked).expect("the oracle answers");
     let both: Vec<(String, Value, Value)> = cases

@@ -44,20 +44,6 @@ static LOGS: OnceLock<Logs> = OnceLock::new();
 /// The process's recorder.
 static METRICS: OnceLock<PrometheusHandle> = OnceLock::new();
 
-fn oracle() -> Option<Oracle> {
-    match Oracle::from_env() {
-        Ok(Some(oracle)) => Some(oracle),
-        Ok(None) => {
-            eprintln!(
-                "skipped: {} is not set (`just oracle` sets it)",
-                speculaire_oracle_harness::ENV
-            );
-            None
-        }
-        Err(e) => panic!("{e}"),
-    }
-}
-
 #[derive(Clone, Default)]
 struct Logs(Arc<Mutex<Vec<u8>>>);
 
@@ -274,7 +260,9 @@ fn digest(byte: u8) -> String {
 
 #[test]
 fn the_gate_registers_again_at_once_and_within_2_s_of_a_runtime_that_comes_back() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let start = Start::new(socket(&dir), "containerd", "v2.4.2");
     let mut runtime = oracle.nri_runtime().unwrap();
@@ -333,7 +321,9 @@ fn the_gate_registers_again_at_once_and_within_2_s_of_a_runtime_that_comes_back(
 
 #[test]
 fn the_gate_reads_containerd_s_image_identity_from_nri_and_cri_o_s_from_its_image_id() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     // containerd 2.4 names the image in `Container`, and 2.3 does not, whatever NRI it links; CRI-O 1.35 and 1.36
     // announce no NRI version (D169, D170, D242).
     for (runtime, name, version, nri_version, path) in [
@@ -387,7 +377,9 @@ fn the_gate_reads_containerd_s_image_identity_from_nri_and_cri_o_s_from_its_imag
 
 #[test]
 fn containerd_upgraded_to_2_4_moves_the_gate_off_the_annotation() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut start = Start::new(socket(&dir), "containerd", "v2.3.7");
     start.nri_version = Some("v0.12.0".to_owned());
@@ -421,7 +413,9 @@ fn containerd_upgraded_to_2_4_moves_the_gate_off_the_annotation() {
 /// that keeps it does not (D198).
 #[test]
 fn a_reload_that_changes_the_mode_registers_the_gate_again_with_its_failure_policy() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut nri = oracle.nri_runtime().unwrap();
     nri.start(&Start::new(socket(&dir), "containerd", "v2.4.3"))
@@ -452,7 +446,9 @@ fn a_reload_that_changes_the_mode_registers_the_gate_again_with_its_failure_poli
 
 #[test]
 fn a_runtime_that_is_not_the_nodes_is_refused_until_the_agent_restarts() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = oracle.nri_runtime().unwrap();
     runtime
@@ -491,7 +487,9 @@ fn a_runtime_that_is_not_the_nodes_is_refused_until_the_agent_restarts() {
     reason = "one Synchronize followed through, read in order; the `/*` of the policy it held fooled the lint's count"
 )]
 fn the_containers_synchronize_lists_are_verified_and_the_one_no_policy_allows_is_warned_of_once() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut nri = oracle.nri_runtime().unwrap();
     nri.start(&Start::new(socket(&dir), "containerd", "v2.4.2"))
@@ -614,7 +612,9 @@ fn the_containers_synchronize_lists_are_verified_and_the_one_no_policy_allows_is
 
 #[test]
 fn a_container_created_while_the_agent_stops_gets_its_verdict_and_the_gate_leaves_nri_last() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let mut nri = oracle.nri_runtime().unwrap();
     nri.start(&Start::new(socket(&dir), "containerd", "v2.4.2"))

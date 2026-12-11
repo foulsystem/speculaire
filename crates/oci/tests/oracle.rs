@@ -18,20 +18,6 @@ use speculaire_oci::platform::{self, Host, Matcher};
 use speculaire_oci::reference::Reference;
 use speculaire_oracle_harness::Oracle;
 
-fn oracle() -> Option<Oracle> {
-    match Oracle::from_env() {
-        Ok(Some(oracle)) => Some(oracle),
-        Ok(None) => {
-            eprintln!(
-                "skipped: {} is not set (`just oracle` sets it)",
-                speculaire_oracle_harness::ENV
-            );
-            None
-        }
-        Err(e) => panic!("{e}"),
-    }
-}
-
 /// Error messages differ between Go and Rust: only whether there is one is compared.
 fn normalise(value: &mut Value) {
     match value {
@@ -171,7 +157,9 @@ fn reference_inputs() -> Vec<String> {
 
 #[test]
 fn references_agree_with_containerd() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let mut inputs = reference_inputs();
     inputs.extend(seeds_and_mutations("reference", 40));
     let cases: Vec<ReferenceCase> = inputs
@@ -423,7 +411,9 @@ fn platforms_for_matching() -> Vec<Plat> {
 
 #[test]
 fn platforms_agree_with_containerd() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     // The oracle's own platform decides what a specifier that names one half means.
     let probe = PlatformCase {
         host: true,
@@ -694,7 +684,9 @@ fn pick_cases(count: usize) -> Vec<PickCase> {
 /// The image the gate checks a containerd 2.3 container against is the one containerd runs (D170).
 #[test]
 fn index_picks_agree_with_containerd() {
-    let Some(oracle) = oracle() else { return };
+    let Some(oracle) = Oracle::from_env_or_skip() else {
+        return;
+    };
     let cases = pick_cases(1000);
     let asked: Vec<&PickCase> = cases.iter().collect();
     let theirs: Vec<Value> = oracle.ask("platform", &asked).expect("the oracle answers");
