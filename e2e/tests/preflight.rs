@@ -7,9 +7,9 @@
     reason = "the helpers of a test fail it by panicking"
 )]
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use e2e::{Cluster, Runtime};
+use e2e::{Cluster, Runtime, until};
 
 /// Writes `config` at `/tmp/<name>.toml` on the node, and returns that path.
 fn put(cluster: &Cluster, node: &str, name: &str, config: &str) -> String {
@@ -182,9 +182,8 @@ fn containerd_refuses_a_gate_wait_at_half_of_its_request_timeout() {
         .unwrap();
     assert!(!agent.success, "the agent started: {agent:?}");
     // journald stores the agent's stderr a moment after it ends.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let journal = cluster
+    let journal = || {
+        cluster
             .exec(
                 &node,
                 &[
@@ -194,13 +193,12 @@ fn containerd_refuses_a_gate_wait_at_half_of_its_request_timeout() {
                     "--no-pager",
                 ],
             )
-            .unwrap();
-        if journal.contains("on this node keep") && journal.contains(&line) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "{journal}");
-        std::thread::sleep(Duration::from_millis(200));
-    }
+            .unwrap()
+    };
+    until(Duration::from_secs(10), journal, || {
+        let journal = journal();
+        journal.contains("on this node keep") && journal.contains(&line)
+    });
 }
 
 #[test]

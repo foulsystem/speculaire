@@ -18,7 +18,7 @@ use e2e::registry::{
     self, Access, Certificates, LARGE_IMAGE, PASSWORD, Proxy, Registry, TokenServer, USER,
 };
 use e2e::upstream::CRIO_AUTH_FILE;
-use e2e::{Cluster, IpFamily, Output, Runtime, TEST_IMAGE};
+use e2e::{Cluster, IpFamily, Output, Runtime, TEST_IMAGE, until};
 
 /// What a runtime accepts of a manifest.
 const ACCEPT: &str = "-H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'";
@@ -85,21 +85,21 @@ impl Worker {
     }
 
     fn wait_ready(&self) {
-        let deadline = Instant::now() + Duration::from_secs(120);
-        loop {
-            let ready = self.sh_output(
-                "curl -sf -o /dev/null http://127.0.0.1:7482/readyz && crictl version >/dev/null 2>&1",
-            );
-            if ready.success {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "{}: the agent and the runtime are not both ready",
-                self.name
-            );
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        until(
+            Duration::from_secs(120),
+            || {
+                format!(
+                    "{}: the agent and the runtime are not both ready",
+                    self.name
+                )
+            },
+            || {
+                self.sh_output(
+                    "curl -sf -o /dev/null http://127.0.0.1:7482/readyz && crictl version >/dev/null 2>&1",
+                )
+                .success
+            },
+        );
     }
 
     /// Writes a file of the node, and puts back what it held, or removes it, at the end.
@@ -594,16 +594,17 @@ fn on_crio_lowering_the_bound_of_the_blob_cache_evicts_at_the_next_fill_without_
     assert_eq!(worker.cached(), older);
 
     assert_pulled(&worker.pull(&format!("{}/app/large:1", small.address()), None));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while worker.series("speculaire_blob_cache_bytes") > 12.0 * 1024.0 * 1024.0 {
-        assert!(
-            Instant::now() < deadline,
-            "the cache did not shrink:\n{}\n{}",
-            worker.sh("grep -n max_size /etc/speculaire/config.toml"),
-            tail(&worker.cluster.agent_logs(&worker.name, None).unwrap(), 15)
-        );
-        std::thread::sleep(Duration::from_millis(500));
-    }
+    until(
+        Duration::from_secs(60),
+        || {
+            format!(
+                "the cache did not shrink:\n{}\n{}",
+                worker.sh("grep -n max_size /etc/speculaire/config.toml"),
+                tail(&worker.cluster.agent_logs(&worker.name, None).unwrap(), 15)
+            )
+        },
+        || worker.series("speculaire_blob_cache_bytes") <= 12.0 * 1024.0 * 1024.0,
+    );
     let left = worker.cached();
     for name in &older {
         assert!(!left.contains(name), "{name} is still cached: {left:?}");
@@ -757,18 +758,12 @@ fn on_crio_above_the_bound_the_least_recently_served_blobs_go_first() {
     assert!(evictions < 1.0, "{evictions}");
 
     assert_pulled(&worker.pull(&format!("{}/app/large:1", small.address()), None));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let size = worker.series("speculaire_blob_cache_bytes");
-        if size <= 12.0 * 1024.0 * 1024.0 {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the cache stayed at {size} bytes"
-        );
-        std::thread::sleep(Duration::from_millis(500));
-    }
+    let size = || worker.series("speculaire_blob_cache_bytes");
+    until(
+        Duration::from_secs(60),
+        || format!("the cache stayed at {} bytes", size()),
+        || size() <= 12.0 * 1024.0 * 1024.0,
+    );
     let left = worker.cached();
     assert!(
         worker.series("speculaire_blob_cache_evictions_total")
@@ -808,11 +803,11 @@ fn on_crio_killing_the_agent_mid_pull_fails_that_pull_and_the_next_one_succeeds(
         .spawn()
         .unwrap();
     // A blob is in flight when a file is in the cache's `tmp/`.
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while worker.leftovers().trim().is_empty() {
-        assert!(Instant::now() < deadline, "no blob was ever in flight");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    until(
+        Duration::from_secs(60),
+        || "no blob was ever in flight".to_owned(),
+        || !worker.leftovers().trim().is_empty(),
+    );
     worker.cluster.kill_agent(&worker.name).unwrap();
     let status = pull.wait().unwrap();
     assert!(!status.success(), "the pull went on without the agent");

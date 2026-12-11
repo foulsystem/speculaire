@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use e2e::logs::{Entry, Level, tail};
 use e2e::node::{CONFIG, POLICY, TRUSTED_ROOT};
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, UNSIGNED, Upstream, runnable_policy};
-use e2e::{Cluster, IpFamily, Runtime, until};
+use e2e::{Cluster, IpFamily, Runtime, poll, until};
 use serde_json::Value;
 use speculaire_artifacts::store::Artifact;
 use speculaire_artifacts::testing::{self, Layout};
@@ -155,22 +155,17 @@ impl Worker {
     /// Waits until the store has recorded `case`'s root, and returns the record.
     fn recorded(&self, case: &Case, start: Instant) -> BTreeSet<Recorded> {
         let path = format!("{STORE}/roots/sha256/{}.json", hex(case.layout.root()));
-        let text = loop {
-            let output = self
-                .cluster
-                .exec_output(&self.name, &["cat", &path])
-                .unwrap();
-            if output.success {
-                break output.stdout;
-            }
-            assert!(
-                start.elapsed() < WITHIN,
-                "{} has not recorded {}",
-                self.name,
-                case.name
-            );
-            sleep(Duration::from_millis(200));
-        };
+        let text = poll(
+            WITHIN.saturating_sub(start.elapsed()),
+            || format!("{} has not recorded {}", self.name, case.name),
+            || {
+                let output = self
+                    .cluster
+                    .exec_output(&self.name, &["cat", &path])
+                    .unwrap();
+                output.success.then_some(output.stdout)
+            },
+        );
         let record: Value = serde_json::from_str(&text).unwrap();
         let text = |value: &Value| value.as_str().unwrap().to_owned();
         record["artifacts"]

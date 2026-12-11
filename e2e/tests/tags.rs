@@ -12,11 +12,11 @@
 use std::net::SocketAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use e2e::Cluster;
 use e2e::balancer::PORT;
 use e2e::node::{CONFIG, PEER_PORT, addresses};
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Kind, SIGNED, Upstream};
+use e2e::{Cluster, until};
 
 const PEER: &str = r#"speculaire_tag_lookups_total{result="peer"}"#;
 const MISS: &str = r#"speculaire_tag_lookups_total{result="miss"}"#;
@@ -126,21 +126,17 @@ impl Nodes {
             .iter()
             .map(|r| SocketAddr::new(self.cluster.family_address(r).unwrap(), PORT))
             .collect();
-        let deadline = Instant::now() + Duration::from_secs(90);
-        loop {
-            let lookups: Vec<Vec<Holder>> = reflectors
+        let lookups = || -> Vec<Vec<Holder>> {
+            reflectors
                 .iter()
                 .map(|r| self.cluster.lookup(&self.b, *r, &key).unwrap())
-                .collect();
-            if lookups.iter().all(|holders| *holders == expected) {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "{reference}: {lookups:?}, not {expected:?}"
-            );
-            std::thread::sleep(Duration::from_millis(250));
-        }
+                .collect()
+        };
+        until(
+            Duration::from_secs(90),
+            || format!("{reference}: {:?}, not {expected:?}", lookups()),
+            || lookups().iter().all(|holders| *holders == expected),
+        );
     }
 
     /// A holds [`SIGNED`], and no other node does.

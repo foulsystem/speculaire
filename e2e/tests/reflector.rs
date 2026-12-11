@@ -6,12 +6,12 @@
 )]
 
 use std::net::SocketAddr;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use e2e::Cluster;
 use e2e::balancer::PORT;
 use e2e::node::CONFIG;
 use e2e::reflector::{Answer, KUBELET};
+use e2e::{Cluster, poll};
 
 fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
     cluster.exec(node, &["sh", "-c", script]).unwrap()
@@ -151,15 +151,12 @@ impl Drop for PollEachSecond<'_> {
 /// Calls `Members` on `address` from `node` until the reflector presents `serial`; every call must succeed.
 fn wait_serial(cluster: &Cluster, node: &str, address: SocketAddr, serial: &str) -> Answer {
     // The agent reads the file again at its next poll, each second here.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let answer = cluster.members(node, address, KUBELET, None).unwrap();
-        if same_serial(&answer.serial, serial) {
-            return answer;
-        }
-        assert!(Instant::now() < deadline, "{answer:?}, not serial {serial}");
-        std::thread::sleep(Duration::from_millis(250));
-    }
+    let answer = || cluster.members(node, address, KUBELET, None).unwrap();
+    poll(
+        Duration::from_secs(10),
+        || format!("{:?}, not serial {serial}", answer()),
+        || Some(answer()).filter(|answer| same_serial(&answer.serial, serial)),
+    )
 }
 
 #[test]

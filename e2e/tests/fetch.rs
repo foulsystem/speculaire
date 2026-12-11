@@ -17,7 +17,7 @@ use e2e::logs::{Level, tail};
 use e2e::node::CONFIG;
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image};
-use e2e::{IpFamily, Runtime};
+use e2e::{IpFamily, Runtime, until};
 use peers::Nodes;
 
 /// `peer.stall_timeout` in the reference config (D73).
@@ -158,11 +158,11 @@ fn interrupted(nodes: &Nodes, fault: impl FnOnce(&e2e::node::Netem<'_>)) -> Dura
             let start = Instant::now();
             (nodes.pull(&nodes.b, &image), start.elapsed())
         });
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while nodes.metric(&nodes.a, UPLOAD_BYTES) < sent + f64::from(1 << 20) {
-            assert!(Instant::now() < deadline, "A sent B no layer");
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        until(
+            Duration::from_secs(20),
+            || "A sent B no layer".to_owned(),
+            || nodes.metric(&nodes.a, UPLOAD_BYTES) >= sent + f64::from(1 << 20),
+        );
         drop(late);
         fault(&slow);
         let (pull, took) = pull.join().unwrap();
@@ -331,15 +331,10 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
 /// back-off, 10 s, bounds the wait (D267).
 fn ingest_gone(nodes: &Nodes, node: &str, digest: &Digest) -> Duration {
     let start = Instant::now();
-    loop {
-        let active = nodes.sh(node, "ctr -n k8s.io content active");
-        if !active.contains(digest.hex()) {
-            return start.elapsed();
-        }
-        assert!(
-            start.elapsed() < Duration::from_secs(10),
-            "{node} still holds the ingest of {digest}: {active}"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    let active = || nodes.sh(node, "ctr -n k8s.io content active");
+    until(
+        Duration::from_secs(10),
+        || format!("{node} still holds the ingest of {digest}: {}", active()),
+        || !active().contains(digest.hex()),
+    ) - start
 }

@@ -291,12 +291,27 @@ pub fn until(
     what: impl Fn() -> String,
     mut done: impl FnMut() -> bool,
 ) -> Instant {
+    poll(within, what, || done().then(Instant::now))
+}
+
+/// Asks `found` every 250 ms, at most `within`, and returns what it first finds; `what` says what was not found.
+///
+/// # Panics
+///
+/// After `within`, with `what`.
+pub fn poll<T>(
+    within: Duration,
+    what: impl Fn() -> String,
+    mut found: impl FnMut() -> Option<T>,
+) -> T {
     let start = Instant::now();
-    while !done() {
+    loop {
+        if let Some(value) = found() {
+            return value;
+        }
         assert!(start.elapsed() < within, "after {within:?}: {}", what());
         std::thread::sleep(Duration::from_millis(250));
     }
-    Instant::now()
 }
 
 /// What a command run in a node left: its exit status and both streams.

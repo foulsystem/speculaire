@@ -18,7 +18,7 @@ use e2e::node::{CONFIG, PEER_PORT};
 use e2e::reflector::KUBELET;
 use e2e::registry::PASSWORD;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, UNSIGNED, Upstream};
-use e2e::{Cluster, until};
+use e2e::{Cluster, poll, until};
 use serde_json::Value;
 
 const STORE: &str = "/var/lib/speculaire/artifacts";
@@ -284,23 +284,25 @@ fn holds(cluster: &Cluster, node: &str, expected: &Expected, start: Instant) -> 
         })
         .collect::<Vec<_>>()
         .join(" && ");
-    while !cluster
-        .exec_output(node, &["sh", "-c", &test])
-        .unwrap()
-        .success
-    {
-        assert!(
-            start.elapsed() < WITHIN,
-            "{node}'s store lacks some of {:?}: {}\n{}",
-            expected.artifacts,
+    until(
+        WITHIN.saturating_sub(start.elapsed()),
+        || {
+            format!(
+                "{node}'s store lacks some of {:?}: {}\n{}",
+                expected.artifacts,
+                cluster
+                    .exec(node, &["sh", "-c", &format!("ls -R {STORE}")])
+                    .unwrap(),
+                tail(&cluster.agent_logs(node, None).unwrap(), 30)
+            )
+        },
+        || {
             cluster
-                .exec(node, &["sh", "-c", &format!("ls -R {STORE}")])
-                .unwrap(),
-            tail(&cluster.agent_logs(node, None).unwrap(), 30)
-        );
-        sleep(Duration::from_millis(200));
-    }
-    start.elapsed()
+                .exec_output(node, &["sh", "-c", &test])
+                .unwrap()
+                .success
+        },
+    ) - start
 }
 
 /// Waits until every reflector names `holder` to `asker` for the root of `expected` and each of its artifacts' manifests,
@@ -356,16 +358,15 @@ fn told(
 
 /// Waits until `node`'s store has recorded `root`: the manifest and blobs of each artifact recorded.
 fn recorded(cluster: &Cluster, node: &str, root: &Digest) -> Vec<(Digest, Vec<Digest>)> {
-    let start = Instant::now();
     let path = format!("{STORE}/roots/sha256/{}.json", root.hex());
-    let text = loop {
-        let output = cluster.exec_output(node, &["cat", &path]).unwrap();
-        if output.success {
-            break output.stdout;
-        }
-        assert!(start.elapsed() < WITHIN, "{node} has not recorded {root}");
-        sleep(Duration::from_millis(200));
-    };
+    let text = poll(
+        WITHIN,
+        || format!("{node} has not recorded {root}"),
+        || {
+            let output = cluster.exec_output(node, &["cat", &path]).unwrap();
+            output.success.then_some(output.stdout)
+        },
+    );
     let record: Value = serde_json::from_str(&text).unwrap();
     let digest = |value: &Value| -> Digest { value.as_str().unwrap().parse().unwrap() };
     record["artifacts"]
@@ -566,18 +567,12 @@ fn the_tags_of_an_unsigned_image_get_a_head_and_never_a_get() {
     worker.sh(&format!("crictl pull {image}"));
     let fallback = format!("/v2/e2e/unsigned/manifests/sha256-{}", root.hex());
     let sig = format!("{fallback}.sig");
-    let start = Instant::now();
-    let requests = loop {
-        let requests = agent_requests(&plain, seen);
-        if requests.iter().any(|r| r.path == sig) {
-            break requests;
-        }
-        assert!(
-            start.elapsed() < WITHIN,
-            "no request for {sig}: {requests:?}"
-        );
-        sleep(Duration::from_millis(200));
-    };
+    let asked = || agent_requests(&plain, seen);
+    let requests = poll(
+        WITHIN,
+        || format!("no request for {sig}: {:?}", asked()),
+        || Some(asked()).filter(|requests| requests.iter().any(|r| r.path == sig)),
+    );
     drop(alone);
     worker.sh(&format!("crictl rmi {image}"));
 
@@ -666,20 +661,19 @@ fn another_node_reads_the_referrers_and_artifacts_a_node_discovered_from_its_pee
     let path = format!("/v2/{REPOSITORY}/referrers/{}", expected.root);
 
     // The root's record follows its blobs, and the peer API opens once the agent has announced.
-    let start = Instant::now();
-    let all = loop {
-        let answer = peer_get(cluster, &reader, address, &path, true);
-        if answer.status == "200" && referrers(&answer).len() == expected.artifacts.len() {
-            break answer;
-        }
-        assert!(
-            start.elapsed() < WITHIN,
-            "{} {}",
-            answer.status,
-            answer.body
-        );
-        sleep(Duration::from_millis(200));
-    };
+    let answer = || peer_get(cluster, &reader, address, &path, true);
+    let all = poll(
+        WITHIN,
+        || {
+            let answer = answer();
+            format!("{} {}", answer.status, answer.body)
+        },
+        || {
+            Some(answer()).filter(|answer| {
+                answer.status == "200" && referrers(answer).len() == expected.artifacts.len()
+            })
+        },
+    );
     assert_eq!(all.filters, "", "{}", all.body);
     let listed = referrers(&all);
     let (sig, _) = expected.artifacts.last().unwrap();

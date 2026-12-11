@@ -9,7 +9,7 @@ use e2e::balancer::PORT;
 use e2e::node::PEER_PORT;
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image, Kind};
-use e2e::{Cluster, Output};
+use e2e::{Cluster, Output, until};
 
 /// The cluster and its three nodes.
 pub(crate) struct Nodes {
@@ -98,17 +98,20 @@ impl Nodes {
     pub(crate) fn wait_holders(&self, asker: &str, image: &Image, expected: &[Holder]) -> Duration {
         let start = Instant::now();
         for digest in &image.blobs {
-            loop {
-                let lookups = self.lookups(asker, digest);
-                if lookups.iter().all(|holders| holders == expected) {
-                    break;
-                }
-                assert!(
-                    start.elapsed() < Duration::from_secs(10),
-                    "{digest}: {lookups:?}, not {expected:?}"
-                );
-                std::thread::sleep(Duration::from_millis(100));
-            }
+            until(
+                Duration::from_secs(10).saturating_sub(start.elapsed()),
+                || {
+                    format!(
+                        "{digest}: {:?}, not {expected:?}",
+                        self.lookups(asker, digest)
+                    )
+                },
+                || {
+                    self.lookups(asker, digest)
+                        .iter()
+                        .all(|holders| holders == expected)
+                },
+            );
         }
         start.elapsed()
     }

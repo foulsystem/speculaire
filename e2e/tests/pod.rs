@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use e2e::logs::Level;
 use e2e::node::CONFIG;
 use e2e::upstream::Kind;
-use e2e::{Cluster, Runtime};
+use e2e::{Cluster, Runtime, poll};
 use serde_json::Value;
 
 /// The namespace `just e2e-up` installs the chart in.
@@ -596,25 +596,22 @@ fn a_failing_configure_holds_the_pod_in_init_error_with_its_message() {
     cluster
         .kubectl(&["label", "node", &node, &format!("{OPT_OUT}-")])
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let (pod, terminated) = loop {
-        let pod = current(&cluster, &node).unwrap_or_default();
-        let init = pod.pointer("/status/initContainerStatuses/0");
-        let terminated = init
-            .and_then(|s| {
-                s.pointer("/state/terminated")
-                    .or_else(|| s.pointer("/lastState/terminated"))
-            })
-            .cloned();
-        if let Some(terminated) = terminated {
-            break (pod, terminated);
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{node}: configure did not end: {pod}"
-        );
-        std::thread::sleep(Duration::from_millis(500));
-    };
+    let pod = || current(&cluster, &node).unwrap_or_default();
+    let (pod, terminated) = poll(
+        Duration::from_secs(60),
+        || format!("{node}: configure did not end: {}", pod()),
+        || {
+            let pod = pod();
+            let init = pod.pointer("/status/initContainerStatuses/0");
+            let terminated = init
+                .and_then(|s| {
+                    s.pointer("/state/terminated")
+                        .or_else(|| s.pointer("/lastState/terminated"))
+                })
+                .cloned();
+            terminated.map(|terminated| (pod, terminated))
+        },
+    );
     let name = pod["metadata"]["name"].as_str().unwrap().to_owned();
     let logs = |previous: bool| {
         let mut args = vec![
