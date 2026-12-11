@@ -5,33 +5,27 @@ use std::path::Path;
 
 use crate::{TARGETS, values};
 
-/// The seeds of `target`: the files of `seeds/<target>/`, and for `config` the reference file uncommented.
+/// The seeds of `target` that libFuzzer reads: the files of `seeds/<target>/`, and those `just fuzz-seeds` derives
+/// into `target/seeds/<target>/`.
 fn seeds(target: &str) -> Vec<Vec<u8>> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("seeds")
-        .join(target);
-    let mut seeds: Vec<Vec<u8>> = fs::read_dir(&dir)
-        .unwrap_or_else(|err| panic!("{}: {err}", dir.display()))
+    let fuzz = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let derived = fuzz.join("target/seeds").join(target);
+    let dirs = [fuzz.join("seeds").join(target)]
+        .into_iter()
+        .chain(derived.is_dir().then_some(derived));
+    dirs.flat_map(|dir| fs::read_dir(&dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display())))
         .map(|entry| {
             fs::read(entry.expect("a readable seed directory").path()).expect("a readable seed")
         })
-        .collect();
-    if target == "config" {
-        seeds.push(reference().into_bytes());
-    }
-    seeds
+        .collect()
 }
 
-/// `packaging/config.toml` with its keys uncommented, as `just fuzz-seeds` writes it for libFuzzer.
+/// `packaging/config.toml` with its keys uncommented, which `just fuzz-seeds` writes.
 fn reference() -> String {
-    include_str!("../../packaging/config.toml")
-        .lines()
-        .map(|line| match line.strip_prefix('#') {
-            Some(key) if key.starts_with(|c: char| c.is_ascii_lowercase()) => key,
-            _ => line,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/seeds/config/reference.toml"),
+    )
+    .expect("`just fuzz-seeds` wrote the reference seed")
 }
 
 /// Every prefix, and every single-bit flip of the first 256 bytes.
