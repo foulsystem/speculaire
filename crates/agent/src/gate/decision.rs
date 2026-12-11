@@ -351,7 +351,8 @@ impl Decider {
             if !decision.pending() || Instant::now() >= until {
                 return (decision, Some(current));
             }
-            if !asked {
+            // An image ID no list names yet has no root to ask for: asked once one does.
+            if !asked && current.digests().next().is_some() {
                 self.verifier.ask(&current, Asking::GateMiss);
                 asked = true;
             }

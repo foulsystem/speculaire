@@ -709,6 +709,27 @@ async fn an_image_id_the_list_names_within_gate_wait_gets_its_verdict() {
     assert_eq!(decision, verdict(Verdict::Allow));
 }
 
+/// On CRI-O, an image ID no list names yet gives no root to ask for: the gate asks once a list names it, and once
+/// only, however many lists follow.
+#[tokio::test]
+async fn an_image_id_the_list_names_within_gate_wait_is_asked_for() {
+    let (verifier, mut asks) = verifier(&policy());
+    let settings = settings("mode = \"enforce\"\nwait = 0.2\n");
+    let decider = decider(verifier, settings.clone(), false);
+    let lists = async {
+        for _ in 0..2 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            decider.keep(&list());
+        }
+    };
+    let request = request("default");
+    let read = (&request).into();
+    tokio::join!(decider.decide(&read, &settings, far()), lists);
+    let asked = asks.try_recv().expect("the gate asked for the root");
+    assert_eq!((asked.root, asked.by), (digest(0xa), Asking::GateMiss));
+    assert!(asks.try_recv().is_err(), "the gate asked once");
+}
+
 #[tokio::test]
 async fn an_image_id_no_list_names_by_gate_wait_is_pending() {
     let (verifier, _) = verifier(&policy());
