@@ -9,7 +9,6 @@ use std::time::{Duration, SystemTime};
 
 use speculaire_fake_runtime::{Answers, Fake};
 
-use crate::certificates;
 use crate::detect::{Runtime, Sockets};
 use crate::node::Node;
 use crate::paths::Paths;
@@ -139,19 +138,22 @@ impl Tree {
     }
 
     pub(crate) fn unconfigure(&self) -> Result<Report, Error> {
-        self.node.wiring().unconfigure(&self.target)
+        self.node.unconfigure(&self.target, false)
     }
 
-    /// What `check` finds, the certificates included, with the root of the node taken out of the paths.
+    /// As [`Self::unconfigure`], with `--force`.
+    pub(crate) fn unconfigure_forced(&self) -> Result<Report, Error> {
+        self.node.unconfigure(&self.target, true)
+    }
+
+    /// What `check-config` finds, with the root of the node taken out of the paths.
     pub(crate) fn check(&self) -> Vec<String> {
         self.problems(&self.check_all().unwrap())
     }
 
-    /// What `check` finds, the certificates included.
+    /// What `check-config` finds: preflight's problems, then those only `check` finds.
     pub(crate) fn check_all(&self) -> Result<Vec<Problem>, Error> {
-        let mut problems = self.node.wiring().check(&self.target)?;
-        problems.extend(certificates::check(&self.target, now()));
-        Ok(problems)
+        self.node.check_all(&self.target, WAIT, now())
     }
 
     /// What preflight finds with the default `gate.wait`, as [`Self::preflight_waiting`].
@@ -162,9 +164,7 @@ impl Tree {
     /// What preflight finds when the gate waits `wait`, the certificates included, with the root of the node taken
     /// out of the paths and the directory of the sockets named `/run`.
     pub(crate) fn preflight_waiting(&self, wait: Duration) -> Vec<String> {
-        let mut problems = self.node.settings().preflight(wait);
-        problems.extend(certificates::check(&self.target, now()));
-        self.problems(&problems)
+        self.problems(&self.node.preflight(&self.target, wait, now()))
     }
 
     fn problems(&self, problems: &[Problem]) -> Vec<String> {

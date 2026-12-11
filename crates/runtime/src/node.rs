@@ -2,15 +2,19 @@
 //!
 //! [`Node`] is built from the [`Runtime`] that [`detect`](crate::detect) found, and gives each concern as a trait:
 //! [`Wiring`], [`Settings`], [`Registries`], [`Content`], [`Inventory`], [`Images`] and [`Pull`]. Nothing outside this crate matches on the runtime to do
-//! a runtime's job; the one thing a trait does not hide is [`Fallback`].
+//! a runtime's job; the one thing a trait does not hide is [`Fallback`]. What `unconfigure`, preflight and
+//! `check-config` do on top of the traits, the same for both runtimes, is here too (D286).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime};
 
+use speculaire_nri::NAME as PLUGIN;
 use speculaire_oci::platform::Host;
 use speculaire_oci::reference::Digest;
 
+use crate::certificates;
 use crate::containerd::Containerd;
 use crate::content::{self, Blob, Content};
 use crate::crio::CriO;
@@ -23,7 +27,7 @@ use crate::paths::Paths;
 use crate::pull::{CriPull, Pinning, Pull};
 use crate::registries::{ContainerdRegistries, CrioRegistries, Registries};
 use crate::settings::Settings;
-use crate::wiring::Wiring;
+use crate::wiring::{Error, Problem, Report, Target, Wiring};
 
 /// What the mirror does for a blob its node does not hold, which is the node's, not the runtime's, to say (D66).
 ///
@@ -125,6 +129,56 @@ impl Node {
             Kind::Containerd(containerd) => containerd,
             Kind::CriO(crio) => crio,
         }
+    }
+
+    /// Takes the mirror back out of the runtime's config, then deletes the certificates (D32). Unless `force` is set,
+    /// refuses while the runtime requires the plugin.
+    ///
+    /// # Errors
+    ///
+    /// When the runtime requires the plugin and `force` is not set, or a config cannot be read or edited, or a file
+    /// cannot be removed, or the runtime does not reload.
+    pub fn unconfigure(&self, target: &Target, force: bool) -> Result<Report, Error> {
+        if !force {
+            let required = self.settings().required_plugins()?;
+            if required.plugins.iter().any(|name| name == PLUGIN) {
+                return Err(Error::Required {
+                    runtime: required.runtime,
+                    key: required.key,
+                });
+            }
+        }
+        self.wiring().unconfigure(target)
+    }
+
+    /// What is wrong on the node that would make the agent mirror or gate wrongly, so that it must not start: nothing
+    /// when it may. `wait` is the agent's `gate.wait` (D41, D64).
+    #[must_use]
+    pub fn preflight(&self, target: &Target, wait: Duration, now: SystemTime) -> Vec<Problem> {
+        let mut problems = self.settings().preflight(wait);
+        problems.extend(certificates::check(target, now));
+        problems
+    }
+
+    /// What [`preflight`](Self::preflight) and [`Wiring::check`] find wrong, each once: what `check-config` reports.
+    ///
+    /// # Errors
+    ///
+    /// When a config cannot be read.
+    pub fn check_all(
+        &self,
+        target: &Target,
+        wait: Duration,
+        now: SystemTime,
+    ) -> Result<Vec<Problem>, Error> {
+        // The certificates are in preflight's problems already: they are read once.
+        let mut problems = self.preflight(target, wait, now);
+        for problem in self.wiring().check(target)? {
+            if !problems.contains(&problem) {
+                problems.push(problem);
+            }
+        }
+        Ok(problems)
     }
 
     /// The runtime's registry config.

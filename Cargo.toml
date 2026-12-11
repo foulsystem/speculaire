@@ -28,7 +28,6 @@ speculaire-registry-config = { path = "crates/registry-config" }
 speculaire-runtime = { path = "crates/runtime" }
 speculaire-time = { path = "crates/time" }
 speculaire-verify = { path = "crates/verify" }
-speculaire-configure = { path = "crates/configure" }
 anyhow = "1.0.104"
 # D88: the digests of the relay, on the provider that rustls uses (D13).
 arc-swap = "1.9.5"

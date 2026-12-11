@@ -207,20 +207,21 @@ fn check_names_the_file_that_lacks_the_entry_or_the_certificate() {
     let node = node();
     node.containerd();
     put(&node.certs_d().join("docker.io/hosts.toml"), DOCKER_IO);
-    // Before `configure`: the hosts.toml lacks the entry, `_default` is missing, and so are the certificates.
+    // Before `configure`: the certificates are missing (preflight's), the hosts.toml lacks the entry, and
+    // `_default` is missing.
     let problems = node.check();
     assert_eq!(problems.len(), 3, "{problems:#?}");
     assert!(
-        problems[0]
+        problems[0].starts_with("/var/lib/speculaire/mirror/ca.crt: is missing"),
+        "{problems:#?}"
+    );
+    assert!(
+        problems[1]
             .starts_with("/etc/containerd/certs.d/docker.io/hosts.toml: lacks the mirror entry"),
         "{problems:#?}"
     );
     assert!(
-        problems[1].starts_with("/etc/containerd/certs.d/_default/hosts.toml: is missing"),
-        "{problems:#?}"
-    );
-    assert!(
-        problems[2].starts_with("/var/lib/speculaire/mirror/ca.crt: is missing"),
+        problems[2].starts_with("/etc/containerd/certs.d/_default/hosts.toml: is missing"),
         "{problems:#?}"
     );
 
@@ -384,4 +385,44 @@ fn the_containerd_config_can_be_somewhere_else() {
         Containerd::new(Paths::system(), socket, None).config(),
         std::path::PathBuf::from("/etc/containerd/config.toml")
     );
+}
+
+#[test]
+fn unconfigure_refuses_while_the_nri_validator_requires_the_plugin_unless_forced() {
+    let node = node();
+    node.containerd();
+    let base = std::fs::read_to_string(node.containerd_config()).unwrap();
+    let nri = "\n[plugins.\"io.containerd.nri.v1.nri\".default_validator]\n  enable = true\n  required_plugins = [\"other\", \"speculaire\"]\n";
+    node.configure().unwrap();
+    put(&node.containerd_config(), &format!("{base}{nri}"));
+    let before = node.tree();
+    let err = node.unconfigure().unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Error::Required {
+                runtime: "containerd",
+                ..
+            }
+        ),
+        "{err}"
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("required_plugins")
+            && text.contains("restart containerd")
+            && text.contains("--force"),
+        "{text}"
+    );
+    assert_eq!(node.tree(), before, "nothing was removed");
+    // Another plugin is fine, and so is `--force`.
+    put(
+        &node.containerd_config(),
+        &format!("{base}{}", nri.replace("speculaire", "another")),
+    );
+    node.unconfigure().unwrap();
+    node.configure().unwrap();
+    put(&node.containerd_config(), &format!("{base}{nri}"));
+    node.unconfigure_forced().unwrap();
+    assert!(!node.dir.path().join("var/lib/speculaire/mirror").exists());
 }
