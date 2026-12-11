@@ -233,11 +233,15 @@ pub(crate) fn block_on<T>(
     method: &'static str,
     future: impl Future<Output = Result<T, Error>>,
 ) -> Result<T, Error> {
+    runtime(path)?.block_on(timed(path, method, future))
+}
+
+/// A runtime of its own, for a caller that blocks.
+pub(crate) fn runtime(path: &Path) -> Result<tokio::runtime::Runtime, Error> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|e| Error::connect(path, &e))?
-        .block_on(timed(path, method, future))
+        .map_err(|e| Error::connect(path, &e))
 }
 
 /// `future`, bounded by [`TIMEOUT`]; not `async` itself, so as not to nest one more future in its callers'.

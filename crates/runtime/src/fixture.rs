@@ -201,6 +201,11 @@ impl Tree {
         self.fake.as_ref().unwrap().pulls()
     }
 
+    /// The connections the runtime accepted so far.
+    pub(crate) fn connections(&self) -> usize {
+        self.fake.as_ref().unwrap().connections()
+    }
+
     /// Stops the runtime: its socket is left behind, and refuses connections.
     pub(crate) fn stop(&mut self) {
         self.fake = None;

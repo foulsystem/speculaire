@@ -270,6 +270,8 @@ struct Shared {
     stats: AtomicUsize,
     /// The images `List` calls answered so far.
     listings: AtomicUsize,
+    /// The connections accepted so far.
+    connections: AtomicUsize,
     /// The image of each `PullImage` so far, failed or not.
     pulls: Mutex<Vec<String>>,
     /// The digest and bytes of each content `Write` committed so far.
@@ -314,6 +316,7 @@ impl Fake {
             cut: tokio::sync::watch::channel(0).0,
             stats: AtomicUsize::new(0),
             listings: AtomicUsize::new(0),
+            connections: AtomicUsize::new(0),
             pulls: Mutex::new(Vec::new()),
             written: Mutex::new(Vec::new()),
         });
@@ -420,6 +423,12 @@ impl Fake {
         self.shared.listings.load(Ordering::Relaxed)
     }
 
+    /// The connections accepted so far.
+    #[must_use]
+    pub fn connections(&self) -> usize {
+        self.shared.connections.load(Ordering::Relaxed)
+    }
+
     /// The image of each `PullImage` so far, in order, failed or not.
     #[must_use]
     pub fn pulls(&self) -> Vec<String> {
@@ -507,6 +516,7 @@ async fn accept(listener: &tokio::net::UnixListener, shared: Arc<Shared>) {
         let Ok((stream, _)) = listener.accept().await else {
             return;
         };
+        shared.connections.fetch_add(1, Ordering::Relaxed);
         let shared = Arc::clone(&shared);
         tokio::spawn(async move {
             let service = service_fn(move |request: http::Request<hyper::body::Incoming>| {

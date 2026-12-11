@@ -13,11 +13,14 @@ use containerd_client::services::v1::images_client::ImagesClient;
 use containerd_client::services::v1::{
     GetImageRequest, Image, ListImagesRequest, UpdateImageRequest,
 };
+use containerd_client::tonic::transport::Channel;
 use containerd_client::tonic::{Code, Request};
 use speculaire_oci::reference::Reference;
 
 use super::with_namespace;
-use crate::cri::{Error, block_on, connect, timed};
+use crate::cri::{Error, connect, runtime, timed};
+
+type Images = ImagesClient<Channel>;
 
 /// The CRI plugin's pin label, and its one value.
 const PINNED: &str = "io.cri-containerd.pinned";
@@ -34,10 +37,13 @@ const UPDATE_METHOD: &str = "containerd.services.images.v1.Images/Update";
 /// image containerd lacks has nothing to pin.
 pub(crate) async fn pin(socket: &Path, image: &Reference) -> Result<bool, Error> {
     timed(socket, UPDATE_METHOD, async {
-        match stored(socket, &image.to_string()).await? {
+        let client = &mut client(socket).await?;
+        match stored(client, socket, &image.to_string()).await? {
             Some(stored) if has(&stored.labels, MARK) => Ok(true),
             Some(stored) if !has(&stored.labels, PINNED) => {
-                update(socket, stored, PINNED_VALUE).await.map(|()| true)
+                update(client, socket, stored, PINNED_VALUE)
+                    .await
+                    .map(|()| true)
             }
             _ => Ok(false),
         }
@@ -48,21 +54,27 @@ pub(crate) async fn pin(socket: &Path, image: &Reference) -> Result<bool, Error>
 /// Takes the pin off `image` if the agent marked it, and the mark with it.
 pub(crate) async fn unpin(socket: &Path, image: &Reference) -> Result<(), Error> {
     timed(socket, UPDATE_METHOD, async {
-        match stored(socket, &image.to_string()).await? {
-            Some(stored) if has(&stored.labels, MARK) => update(socket, stored, "").await,
-            _ => Ok(()),
-        }
+        unpin_with(&mut client(socket).await?, socket, image).await
     })
     .await
 }
 
+async fn unpin_with(client: &mut Images, socket: &Path, image: &Reference) -> Result<(), Error> {
+    match stored(client, socket, &image.to_string()).await? {
+        Some(stored) if has(&stored.labels, MARK) => update(client, socket, stored, "").await,
+        _ => Ok(()),
+    }
+}
+
 /// Takes off every pin the agent marked, and answers the images: what `unconfigure` does (D32). It blocks, on a
-/// runtime of its own.
+/// runtime of its own, and speaks over one connection; each call is bounded alone, so many pins do not run out the
+/// bound part way.
 pub(crate) fn unpin_all(socket: &Path) -> Result<Vec<Reference>, Error> {
-    block_on(socket, UPDATE_METHOD, async {
-        let images = marked(socket).await?;
+    runtime(socket)?.block_on(async {
+        let client = &mut timed(socket, LIST_METHOD, client(socket)).await?;
+        let images = timed(socket, LIST_METHOD, listed(client, socket)).await?;
         for image in &images {
-            unpin(socket, image).await?;
+            timed(socket, UPDATE_METHOD, unpin_with(client, socket, image)).await?;
         }
         Ok(images)
     })
@@ -70,19 +82,23 @@ pub(crate) fn unpin_all(socket: &Path) -> Result<Vec<Reference>, Error> {
 
 /// The images the agent marked, by the names that parse as references: the agent marks no other.
 pub(crate) async fn marked(socket: &Path) -> Result<Vec<Reference>, Error> {
+    timed(socket, LIST_METHOD, async {
+        listed(&mut client(socket).await?, socket).await
+    })
+    .await
+}
+
+async fn listed(client: &mut Images, socket: &Path) -> Result<Vec<Reference>, Error> {
     let mut request = Request::new(ListImagesRequest {
         filters: Vec::new(),
     });
     with_namespace(&mut request);
-    let images = timed(socket, LIST_METHOD, async {
-        ImagesClient::new(connect(socket).await?)
-            .list(request)
-            .await
-            .map_err(|status| Error::call(socket, LIST_METHOD, &status))
-    })
-    .await?
-    .into_inner()
-    .images;
+    let images = client
+        .list(request)
+        .await
+        .map_err(|status| Error::call(socket, LIST_METHOD, &status))?
+        .into_inner()
+        .images;
     Ok(images
         .into_iter()
         .filter(|image| has(&image.labels, MARK))
@@ -96,13 +112,18 @@ pub(crate) async fn marked(socket: &Path) -> Result<Vec<Reference>, Error> {
         .collect())
 }
 
+/// A client of containerd's images service on the socket.
+async fn client(socket: &Path) -> Result<Images, Error> {
+    Ok(ImagesClient::new(connect(socket).await?))
+}
+
 /// The image named `name`, if containerd has it.
-async fn stored(socket: &Path, name: &str) -> Result<Option<Image>, Error> {
+async fn stored(client: &mut Images, socket: &Path, name: &str) -> Result<Option<Image>, Error> {
     let mut request = Request::new(GetImageRequest {
         name: name.to_owned(),
     });
     with_namespace(&mut request);
-    match ImagesClient::new(connect(socket).await?).get(request).await {
+    match client.get(request).await {
         Ok(response) => Ok(response.into_inner().image),
         Err(status) if status.code() == Code::NotFound => Ok(None),
         Err(status) => Err(Error::call(socket, GET_METHOD, &status)),
@@ -113,7 +134,12 @@ async fn stored(socket: &Path, name: &str) -> Result<Option<Image>, Error> {
 /// `core/metadata/boltutil/helpers.go:96-99`). The request carries the whole image, as containerd reads its target
 /// before the field mask, and crashes on an image without one (v2.4.2 `plugins/services/images/helpers.go:50`). The
 /// mask names the two labels alone, so a pull that moved the target meanwhile is not undone.
-async fn update(socket: &Path, mut image: Image, value: &str) -> Result<(), Error> {
+async fn update(
+    client: &mut Images,
+    socket: &Path,
+    mut image: Image,
+    value: &str,
+) -> Result<(), Error> {
     for key in [PINNED, MARK] {
         image.labels.insert(key.to_owned(), value.to_owned());
     }
@@ -125,10 +151,7 @@ async fn update(socket: &Path, mut image: Image, value: &str) -> Result<(), Erro
         [PINNED, MARK].map(|key| format!("labels.{key}")).to_vec();
     let mut request = Request::new(update);
     with_namespace(&mut request);
-    match ImagesClient::new(connect(socket).await?)
-        .update(request)
-        .await
-    {
+    match client.update(request).await {
         // Deleted since: nothing is left to pin or unpin.
         Ok(_) => Ok(()),
         Err(status) if status.code() == Code::NotFound => Ok(()),

@@ -6,7 +6,7 @@ use containerd_client::services::v1::Image;
 use containerd_client::types::Descriptor;
 use speculaire_oci::reference::Reference;
 
-use super::{MARK, PINNED, update};
+use super::{MARK, PINNED, client, unpin_all, update};
 use crate::detect::Runtime;
 use crate::fixture::Tree;
 
@@ -105,6 +105,24 @@ async fn marked_names_only_references_with_the_mark() {
     assert_eq!(tree.node.pull().marked().await.unwrap(), [reference(APP)]);
 }
 
+/// `unconfigure` unpins over one connection, each call bounded alone: a node with many pins is not cut off part way.
+#[test]
+fn unpin_all_takes_every_marked_pin_off_over_one_connection() {
+    const OTHER: &str = "registry.test/team/other:1.0";
+    let mark = [(PINNED, "pinned"), (MARK, "pinned")];
+    let tree = holding(&[(APP, &mark), (OTHER, &mark), (PAUSE, &[(PINNED, "pinned")])]);
+    let before = tree.connections();
+    let mut unpinned = unpin_all(tree.node.socket()).unwrap();
+    unpinned.sort_by_key(ToString::to_string);
+    assert_eq!(unpinned, [reference(APP), reference(OTHER)]);
+    assert_eq!(tree.connections() - before, 1);
+    assert_eq!(labels(&tree, APP), HashMap::new());
+    assert_eq!(
+        labels(&tree, PAUSE),
+        [(PINNED.to_owned(), "pinned".to_owned())].into()
+    );
+}
+
 #[tokio::test]
 async fn a_runtime_that_does_not_answer_is_an_error() {
     let mut tree = holding(&[(APP, &[])]);
@@ -125,6 +143,7 @@ async fn a_runtime_that_does_not_answer_is_an_error() {
 async fn only_not_found_means_the_image_is_gone() {
     let tree = holding(&[(APP, &[])]);
     let socket = tree.node.socket();
+    let client = &mut client(socket).await.unwrap();
     let target = Some(Descriptor {
         digest: DIGEST.to_owned(),
         ..Descriptor::default()
@@ -134,12 +153,14 @@ async fn only_not_found_means_the_image_is_gone() {
         target,
         ..Image::default()
     };
-    update(socket, gone, "pinned").await.unwrap();
+    update(client, socket, gone, "pinned").await.unwrap();
     let untargeted = Image {
         name: APP.to_owned(),
         ..Image::default()
     };
-    let err = update(socket, untargeted, "pinned").await.unwrap_err();
+    let err = update(client, socket, untargeted, "pinned")
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("Update"), "{err}");
     tree.update(|answers| answers.image_get_unavailable = true);
     let err = tree.node.pull().pin(&reference(APP)).await.unwrap_err();
