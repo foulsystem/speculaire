@@ -358,3 +358,32 @@ fn a_later_file_that_keeps_the_mirror_first_but_changes_the_entry_is_named_as_di
         "{problems:#?}"
     );
 }
+
+#[test]
+fn crio_unconfigure_refuses_while_the_validator_requires_the_plugin_unless_forced() {
+    let node = crio_node();
+    node.configure().unwrap();
+    node.nri(true, false, &["other", "speculaire"]);
+    let before = node.tree();
+    let err = node.unconfigure().unwrap_err();
+    assert!(matches!(err, Error::Required { .. }), "{err}");
+    assert!(
+        err.to_string().contains("nri_validator_required_plugins"),
+        "{err}"
+    );
+    assert_eq!(node.tree(), before, "nothing was removed");
+    // Settings that cannot be read stop it too.
+    node.update(|answers| answers.crio_config = None);
+    let err = node.unconfigure().unwrap_err();
+    assert!(matches!(err, Error::Inspect(_)), "{err}");
+    assert_eq!(node.tree(), before);
+    // `--force` goes past the validator.
+    node.nri(true, false, &["speculaire"]);
+    node.unconfigure_forced().unwrap();
+    assert!(!node.crio_dropin().exists());
+    // Another plugin is fine.
+    node.configure().unwrap();
+    node.nri(true, false, &["other"]);
+    node.unconfigure().unwrap();
+    assert!(!node.crio_dropin().exists());
+}

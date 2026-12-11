@@ -13,7 +13,6 @@ anyhow.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 speculaire-agent.workspace = true
-speculaire-configure.workspace = true
 speculaire-runtime.workspace = true
 speculaire-verify.workspace = true
 

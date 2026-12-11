@@ -97,8 +97,8 @@ fn a_problem_that_check_and_preflight_both_find_is_the_same_problem() {
             && has(&preflight, &["ca.crt"])
             && has(&preflight, &["99-speculaire.conf"])
     );
-    assert_eq!(check.len(), 2, "{check:?}");
-    assert!(check.iter().all(|problem| preflight.contains(problem)));
+    // `check` finds the drop-in and the certificates too, which are reported once.
+    assert_eq!(check, preflight);
     // A problem only `check` finds: a drop-in that differs.
     let node = Tree::configured(Runtime::CriO);
     crate::fixture::put(&node.crio_dropin(), "# edited\n");

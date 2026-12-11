@@ -130,8 +130,7 @@ fn read_policy(path: &Path) -> anyhow::Result<Arc<Policies>> {
 fn preflight(node: &Node, wait: Duration) -> anyhow::Result<RuntimeNode> {
     let runtime = node.runtime()?;
     let on = node.on(runtime);
-    let problems =
-        speculaire_configure::preflight(on.settings(), &node.target, wait, SystemTime::now());
+    let problems = on.preflight(&node.target, wait, SystemTime::now());
     if problems.is_empty() {
         info!(%runtime, "preflight passed");
         return Ok(on);

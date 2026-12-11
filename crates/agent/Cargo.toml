@@ -36,7 +36,6 @@ serde_path_to_error.workspace = true
 sigstore-tuf.workspace = true
 socket2.workspace = true
 speculaire-artifacts.workspace = true
-speculaire-configure.workspace = true
 speculaire-mirror.workspace = true
 speculaire-nri.workspace = true
 speculaire-oci.workspace = true

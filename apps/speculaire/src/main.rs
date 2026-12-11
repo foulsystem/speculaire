@@ -192,8 +192,7 @@ fn run(command: Command) -> anyhow::Result<ExitCode> {
             let node = node(&config)?;
             let runtime = runtime.resolve(&node.sockets)?;
             let on = node.on(runtime);
-            let report =
-                speculaire_configure::unconfigure(on.wiring(), on.settings(), &node.target, force)?;
+            let report = on.unconfigure(&node.target, force)?;
             print_report(
                 &mut std::io::stdout().lock(),
                 &mut std::io::stderr().lock(),
@@ -288,14 +287,9 @@ fn check_config(path: &std::path::Path, no_node: bool, runtime: &RuntimeArg) -> 
     let node = Node::new(&config);
     let runtime = runtime.resolve(&node.sockets)?;
     let on = node.on(runtime);
-    let problems = speculaire_configure::check_all(
-        on.wiring(),
-        on.settings(),
-        &node.target,
-        config.gate.wait.get(),
-        SystemTime::now(),
-    )
-    .context("cannot check the runtime's config")?;
+    let problems = on
+        .check_all(&node.target, config.gate.wait.get(), SystemTime::now())
+        .context("cannot check the runtime's config")?;
     // A config that cannot be read is among the problems already: preflight reads it too.
     if let Ok(reload) = on.wiring().reload() {
         writeln!(std::io::stdout().lock(), "reload: {reload}")?;

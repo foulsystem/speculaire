@@ -2739,7 +2739,6 @@ dependencies = [
  "serde_json",
  "speculaire-agent",
  "speculaire-artifacts",
- "speculaire-configure",
  "speculaire-fake-runtime",
  "speculaire-load",
  "speculaire-oci",
@@ -2786,7 +2785,6 @@ dependencies = [
  "sigstore-tuf",
  "socket2",
  "speculaire-artifacts",
- "speculaire-configure",
  "speculaire-fake-runtime",
  "speculaire-mirror",
  "speculaire-nri",
@@ -2834,15 +2832,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "speculaire-configure"
-version = "0.2.1"
-dependencies = [
- "speculaire-fake-runtime",
- "speculaire-runtime",
- "tempfile",
 ]
 
 [[package]]

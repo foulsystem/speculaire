@@ -221,7 +221,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - Reading the same keys everywhere keeps `check-config` honest: it checks the node the agent would run on.
 - **Revisit when:** a second thing needs a directory, such as the blob cache (D67) or the verdict cache (D31).
 
-## D90: A `Node` hands out four traits, and everything that differs between containerd and CRI-O sits behind them (amends D64, D84, D86; amended by D99, D121, D188, D231)
+## D90: A `Node` hands out four traits, and everything that differs between containerd and CRI-O sits behind them (amends D64, D84, D86; amended by D99, D121, D188, D231, D286)
 
 - **Decision:**
   - **Traits** (`speculaire-runtime`): `Wiring` (`configure`, `unconfigure`, `check`: containerd's `hosts.toml` files; CRI-O's drop-in, `certs.d` and `systemctl reload crio`), `Settings` (`required_plugins`, which `unconfigure` reads (D84), and `preflight` (D86)), `Registries` (the sources of an image name, D89) and `Content` (a blob by digest). `Containerd` and `CriO` implement them and hold their socket and paths. `detect` still returns the `Runtime` enum; a `Node` is built from it once at startup, or by a command after `--runtime`, and hands out each trait. Nothing outside `speculaire-runtime` and the parsing of `--runtime` matches on `Runtime`.
@@ -483,7 +483,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Revisit when:** Helm waits on a hook `DaemonSet`, or the reflectors must upgrade before the agents within one `helm upgrade`.
 
 
-## D231: `speculaire-configure` holds only what adds to the `Wiring` (amends D90)
+## D231: `speculaire-configure` holds only what adds to the `Wiring` (amends D90; amended by D286)
 
 - **Decision:** `speculaire-configure` keeps `unconfigure`, `preflight` and `check_all`. `configure` calls `Wiring::configure` directly, and no `check` stands beside `check_all`.
 - **Because:** `configure` only forwarded to the `Wiring`, and `check` had no caller outside its tests.
@@ -574,3 +574,9 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - The unit's removal also runs `unconfigure` before it stops the agent (`docs/install.md` § Removal), so one rule serves both.
 - **Cost:** the empty mount points stay on the node: the kubelet creates `hostPath` directories and never removes them (`docs/support.md` § Known limits).
 - **Revisit when:** the agent keeps state the node cannot fetch again, or the chart removes node directories itself.
+
+## D286: `unconfigure`, preflight and `check_all` are methods of the runtime's `Node` (amends D90, D231)
+
+- **Decision:** `speculaire-configure` is gone. `speculaire_runtime::Node` has `unconfigure` (the `--force` refusal, on `speculaire_nri::NAME`), `preflight` and `check_all`. The runtime's tests run them on the node fixture.
+- **Because:** the crate held 50 lines over the `Node`'s traits, and the fixture in `speculaire-runtime`, upstream of it, copied two of them. Its tests needed fakes of the traits that the fixture already gives for real.
+- **Revisit when:** the code shared by the two runtimes grows past what fits beside `Node`.
