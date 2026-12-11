@@ -70,6 +70,9 @@ spegel_version := "0.8.3"
 bench_node := "trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
 bench_dir := justfile_directory() / "target/bench-tools"
 bench_path := bench_dir / "benchmark-" + benchmark_version
+# How the e2e and bench tools' releases name this host's OS and architecture.
+tool_os := if os() == "macos" { "darwin" } else { os() }
+tool_arch := if arch() == "aarch64" { "arm64" } else if arch() == "x86_64" { "amd64" } else { arch() }
 
 # List recipes.
 default:
@@ -948,37 +951,13 @@ e2e-cluster runtime version kubernetes="":
 e2e-tools:
     #!/usr/bin/env bash
     set -euo pipefail
-    os="$(uname -s | tr '[:upper:]' '[:lower:]')"
-    case "$(uname -m)" in
-        x86_64 | amd64) arch=amd64 ;;
-        aarch64 | arm64) arch=arm64 ;;
-        *) echo "e2e-tools: no kind for $(uname -m)" >&2; exit 1 ;;
-    esac
-    # A runner's network fails now and then: each download retries for about half a minute.
-    get() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 10 "$@"; }
-    fetch() { # <dir> <name> <url> <sha256 url>
-        [[ -x "$1/$2" ]] && return
-        mkdir -p "$1"
-        get -o "$1/$2.part" "$3"
-        want="$(get "$4" | cut -d' ' -f1)"
-        got="$(shasum -a 256 "$1/$2.part" | cut -d' ' -f1)"
-        [[ "$want" == "$got" ]] || { echo "e2e-tools: $3: sha256 $got, want $want" >&2; exit 1; }
-        chmod +x "$1/$2.part"
-        mv "$1/$2.part" "$1/$2"
-    }
-    kind='https://github.com/kubernetes-sigs/kind/releases/download/v{{ kind_version }}'
-    fetch '{{ e2e_dir }}/kind-{{ kind_version }}' kind "$kind/kind-$os-$arch" "$kind/kind-$os-$arch.sha256sum"
-    kubectl="https://dl.k8s.io/release/v{{ kubectl_version }}/bin/$os/$arch/kubectl"
+    fetch() { {{ just_executable() }} -f {{ quote(justfile()) }} fetch-tool "$@"; }
+    kind='https://github.com/kubernetes-sigs/kind/releases/download/v{{ kind_version }}/kind-{{ tool_os }}-{{ tool_arch }}'
+    fetch '{{ e2e_dir }}/kind-{{ kind_version }}' kind "$kind" "$kind.sha256sum"
+    kubectl='https://dl.k8s.io/release/v{{ kubectl_version }}/bin/{{ tool_os }}/{{ tool_arch }}/kubectl'
     fetch '{{ e2e_dir }}/kubectl-{{ kubectl_version }}' kubectl "$kubectl" "$kubectl.sha256"
-    helm_dir='{{ e2e_dir }}/helm-{{ helm_version }}'
-    if [[ ! -x "$helm_dir/helm" ]]; then
-        helm="https://get.helm.sh/helm-v{{ helm_version }}-$os-$arch.tar.gz"
-        fetch "$helm_dir" helm.tar.gz "$helm" "$helm.sha256sum"
-        tar -xzOf "$helm_dir/helm.tar.gz" "$os-$arch/helm" >"$helm_dir/helm.part"
-        rm "$helm_dir/helm.tar.gz"
-        chmod +x "$helm_dir/helm.part"
-        mv "$helm_dir/helm.part" "$helm_dir/helm"
-    fi
+    helm='https://get.helm.sh/helm-v{{ helm_version }}-{{ tool_os }}-{{ tool_arch }}.tar.gz'
+    fetch '{{ e2e_dir }}/helm-{{ helm_version }}' helm "$helm" "$helm.sha256sum" '{{ tool_os }}-{{ tool_arch }}/helm'
 
 # Needs a cluster-admin kubeconfig. The samples and results.json go to target/bench/<UTC time>, the tables to stdout.
 # Each node runs the binary of `just musl` for its architecture. The bench images are amd64 only: arm64 nodes run them
@@ -996,32 +975,36 @@ bench kubeconfig *sets="10MB-1 10MB-4 100MB-1 100MB-4": e2e-tools bench-tools
 bench-tools:
     #!/usr/bin/env bash
     set -euo pipefail
-    os="$(uname -s | tr '[:upper:]' '[:lower:]')"
-    case "$(uname -m)" in
-        x86_64 | amd64) arch=amd64 ;;
-        aarch64 | arm64) arch=arm64 ;;
-        *) echo "bench-tools: no benchmark for $(uname -m)" >&2; exit 1 ;;
-    esac
-    get() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 10 "$@"; }
-    fetch() { # <dir> <name> <tarball url> <checksums url> <path in the tarball>
-        [[ -x "$1/$2" ]] && return
-        mkdir -p "$1"
-        get -o "$1/$2.tar.gz" "$3"
-        want="$(get "$4" | awk -v file="${3##*/}" '$2 == file { print $1 }')"
-        got="$(shasum -a 256 "$1/$2.tar.gz" | cut -d' ' -f1)"
-        [[ -n "$want" && "$want" == "$got" ]] || { echo "bench-tools: $3: sha256 $got, want $want" >&2; exit 1; }
-        tar -xzOf "$1/$2.tar.gz" "$5" >"$1/$2.part"
-        rm "$1/$2.tar.gz"
-        chmod +x "$1/$2.part"
-        mv "$1/$2.part" "$1/$2"
-    }
-    benchmark='https://github.com/spegel-org/benchmark/releases/download/v{{ benchmark_version }}'
-    fetch '{{ bench_dir }}/benchmark-{{ benchmark_version }}' benchmark \
-        "$benchmark/benchmark_{{ benchmark_version }}_${os}_$arch.tar.gz" \
-        "$benchmark/benchmark_{{ benchmark_version }}_checksums.txt" benchmark
+    benchmark='https://github.com/spegel-org/benchmark/releases/download/v{{ benchmark_version }}/benchmark_{{ benchmark_version }}'
+    {{ just_executable() }} -f {{ quote(justfile()) }} fetch-tool '{{ bench_dir }}/benchmark-{{ benchmark_version }}' benchmark \
+        "${benchmark}_{{ tool_os }}_{{ tool_arch }}.tar.gz" "${benchmark}_checksums.txt" benchmark
 
-# Derived from packaging/config.toml: the file with its keys uncommented, in fuzz/target/seeds/config, and a token
-# dictionary of its tables, keys and quoted strings, so that libFuzzer can write `mode = "enforce"`.
+# Download `url` as `dir/name` unless it is there, checking its SHA-256 in `sums`, a published file of one checksum or
+# of `<sha256>  <file>` lines; with a `member`, `url` is a tarball and `name` its file `member`. A runner's network
+# fails now and then: each download retries for about half a minute.
+[private]
+fetch-tool dir name url sums member="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tool={{ quote(dir / name) }}
+    [[ -x "$tool" ]] && exit
+    get() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 10 "$@"; }
+    mkdir -p {{ quote(dir) }}
+    get -o "$tool.download" {{ quote(url) }}
+    want="$(get {{ quote(sums) }} | awk -v file={{ quote(file_name(url)) }} 'NF == 1 || $2 == file { print $1 }')"
+    got="$(shasum -a 256 "$tool.download" | cut -d' ' -f1)"
+    [[ -n "$want" && "$want" == "$got" ]] || { echo "fetch-tool: {{ url }}: sha256 $got, want $want" >&2; exit 1; }
+    if [[ -n {{ quote(member) }} ]]; then
+        tar -xzOf "$tool.download" {{ quote(member) }} >"$tool.part"
+        rm "$tool.download"
+    else
+        mv "$tool.download" "$tool.part"
+    fi
+    chmod +x "$tool.part"
+    mv "$tool.part" "$tool"
+
+# Derived from packaging/config.toml: the file with its keys uncommented, in fuzz/target/seeds/config, which libFuzzer
+# and the smoke tests read, and a token dictionary of its tables, keys and quoted strings, so that libFuzzer can write `mode = "enforce"`.
 [private]
 fuzz-seeds:
     mkdir -p fuzz/target/seeds/config
@@ -1065,5 +1048,5 @@ kani:
     cargo kani -p speculaire-nri
 
 # Replay every target's seeds, their truncations and bit flips on stable (part of `just check`).
-fuzz-smoke:
+fuzz-smoke: fuzz-seeds
     cargo test --manifest-path fuzz/Cargo.toml --lib --locked
