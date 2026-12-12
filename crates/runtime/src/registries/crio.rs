@@ -68,8 +68,9 @@ impl CrioRegistries {
         let mut paths = registries::watched(&self.context);
         paths.extend(certs::watched(&self.context));
         let mut snapshot = || -> Result<Snapshot, Error> {
-            let text = crio::config(&self.socket).map_err(|e| Error::Config(chain(&e)))?;
-            let auth_file = crio::global_auth_file(&text).map_err(|e| Error::Config(chain(&e)))?;
+            let auth_file = crio::config(&self.socket)
+                .map_err(|e| Error::Config(chain(&e)))?
+                .global_auth_file();
             let context = Context {
                 auth_file,
                 ..self.context.clone()
