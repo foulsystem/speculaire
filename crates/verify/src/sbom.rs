@@ -97,11 +97,8 @@ impl Failure {
 
 /// The closer of two SBOMs' reasons, the first on a tie.
 fn closer(closest: Failure, failure: Failure) -> Failure {
-    if failure.closeness() > closest.closeness() {
-        failure
-    } else {
-        closest
-    }
+    // `max_by_key` takes its second argument on a tie.
+    std::cmp::max_by_key(failure, closest, Failure::closeness)
 }
 
 /// An SBOM format, as an SBOM's predicate type names it.
