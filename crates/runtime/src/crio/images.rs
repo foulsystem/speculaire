@@ -11,7 +11,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use tokio::sync::mpsc;
 
-use super::{CriO, config, images_directory};
+use super::{CriO, config};
 use crate::images::{self, Images, Lost, RELIST, Update};
 
 impl Images for CriO {
@@ -40,7 +40,7 @@ impl CriO {
         let read = tokio::task::spawn_blocking(move || config(&socket))
             .await
             .expect("reading CRI-O's config does not panic");
-        match read.and_then(|text| images_directory(&text)) {
+        match read.and_then(|config| config.images_directory()) {
             Ok(directory) => watch(&self.paths.at(&directory), &hint).await,
             Err(e) => Lost::Unreachable(e.to_string()),
         }

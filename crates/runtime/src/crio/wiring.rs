@@ -199,8 +199,7 @@ impl Wiring for CriO {
     }
 
     fn reload(&self) -> Result<Reload, Error> {
-        let config = super::config(self.socket())?;
-        Ok(if super::auto_reload_registries(&config)? {
+        Ok(if super::config(self.socket())?.auto_reload_registries() {
             Reload::Watch
         } else {
             Reload::Systemctl

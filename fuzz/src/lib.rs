@@ -288,14 +288,12 @@ pub fn platform(data: &[u8]) {
 ///
 /// When reading panics.
 pub fn crio_inspect(data: &[u8]) {
-    use speculaire_runtime::crio::{
-        Nri, auto_reload_registries, body, global_auth_file, images_directory,
-    };
-    if let Ok(body) = body(data) {
-        let _ = Nri::parse(body);
-        let _ = global_auth_file(body);
-        let _ = auto_reload_registries(body);
-        let _ = images_directory(body);
+    use speculaire_runtime::crio::{Config, body};
+    if let Ok(config) = body(data).and_then(Config::parse) {
+        let _ = config.nri();
+        let _ = config.global_auth_file();
+        let _ = config.auto_reload_registries();
+        let _ = config.images_directory();
     }
 }
 

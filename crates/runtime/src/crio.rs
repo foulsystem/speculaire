@@ -144,12 +144,12 @@ pub enum Error {
     Config(#[from] toml::de::Error),
 }
 
-/// `GET /config` on CRI-O's socket: the response's body.
+/// `GET /config` on CRI-O's socket: the keys of the response's body.
 ///
 /// # Errors
 ///
-/// When the socket cannot be reached or read, or CRI-O does not answer 200.
-pub fn config(socket: &Path) -> Result<String, Error> {
+/// When the socket cannot be reached or read, CRI-O does not answer 200, or [`Config::parse`] fails.
+pub fn config(socket: &Path) -> Result<Config, Error> {
     let at = |source| Error::Socket {
         path: socket.to_owned(),
         source,
@@ -166,7 +166,7 @@ pub fn config(socket: &Path) -> Result<String, Error> {
         .take(MAX_RESPONSE)
         .read_to_end(&mut response)
         .map_err(at)?;
-    body(&response).map(str::to_owned)
+    Config::parse(body(&response)?)
 }
 
 /// The body of an HTTP/1.x response with status 200 and no transfer coding.
@@ -216,138 +216,118 @@ pub fn body(response: &[u8]) -> Result<&str, Error> {
     std::str::from_utf8(body).map_err(|_| bad("a body that is not text"))
 }
 
-impl Nri {
-    /// The NRI settings in the text of CRI-O's config; a missing key has CRI-O's default (NRI on, connections open, no
-    /// required plugin, NRI's request timeout).
+/// The keys of CRI-O's config the agent reads, from the text its inspect API serves (D64): one parse for every reader. A
+/// missing key has CRI-O's default.
+#[derive(Debug, Default, Deserialize)]
+pub struct Config {
+    #[serde(default)]
+    crio: Crio,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Crio {
+    root: String,
+    storage_driver: String,
+    image: Image,
+    nri: NriSection,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Image {
+    global_auth_file: String,
+    auto_reload_registries: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct NriSection {
+    enable_nri: bool,
+    nri_disable_connections: bool,
+    nri_plugin_request_timeout: RequestTimeout,
+    default_validator: Validator,
+}
+
+impl Default for NriSection {
+    fn default() -> Self {
+        Self {
+            enable_nri: true,
+            nri_disable_connections: false,
+            nri_plugin_request_timeout: RequestTimeout::Default,
+            default_validator: Validator::default(),
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Validator {
+    nri_validator_required_plugins: Vec<String>,
+}
+
+impl Config {
+    /// The keys of `text`, CRI-O's config.
     ///
     /// # Errors
     ///
     /// When the text is not TOML or a key has the wrong type.
-    pub fn parse(config: &str) -> Result<Self, Error> {
-        #[derive(Default, Deserialize)]
-        struct Root {
-            #[serde(default)]
-            crio: Crio,
-        }
-        #[derive(Default, Deserialize)]
-        struct Crio {
-            #[serde(default)]
-            nri: Section,
-        }
-        #[derive(Deserialize)]
-        #[serde(default)]
-        struct Section {
-            enable_nri: bool,
-            nri_disable_connections: bool,
-            nri_plugin_request_timeout: RequestTimeout,
-            default_validator: Validator,
-        }
-        impl Default for Section {
-            fn default() -> Self {
-                Self {
-                    enable_nri: true,
-                    nri_disable_connections: false,
-                    nri_plugin_request_timeout: RequestTimeout::Default,
-                    default_validator: Validator::default(),
-                }
-            }
-        }
-        #[derive(Default, Deserialize)]
-        struct Validator {
-            #[serde(default)]
-            nri_validator_required_plugins: Vec<String>,
-        }
-        let Root { crio: Crio { nri } } = toml::from_str(config)?;
-        Ok(Self {
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        Ok(toml::from_str(text)?)
+    }
+
+    /// The NRI settings, under `[crio.nri]`; unset is NRI on, connections open, no required plugin, NRI's request
+    /// timeout.
+    #[must_use]
+    pub fn nri(&self) -> Nri {
+        let nri = &self.crio.nri;
+        Nri {
             enabled: nri.enable_nri,
             disable_connections: nri.nri_disable_connections,
-            required_plugins: nri.default_validator.nri_validator_required_plugins,
+            required_plugins: nri.default_validator.nri_validator_required_plugins.clone(),
             request_timeout: nri.nri_plugin_request_timeout,
-        })
-    }
-}
-
-/// The credential file CRI-O reads, `[crio.image] global_auth_file` in the text of its config (v1.37.0
-/// `pkg/config/config.go:717`, handed to the image library as `AuthFilePath` at `server/server.go:448`); `None` when
-/// unset, and the library's default search applies (D89).
-///
-/// # Errors
-///
-/// When the text is not TOML or the key is not a string.
-pub fn global_auth_file(config: &str) -> Result<Option<PathBuf>, Error> {
-    let image = Image::parse(config)?;
-    Ok((!image.global_auth_file.is_empty()).then(|| PathBuf::from(image.global_auth_file)))
-}
-
-/// Whether CRI-O reads `registries.conf.d` again when a file in it changes, `[crio.image] auto_reload_registries` in
-/// the text of its config (v1.37.2 `pkg/config/config.go:769-772`, watcher `server/server.go:656-661`); unset is
-/// CRI-O's default, `false` (D201).
-///
-/// # Errors
-///
-/// When the text is not TOML or the key is not a boolean.
-pub fn auto_reload_registries(config: &str) -> Result<bool, Error> {
-    Ok(Image::parse(config)?.auto_reload_registries)
-}
-
-/// The keys of `[crio.image]` the agent reads.
-#[derive(Default, Deserialize)]
-struct Image {
-    #[serde(default)]
-    global_auth_file: String,
-    #[serde(default)]
-    auto_reload_registries: bool,
-}
-
-impl Image {
-    fn parse(config: &str) -> Result<Self, Error> {
-        #[derive(Deserialize)]
-        struct Root {
-            #[serde(default)]
-            crio: Crio,
         }
-        #[derive(Default, Deserialize)]
-        struct Crio {
-            #[serde(default)]
-            image: Image,
-        }
-        let Root {
-            crio: Crio { image },
-        } = toml::from_str(config)?;
-        Ok(image)
     }
-}
 
-/// The directory of CRI-O's `images.json`, `<root>/<storage_driver>-images` (D65), in the text of its config: CRI-O
-/// writes there the root and driver its store opened with (v1.37.0 `pkg/config/config.go:1448-1449`).
-///
-/// # Errors
-///
-/// When the text is not TOML, or `[crio] root` or `storage_driver` is missing or empty.
-pub fn images_directory(config: &str) -> Result<String, Error> {
-    #[derive(Default, Deserialize)]
-    struct Root {
-        #[serde(default)]
-        crio: Crio,
+    /// The credential file CRI-O reads, `[crio.image] global_auth_file` (v1.37.0 `pkg/config/config.go:717`, handed to
+    /// the image library as `AuthFilePath` at `server/server.go:448`); `None` when unset, and the library's default
+    /// search applies (D89).
+    #[must_use]
+    pub fn global_auth_file(&self) -> Option<PathBuf> {
+        let file = &self.crio.image.global_auth_file;
+        (!file.is_empty()).then(|| PathBuf::from(file))
     }
-    #[derive(Default, Deserialize)]
-    struct Crio {
-        #[serde(default)]
-        root: String,
-        #[serde(default)]
-        storage_driver: String,
+
+    /// Whether CRI-O reads `registries.conf.d` again when a file in it changes, `[crio.image] auto_reload_registries`
+    /// (v1.37.2 `pkg/config/config.go:769-772`, watcher `server/server.go:656-661`); unset is CRI-O's default, `false`
+    /// (D201).
+    #[must_use]
+    pub const fn auto_reload_registries(&self) -> bool {
+        self.crio.image.auto_reload_registries
     }
-    let Root { crio } = toml::from_str(config)?;
-    if crio.root.is_empty() || crio.storage_driver.is_empty() {
-        return Err(Error::Response(
-            "a config without `root` or `storage_driver`".to_owned(),
-        ));
+
+    /// The directory of CRI-O's `images.json`, `<root>/<storage_driver>-images` (D65): CRI-O writes there the root and
+    /// driver its store opened with (v1.37.0 `pkg/config/config.go:1448-1449`).
+    ///
+    /// # Errors
+    ///
+    /// When `[crio] root` or `storage_driver` is missing or empty.
+    pub fn images_directory(&self) -> Result<String, Error> {
+        let Crio {
+            root,
+            storage_driver,
+            ..
+        } = &self.crio;
+        if root.is_empty() || storage_driver.is_empty() {
+            return Err(Error::Response(
+                "a config without `root` or `storage_driver`".to_owned(),
+            ));
+        }
+        Ok(format!(
+            "{}/{storage_driver}-images",
+            root.trim_end_matches('/')
+        ))
     }
-    Ok(format!(
-        "{}/{}-images",
-        crio.root.trim_end_matches('/'),
-        crio.storage_driver
-    ))
 }
 
 #[cfg(test)]
@@ -358,7 +338,7 @@ mod tests {
     fn the_images_directory_is_below_the_root_named_by_the_driver() {
         let set = "[crio]\nroot = \"/var/lib/containers/storage\"\nstorage_driver = \"overlay\"\n";
         assert_eq!(
-            super::images_directory(set).unwrap(),
+            Config::parse(set).unwrap().images_directory().unwrap(),
             "/var/lib/containers/storage/overlay-images"
         );
         for text in [
@@ -367,7 +347,12 @@ mod tests {
             "[crio]\nstorage_driver = \"vfs\"\n",
             "[crio\n",
         ] {
-            assert!(super::images_directory(text).is_err(), "{text:?}");
+            assert!(
+                Config::parse(text)
+                    .and_then(|config| config.images_directory())
+                    .is_err(),
+                "{text:?}"
+            );
         }
     }
 
@@ -375,31 +360,38 @@ mod tests {
     fn the_global_auth_file_is_under_crio_image_and_empty_means_none() {
         let set = "[crio.image]\nglobal_auth_file = \"/var/lib/kubelet/config.json\"\n";
         assert_eq!(
-            super::global_auth_file(set).unwrap(),
+            Config::parse(set).unwrap().global_auth_file(),
             Some(PathBuf::from("/var/lib/kubelet/config.json"))
         );
         for text in ["", "[crio]\n", "[crio.image]\nglobal_auth_file = \"\"\n"] {
-            assert_eq!(super::global_auth_file(text).unwrap(), None, "{text:?}");
+            assert_eq!(
+                Config::parse(text).unwrap().global_auth_file(),
+                None,
+                "{text:?}"
+            );
         }
-        assert!(super::global_auth_file("[crio.image]\nglobal_auth_file = 1\n").is_err());
+        assert!(Config::parse("[crio.image]\nglobal_auth_file = 1\n").is_err());
     }
 
     #[test]
     fn auto_reload_registries_is_under_crio_image_and_unset_means_false() {
         let set = "[crio.image]\nauto_reload_registries = true\n";
-        assert!(super::auto_reload_registries(set).unwrap());
+        assert!(Config::parse(set).unwrap().auto_reload_registries());
         for text in [
             "",
             "[crio]\n",
             "[crio.image]\nauto_reload_registries = false\n",
         ] {
-            assert!(!super::auto_reload_registries(text).unwrap(), "{text:?}");
+            assert!(
+                !Config::parse(text).unwrap().auto_reload_registries(),
+                "{text:?}"
+            );
         }
         for text in [
             "[crio.image]\nauto_reload_registries = \"true\"\n",
             "[crio\n",
         ] {
-            assert!(super::auto_reload_registries(text).is_err(), "{text:?}");
+            assert!(Config::parse(text).is_err(), "{text:?}");
         }
     }
 
@@ -414,7 +406,7 @@ mod tests {
     #[test]
     fn the_nri_settings_come_from_crio_nri_and_its_default_validator() {
         assert_eq!(
-            Nri::parse(CONFIG).unwrap(),
+            Config::parse(CONFIG).unwrap().nri(),
             Nri {
                 enabled: true,
                 disable_connections: false,
@@ -423,7 +415,7 @@ mod tests {
             }
         );
         let off = "[crio.nri]\nenable_nri = false\nnri_disable_connections = true\n";
-        let nri = Nri::parse(off).unwrap();
+        let nri = Config::parse(off).unwrap().nri();
         assert!(!nri.enabled && nri.disable_connections && nri.required_plugins.is_empty());
     }
 
@@ -431,7 +423,7 @@ mod tests {
     fn missing_keys_have_crios_defaults() {
         for text in ["", "[crio]\n", "[crio.nri]\n"] {
             assert_eq!(
-                Nri::parse(text).unwrap(),
+                Config::parse(text).unwrap().nri(),
                 Nri {
                     enabled: true,
                     disable_connections: false,
@@ -441,9 +433,9 @@ mod tests {
                 "{text:?}"
             );
         }
-        assert!(Nri::parse("[crio.nri]\nenable_nri = \"yes\"\n").is_err());
-        assert!(Nri::parse("[crio.nri]\nnri_plugin_request_timeout = \"2\"\n").is_err());
-        assert!(Nri::parse("[crio.nri\n").is_err());
+        assert!(Config::parse("[crio.nri]\nenable_nri = \"yes\"\n").is_err());
+        assert!(Config::parse("[crio.nri]\nnri_plugin_request_timeout = \"2\"\n").is_err());
+        assert!(Config::parse("[crio.nri\n").is_err());
     }
 
     #[test]
@@ -495,7 +487,10 @@ mod tests {
             stream.write_all(&response("200 OK", "", CONFIG)).unwrap();
             String::from_utf8(request[..n].to_vec()).unwrap()
         });
-        assert_eq!(config(&path).unwrap(), CONFIG);
+        assert_eq!(
+            config(&path).unwrap().nri(),
+            Config::parse(CONFIG).unwrap().nri()
+        );
         let request = server.join().unwrap();
         assert!(request.starts_with("GET /config HTTP/1.0\r\n"), "{request}");
         let missing = config(&dir.path().join("gone.sock")).unwrap_err();
