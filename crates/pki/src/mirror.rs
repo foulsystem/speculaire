@@ -22,7 +22,7 @@ use x509_parser::time::ASN1Time;
 pub const VALIDITY: Duration = days(3650);
 
 /// How long before expiry a certificate counts as expired, for [`Mirror::check`]: `configure` renews it by then (D82).
-pub const RENEW_BEFORE: Duration = days(30);
+const RENEW_BEFORE: Duration = days(30);
 
 /// How far back a new certificate's validity starts, so that a node whose clock is a little behind accepts it.
 const BACKDATE: Duration = Duration::from_hours(1);
@@ -231,24 +231,27 @@ impl Mirror {
     }
 
     /// Whether the files are the ones `configure` would make for `ip` at `now`: each certificate is valid for
-    /// [`RENEW_BEFORE`] more, the server certificate names `ip`, the CA signed both certificates, and each key is its
+    /// 30 days more, the server certificate names `ip`, the CA signed both certificates, and each key is its
     /// certificate's.
     ///
     /// # Errors
     ///
     /// The first file that is not.
     pub fn check(&self, ip: IpAddr, now: SystemTime) -> Result<(), Problem> {
-        let ca = Parsed::new(Part::Ca, &self.ca)?;
+        let ca_der = der(Part::Ca, &self.ca)?;
+        let ca = Parsed::new(Part::Ca, &ca_der)?;
         ca.valid_until(now)?;
-        if !ca.certificate_or_problem()?.is_ca() {
+        if !ca.certificate.is_ca() {
             return Err(Problem::new(Part::Ca, "is not a CA certificate"));
         }
-        let server = Parsed::new(Part::ServerCertificate, &self.server_certificate)?;
+        let server_der = der(Part::ServerCertificate, &self.server_certificate)?;
+        let server = Parsed::new(Part::ServerCertificate, &server_der)?;
         server.valid_until(now)?;
         server.issued_by(&ca)?;
         server.names(ip)?;
         server.has_key(Part::ServerKey, &self.server_key)?;
-        let client = Parsed::new(Part::Client, &self.client_certificate)?;
+        let client_der = der(Part::Client, &self.client_certificate)?;
+        let client = Parsed::new(Part::Client, &client_der)?;
         client.valid_until(now)?;
         client.issued_by(&ca)?;
         client.has_key(Part::Client, &self.client_key)
@@ -260,33 +263,28 @@ fn lf(pem: &str) -> String {
     pem.replace("\r\n", "\n")
 }
 
-/// A certificate's DER, with the file it came from.
-struct Parsed {
-    part: Part,
-    der: Vec<u8>,
+/// The DER of `pem`, the certificate of `part`.
+fn der(part: Part, pem: &str) -> Result<Vec<u8>, Problem> {
+    parse_x509_pem(pem.as_bytes())
+        .map(|(_, block)| block.contents)
+        .map_err(|e| Problem::new(part, format!("is not a PEM certificate: {e}")))
 }
 
-impl Parsed {
-    fn new(part: Part, pem: &str) -> Result<Self, Problem> {
-        let (_, block) = parse_x509_pem(pem.as_bytes())
-            .map_err(|e| Problem::new(part, format!("is not a PEM certificate: {e}")))?;
-        let parsed = Self {
-            part,
-            der: block.contents,
-        };
-        parsed.certificate_or_problem()?;
-        Ok(parsed)
-    }
+/// A certificate, parsed once, with the file it came from.
+struct Parsed<'a> {
+    part: Part,
+    certificate: X509Certificate<'a>,
+}
 
-    fn certificate_or_problem(&self) -> Result<X509Certificate<'_>, Problem> {
-        x509_parser::parse_x509_certificate(&self.der)
-            .map(|(_, certificate)| certificate)
-            .map_err(|e| Problem::new(self.part, format!("is not an X.509 certificate: {e}")))
+impl<'a> Parsed<'a> {
+    fn new(part: Part, der: &'a [u8]) -> Result<Self, Problem> {
+        let (_, certificate) = x509_parser::parse_x509_certificate(der)
+            .map_err(|e| Problem::new(part, format!("is not an X.509 certificate: {e}")))?;
+        Ok(Self { part, certificate })
     }
 
     /// Valid at `now` and still [`RENEW_BEFORE`] later.
     fn valid_until(&self, now: SystemTime) -> Result<(), Problem> {
-        let certificate = self.certificate_or_problem()?;
         let at = |time: SystemTime| {
             time.duration_since(UNIX_EPOCH)
                 .ok()
@@ -294,7 +292,7 @@ impl Parsed {
                 .and_then(|s| ASN1Time::from_timestamp(s).ok())
                 .ok_or_else(|| Problem::new(self.part, "the clock is out of range"))
         };
-        let validity = certificate.validity();
+        let validity = self.certificate.validity();
         if validity.is_valid_at(at(now)?) && validity.not_after >= at(now + RENEW_BEFORE)? {
             Ok(())
         } else {
@@ -311,8 +309,8 @@ impl Parsed {
     }
 
     fn issued_by(&self, ca: &Self) -> Result<(), Problem> {
-        let certificate = self.certificate_or_problem()?;
-        let ca = ca.certificate_or_problem()?;
+        let certificate = &self.certificate;
+        let ca = &ca.certificate;
         if certificate.issuer() != ca.subject() {
             return Err(Problem::new(
                 self.part,
@@ -325,7 +323,7 @@ impl Parsed {
     }
 
     fn names(&self, ip: IpAddr) -> Result<(), Problem> {
-        let certificate = self.certificate_or_problem()?;
+        let certificate = &self.certificate;
         let wanted = match ip {
             IpAddr::V4(ip) => ip.octets().to_vec(),
             IpAddr::V6(ip) => ip.octets().to_vec(),
@@ -348,9 +346,9 @@ impl Parsed {
     }
 
     fn has_key(&self, key_part: Part, key: &SecretString) -> Result<(), Problem> {
-        let certificate = self.certificate_or_problem()?;
         let pair = KeyPair::from_pem(key.expose_secret())
             .map_err(|_| Problem::new(key_part, "is not a private key"))?;
+        let certificate = &self.certificate;
         if certificate.public_key().subject_public_key.data.as_ref() == pair.public_key_raw() {
             Ok(())
         } else {
