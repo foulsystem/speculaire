@@ -84,7 +84,7 @@ fn the_agent_refuses_to_start_when_the_runtime_is_not_the_one_the_config_names()
 fn containerd_with_nri_off_in_its_config_is_refused_naming_the_key() {
     let cluster = Cluster::from_env();
     if cluster.runtime() != Runtime::Containerd {
-        return;
+        e2e::skip!("not containerd");
     }
     let node = cluster.first_worker();
     cluster
@@ -117,7 +117,7 @@ fn containerd_2_3_without_config_path_is_refused_naming_the_key() {
     let cluster = Cluster::from_env();
     // 2.4 exports the `config_path` it runs with, which the nodes set; 2.3 has the agent read the file (D270).
     if cluster.runtime() != Runtime::Containerd || !cluster.release().starts_with("2.3.") {
-        return;
+        e2e::skip!("not containerd 2.3");
     }
     let node = cluster.first_worker();
     put(&cluster, &node, "no-config-path", "version = 2\n");
@@ -140,7 +140,7 @@ fn containerd_2_3_without_config_path_is_refused_naming_the_key() {
 fn containerd_refuses_a_gate_wait_at_half_of_its_request_timeout() {
     let cluster = Cluster::from_env();
     if cluster.runtime() != Runtime::Containerd {
-        return;
+        e2e::skip!("not containerd");
     }
     let node = cluster.first_worker();
     let containerd = put(

@@ -8,7 +8,7 @@ use e2e::Cluster;
 fn the_unit_stops_cleanly_and_keeps_its_run_directory() {
     let cluster = Cluster::from_env();
     if !cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs from the chart, not as a unit");
     }
     let node = cluster.nodes().unwrap().remove(0).name;
     let sh = |script: &str| cluster.exec(&node, &["sh", "-c", script]).unwrap();
@@ -48,7 +48,7 @@ fn the_unit_stops_cleanly_and_keeps_its_run_directory() {
 fn the_agent_raises_its_soft_open_file_limit_to_the_hard_one() {
     let cluster = Cluster::from_env();
     if !cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs from the chart, not as a unit");
     }
     let node = cluster.nodes().unwrap().remove(0).name;
     let drop_in = cluster

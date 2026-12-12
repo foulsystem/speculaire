@@ -269,7 +269,7 @@ impl Drop for Worker {
 fn a_429_to_discovery_pauses_its_host_for_every_image_until_retry_after() {
     let cluster = Cluster::from_env();
     if cluster.ip_family() == IpFamily::Dual {
-        return;
+        e2e::skip!("the dual-stack pass");
     }
     let runtime = cluster.runtime();
     let plain = cluster.upstream(Kind::Plain);

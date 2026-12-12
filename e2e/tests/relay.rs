@@ -39,10 +39,11 @@ impl Worker {
     /// The worker, on a cluster of `runtime`; `None` on the other runtime, where the test has nothing to check.
     fn on(runtime: Runtime) -> Option<Self> {
         let cluster = Cluster::from_env();
-        if cluster.runtime() != runtime
-            || (runtime == Runtime::Crio && cluster.ip_family() == IpFamily::Dual)
-        {
-            return None;
+        if cluster.runtime() != runtime {
+            e2e::skip!(format!("not {}", runtime.scheme()));
+        }
+        if runtime == Runtime::Crio && cluster.ip_family() == IpFamily::Dual {
+            e2e::skip!("the dual-stack pass");
         }
         let name = cluster.first_worker();
         let mut worker = Self {

@@ -36,7 +36,7 @@ const OTHERS_BOUND: Duration = Duration::from_secs(120);
 fn a_rebooted_node_runs_the_agent_pod_first_then_the_others() {
     let cluster = Cluster::from_env();
     if cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs as a unit, not from the chart");
     }
     let node = cluster.second_worker();
     let config = runtime_config(&cluster, &node);

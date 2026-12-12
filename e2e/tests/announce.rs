@@ -173,7 +173,7 @@ fn every_agent_streams_to_each_reflector_and_both_find_a_pull_within_2_s() {
 fn on_crio_a_blob_the_cache_evicts_is_withdrawn_within_2_s() {
     let mut agent = Agent::new();
     if agent.cluster.runtime() != Runtime::Crio {
-        return;
+        e2e::skip!("not CRI-O");
     }
     agent.config(&[r#"/^\[blob_cache\]/,/^\[/ s/^#max_size = .*/max_size = "4MiB"/"#]);
     let first = agent.image(2 << 20);
@@ -203,7 +203,7 @@ fn on_crio_a_blob_the_cache_evicts_is_withdrawn_within_2_s() {
 fn on_containerd_a_blob_of_another_namespace_is_never_announced() {
     let agent = Agent::new();
     if agent.cluster.runtime() != Runtime::Containerd {
-        return;
+        e2e::skip!("not containerd");
     }
     let pulled = agent.image(1 << 20);
     agent.pull(&pulled);

@@ -40,7 +40,7 @@ const REFETCHED: &str = "speculaire_prewarm_refetched_total";
 fn cluster() -> Option<(Cluster, Vec<String>)> {
     let cluster = Cluster::from_env();
     if cluster.ip_family() == IpFamily::Dual {
-        return None;
+        e2e::skip!("the dual-stack pass");
     }
     let nodes = cluster
         .nodes()
@@ -367,7 +367,7 @@ fn on_containerd_a_prewarmed_image_is_pinned_through_image_collection_and_unpinn
         return;
     };
     if cluster.runtime() != Runtime::Containerd {
-        return;
+        e2e::skip!("not containerd");
     }
     let begun = Instant::now();
     let node = cluster.second_worker();
@@ -478,7 +478,7 @@ fn on_crio_a_prewarmed_image_is_not_pinned_and_once_removed_its_pod_starts_with_
         return;
     };
     if cluster.runtime() != Runtime::Crio {
-        return;
+        e2e::skip!("not CRI-O");
     }
     let begun = Instant::now();
     let node = cluster.second_worker();
@@ -519,7 +519,7 @@ fn on_containerd_a_seed_that_holds_the_layers_of_an_image_without_their_blobs_re
         return;
     };
     if cluster.runtime() != Runtime::Containerd {
-        return;
+        e2e::skip!("not containerd");
     }
     let begun = Instant::now();
     let node = cluster.second_worker();

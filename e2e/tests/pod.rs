@@ -57,7 +57,7 @@ const CUT: &str = "transfers still in flight at shutdown.drain_timeout are cut";
 fn chart() -> Option<Cluster> {
     let cluster = Cluster::from_env();
     if cluster.has_unit() {
-        return None;
+        e2e::skip!("the agent runs as a unit, not from the chart");
     }
     Some(cluster)
 }

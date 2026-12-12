@@ -31,7 +31,7 @@ fn create_tolerating(cluster: &Cluster, namespace: &str) -> Result<String, e2e::
 fn the_tolerate_annotation_is_refused_outside_the_allowed_namespaces() {
     let cluster = Cluster::from_env();
     if cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs as a unit, not from the chart");
     }
     let refused = create_tolerating(&cluster, "default")
         .unwrap_err()

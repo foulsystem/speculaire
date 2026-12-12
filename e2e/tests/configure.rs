@@ -97,7 +97,7 @@ fn configure_ran_before_the_agent_and_a_second_run_changes_nothing() {
 fn crio_applied_the_new_registry_configuration() {
     let cluster = Cluster::from_env();
     if cluster.runtime() != Runtime::Crio {
-        return;
+        e2e::skip!("not CRI-O");
     }
     for node in cluster.nodes().unwrap() {
         let logged = sh(
@@ -205,7 +205,7 @@ fn unconfigure_refuses_while_the_plugin_is_required() {
 fn check_config_refuses_the_default_gate_wait_against_crios_500ms_request_timeout() {
     let cluster = Cluster::from_env();
     if cluster.runtime() != Runtime::Crio {
-        return;
+        e2e::skip!("not CRI-O");
     }
     let node = cluster.second_worker();
     // CRI-O reads its NRI settings at start only.
@@ -276,7 +276,7 @@ fn crio_watching_registries_conf_d_needs_no_systemctl() {
     // The chart's CRI-O nodes watch `registries.conf.d` throughout, which their init containers' `configure` needs
     // (D208).
     if cluster.runtime() != Runtime::Crio || !cluster.has_unit() {
-        return;
+        e2e::skip!("not CRI-O run as a unit");
     }
     let node = cluster.first_worker();
     let dropin = "/etc/containers/registries.conf.d/99-speculaire.conf";

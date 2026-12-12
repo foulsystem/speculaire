@@ -35,7 +35,7 @@ const PINNED: &str = r#"labels."speculaire.prewarm"==pinned"#;
 fn the_chart_upgrades_one_component_and_uninstalls_to_the_node_before_it() {
     let cluster = Cluster::from_env();
     if cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs as a unit, not from the chart");
     }
     let chart = std::env::var("SPECULAIRE_E2E_CHART")
         .expect("SPECULAIRE_E2E_CHART is unset: run the suites with just e2e <runtime> <version>");

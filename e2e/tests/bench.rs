@@ -38,7 +38,7 @@ impl Drop for Labelled<'_> {
 fn a_node_left_with_a_mirror_entry_and_a_bench_blob_fails_the_check_naming_the_node_and_both() {
     let cluster = Cluster::from_env();
     if cluster.runtime() != Runtime::Containerd || cluster.ip_family() == IpFamily::Dual {
-        return;
+        e2e::skip!("not containerd, or the dual-stack pass");
     }
     let node = cluster.second_worker();
     // `just e2e-up` configured the node: its agent's mirror entry is in every hosts.toml. The blob labelled is one

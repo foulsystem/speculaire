@@ -132,7 +132,7 @@ fn chain(cluster: &Cluster, node: &str, target: &Digest) -> Digest {
 async fn the_image_store_and_the_chain_ids_match_containerds() {
     let cluster = Cluster::from_env();
     if cluster.runtime() != Runtime::Containerd {
-        return;
+        e2e::skip!("not containerd");
     }
     let node = cluster.first_worker();
     let relay = Relay::start(&node);
@@ -217,7 +217,7 @@ impl Worker {
     fn new() -> Option<Self> {
         let cluster = Cluster::from_env();
         if cluster.ip_family() == IpFamily::Dual {
-            return None;
+            e2e::skip!("the dual-stack pass");
         }
         let node = cluster.second_worker();
         // A suite run first, right after the cluster came up, may find the agent not yet registered.

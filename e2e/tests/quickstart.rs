@@ -82,7 +82,7 @@ fn the_steps_follow_the_page() {
 fn the_quickstart_runs_as_written() {
     let cluster = Cluster::from_env();
     if cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs as a unit, not from the chart");
     }
     let page = Page::on(&cluster);
     let out = page.run();
