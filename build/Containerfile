@@ -8,7 +8,7 @@
 # `just image <stage>` builds them, each base pulled through Docker Hub's mirrors (D122).
 
 # The tag is rust-toolchain.toml's channel; Renovate keeps the digest.
-FROM docker.io/library/rust:1.100.1-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS build
+FROM docker.io/library/rust:1.100.1-alpine@sha256:5c7584b1eeb97b488e5124358520a0d1b00925a0a54c53b00d1175b1947430ef AS build
 
 # lld: Alpine's own, see `.cargo/lld-cc`; build-base: mimalloc's C (D46); bash: the justfile's shell; file: `just musl`
 # checks the binary is static-pie; protobuf-dev: protoc and its well-known types, for the protobuf exposition of
