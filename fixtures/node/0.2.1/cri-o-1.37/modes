@@ -1,0 +1,12 @@
+644 after/etc/containers/certs.d/127.0.0.1:7480/ca.crt
+644 after/etc/containers/certs.d/127.0.0.1:7480/client.cert
+600 after/etc/containers/certs.d/127.0.0.1:7480/client.key
+644 after/etc/containers/registries.conf.d/10-docker-hub.conf
+644 after/etc/containers/registries.conf.d/99-speculaire.conf
+644 after/etc/containers/registries.conf.d/registries.conf
+644 after/var/lib/speculaire/mirror/ca.crt
+600 after/var/lib/speculaire/mirror/client.pem
+644 after/var/lib/speculaire/mirror/server.crt
+600 after/var/lib/speculaire/mirror/server.key
+644 before/etc/containers/registries.conf.d/10-docker-hub.conf
+644 before/etc/containers/registries.conf.d/registries.conf

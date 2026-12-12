@@ -28,4 +28,6 @@ change that breaks an upgrade from it.
 `0.1.3` was recorded from
 `ghcr.io/spnngl/images/speculaire:0.1.3@sha256:c4ad3b3b72d34b4b592a0cdb7f3e3282752346fcb3efdc477516ac3bb9fde4fb`, the
 image `PREVIOUS` in `e2e/src/node.rs` named until 0.2.0. `0.2.0` was recorded from
-`ghcr.io/spnngl/images/speculaire:0.2.0@sha256:ee9d28eb850fb7ca8edb45931f06e6fc88533513994e7b2ff241864f7b421850`.
+`ghcr.io/spnngl/images/speculaire:0.2.0@sha256:ee9d28eb850fb7ca8edb45931f06e6fc88533513994e7b2ff241864f7b421850`,
+`PREVIOUS` until 0.2.1. `0.2.1` was recorded from
+`ghcr.io/spnngl/images/speculaire:0.2.1@sha256:c4572b135633f9314d2e99d7e81b89e4c3c44c751f6b71abed2f7e7ad0aa06b9`.
