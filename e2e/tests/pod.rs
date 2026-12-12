@@ -12,6 +12,7 @@
 //! | `unit.rs`: `TimeoutStopUSec=20s` | `a_stopped_pod_drains_and_keeps_its_run_directory`: `terminationGracePeriodSeconds` 20, and the agent exits 0 within it | a stop never kills the agent mid-drain |
 //! | `unit.rs`: `StateDirectory`, `RuntimeDirectory` | `the_agent_sees_its_root_and_every_read_only_mount_read_only`: `/var/lib/speculaire` and `/run/speculaire` are among its few writable mounts | the agent writes its state on the node |
 //! | `unit.rs`: `RuntimeDirectoryMode=0700`, `RuntimeDirectoryPreserve=yes` | `a_stopped_pod_drains_and_keeps_its_run_directory`: `/run/speculaire` is 0700, and a file in it outlives the pod | the cache outlives a restart, readable by root alone |
+//! | none: the unit runs in the node's network and files | `the_agent_reads_the_nodes_resolv_conf`: the agent's `/etc/resolv.conf` is the node's file (D277) | the agent resolves the registry config's hosts as the runtime does |
 //! | `unit.rs`: `LimitNOFILE=524288` | `the_agent_raises_its_soft_open_file_limit_to_the_hard_one` | the agent gets the open files the node allows |
 //! | `unit.rs`: `ProtectHome=read-only` | `the_agent_sees_its_root_and_every_read_only_mount_read_only`: no mount under `/home` or `/root` | the agent sees no home directory |
 //! | `unit.rs`: `SystemCallErrorNumber=EPERM` | none: the runtime's default seccomp profile picks the errno | — |
@@ -308,6 +309,26 @@ fn the_agent_sees_its_root_and_every_read_only_mount_read_only() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The agent resolves the registry config's hosts with the node's resolver, as the runtime does (D277): its
+/// `/etc/resolv.conf` is the node's file, not the runtime's copy of the kubelet's `resolvConf`.
+#[test]
+#[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
+fn the_agent_reads_the_nodes_resolv_conf() {
+    let Some(cluster) = chart() else {
+        return;
+    };
+    for node in cluster.nodes().unwrap() {
+        let node = node.name;
+        let pid = pid(&cluster, &node);
+        let file = |path: &str| sh(&cluster, &node, &format!("stat -L -c '%d %i' {path}"));
+        assert_eq!(
+            file(&format!("/proc/{pid}/root/etc/resolv.conf")),
+            file("/etc/resolv.conf"),
+            "{node}"
+        );
+    }
 }
 
 #[test]
