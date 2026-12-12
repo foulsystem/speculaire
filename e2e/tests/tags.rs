@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::balancer::PORT;
-use e2e::node::{CONFIG, PEER_PORT, addresses};
+use e2e::node::{ConfigEdit, PEER_PORT, addresses};
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Kind, SIGNED, Upstream};
 use e2e::{Cluster, until};
@@ -154,31 +154,27 @@ impl Nodes {
 struct Off<'a> {
     nodes: &'a Nodes,
     node: String,
+    config: Option<ConfigEdit>,
 }
 
 impl<'a> Off<'a> {
     fn new(nodes: &'a Nodes, node: &str) -> Self {
-        nodes.sh(
-            node,
-            &format!(
-                "cp {CONFIG} {CONFIG}.e2e && sed -i 's/^#resolve_tags = true$/resolve_tags = false/' {CONFIG} \
-                 && grep -q '^resolve_tags = false$' {CONFIG}"
-            ),
-        );
+        let config = nodes.cluster.config_edit(node).unwrap();
+        config
+            .sed(&["s/^#resolve_tags = true$/resolve_tags = false/"])
+            .unwrap();
         nodes.cluster.reload_agent(node).unwrap();
         Self {
             nodes,
             node: node.to_owned(),
+            config: Some(config),
         }
     }
 }
 
 impl Drop for Off<'_> {
     fn drop(&mut self) {
-        let _ = self.nodes.cluster.exec(
-            &self.node,
-            &["sh", "-c", &format!("mv {CONFIG}.e2e {CONFIG}")],
-        );
+        drop(self.config.take());
         let _ = self.nodes.cluster.reload_agent(&self.node);
     }
 }

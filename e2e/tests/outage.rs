@@ -15,7 +15,7 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use e2e::balancer::PORT;
-use e2e::node::{CONFIG, PEER_PORT};
+use e2e::node::PEER_PORT;
 use e2e::reflector::Holder;
 use e2e::upstream::Digest;
 use e2e::{Runtime, until};
@@ -92,8 +92,7 @@ impl Nodes {
     }
 }
 
-/// Puts every node back when this drops: its config, if a test changed it, and its agent, restarted with an empty
-/// journal, reflectors first.
+/// Puts every node back when this drops: its agent, restarted with an empty journal, reflectors first.
 struct Restore<'a>(&'a Nodes);
 
 impl Drop for Restore<'_> {
@@ -101,16 +100,6 @@ impl Drop for Restore<'_> {
         let nodes = self.0;
         let _ = nodes.cluster.exec(&nodes.a, &["rm", "-f", CERTIFICATE]);
         let order = [&nodes.c, &nodes.b, &nodes.a];
-        for node in order {
-            let _ = nodes.cluster.exec(
-                node,
-                &[
-                    "sh",
-                    "-c",
-                    &format!("[ ! -f {CONFIG}.e2e ] || mv {CONFIG}.e2e {CONFIG}"),
-                ],
-            );
-        }
         let restarted = order
             .iter()
             .all(|node| nodes.cluster.reset_agent(node).is_ok());
@@ -192,13 +181,15 @@ fn after_a_reflector_restarts_its_lookups_find_every_holder_within_10_s() {
 fn an_agent_without_its_certificate_falls_through_until_the_certificate_comes() {
     let nodes = Nodes::new();
     let _restore = Restore(&nodes);
-    // A poll each second finds the certificate soon after it comes (D159).
-    nodes.sh(
-        &nodes.a,
-        &format!(
-            r#"cp {CONFIG} {CONFIG}.e2e && sed -i 's|^#certificate = .*|certificate = "{CERTIFICATE}"|; s|^#poll_interval = 10$|poll_interval = 1|' {CONFIG} && grep -q '^poll_interval = 1$' {CONFIG}"#
-        ),
-    );
+    // A poll each second finds the certificate soon after it comes (D159). The config goes back before `_restore`
+    // restarts the agents.
+    let config = nodes.cluster.config_edit(&nodes.a).unwrap();
+    config
+        .sed(&[
+            format!("s|^#certificate = .*|certificate = \"{CERTIFICATE}\"|").as_str(),
+            "s|^#poll_interval = 10$|poll_interval = 1|",
+        ])
+        .unwrap();
     nodes.cluster.reset_agent(&nodes.a).unwrap();
     let pid = nodes.cluster.agent_pid(&nodes.a).unwrap();
     assert_eq!(nodes.metric(&nodes.a, P2P), 0.0);

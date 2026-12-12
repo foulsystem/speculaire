@@ -37,7 +37,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use e2e::logs::Level;
+use e2e::logs::{Level, tail};
 use e2e::node::CONFIG;
 use e2e::upstream::Kind;
 use e2e::{Cluster, Runtime, poll};
@@ -316,17 +316,85 @@ fn the_agent_raises_its_soft_open_file_limit_to_the_hard_one() {
     let Some(cluster) = chart() else {
         return;
     };
-    for node in cluster.nodes().unwrap() {
-        let pid = pid(&cluster, &node.name);
-        let limits = sh(&cluster, &node.name, &format!("cat /proc/{pid}/limits"));
-        let line = limits
-            .lines()
-            .find_map(|l| l.strip_prefix("Max open files"))
-            .unwrap_or_else(|| panic!("{}: {limits}", node.name));
-        let [soft, hard, ..] = line.split_whitespace().collect::<Vec<_>>()[..] else {
-            panic!("{}: {line}", node.name)
+    let node = cluster.first_worker();
+    // A container starts with the limits of the runtime's shim or conmon, which has the runtime's: both runtimes drop
+    // the spec's (containerd internal/cri/opts/spec_opts.go:193 at v2.4.3, CRI-O server/container_create_linux.go:933
+    // at v1.37.5). containerd's unit starts it with soft = hard, so the runtime gets a lower soft limit for the restart.
+    let runtime = match cluster.runtime() {
+        Runtime::Containerd => "containerd",
+        Runtime::Crio => "crio",
+    };
+    let since = cluster.clock(&node).unwrap();
+    let lowered = LowSoftLimit::set(&cluster, &node, runtime);
+    cluster.restart_agent(&node).unwrap();
+    drop(lowered);
+    // The agent's own entry: containerd's Go shim raises its soft limit, but gives its children the one it inherited.
+    let entries = cluster.agent_logs(&node, Some(since)).unwrap();
+    let raised = entries
+        .iter()
+        .find(|e| e.message == "open-file soft limit raised to the hard limit")
+        .unwrap_or_else(|| panic!("{node}: no raise logged:\n{}", tail(&entries, 15)));
+    assert_eq!(
+        raised.field("soft"),
+        Some(LowSoftLimit::SOFT),
+        "{node}: the agent did not start under the lowered soft limit: {raised}"
+    );
+    let [soft, hard] = open_files(&cluster, &node, &pid(&cluster, &node).to_string());
+    assert_eq!(soft, hard, "{node}");
+}
+
+/// The soft and hard open-file limits of the node's process `pid`.
+fn open_files(cluster: &Cluster, node: &str, pid: &str) -> [String; 2] {
+    let limits = sh(cluster, node, &format!("cat /proc/{pid}/limits"));
+    let line = limits
+        .lines()
+        .find_map(|l| l.strip_prefix("Max open files"))
+        .unwrap_or_else(|| panic!("{node}: {limits}"));
+    let [soft, hard, ..] = line.split_whitespace().collect::<Vec<_>>()[..] else {
+        panic!("{node}: {line}")
+    };
+    [soft.to_owned(), hard.to_owned()]
+}
+
+/// The runtime's soft open-file limit lowered to [`Self::SOFT`], its hard one kept; the soft one comes back on `Drop`.
+struct LowSoftLimit<'a> {
+    cluster: &'a Cluster,
+    node: &'a str,
+    runtime: &'a str,
+    soft: String,
+}
+
+impl<'a> LowSoftLimit<'a> {
+    const SOFT: &'static str = "1024";
+
+    fn set(cluster: &'a Cluster, node: &'a str, runtime: &'a str) -> Self {
+        let soft = sh(
+            cluster,
+            node,
+            &format!("prlimit --pid $(pidof {runtime}) --nofile --output SOFT --noheadings"),
+        );
+        let lowered = Self {
+            cluster,
+            node,
+            runtime,
+            soft: soft.trim().to_owned(),
         };
-        assert_eq!(soft, hard, "{}: {line}", node.name);
+        lowered.apply(Self::SOFT);
+        lowered
+    }
+
+    fn apply(&self, soft: &str) {
+        sh(
+            self.cluster,
+            self.node,
+            &format!("prlimit --pid $(pidof {}) --nofile={soft}:", self.runtime),
+        );
+    }
+}
+
+impl Drop for LowSoftLimit<'_> {
+    fn drop(&mut self) {
+        self.apply(&self.soft);
     }
 }
 
@@ -535,18 +603,15 @@ fn a_hangup_reloads_the_agent_in_place_and_a_changed_config_by_poll() {
             .unwrap_or_default()
     };
     let before = (pid(&cluster, &node), failures());
-    sh(
-        &cluster,
-        &node,
-        &format!("cp {CONFIG} {CONFIG}.e2e && echo 'not = [toml' >>{CONFIG}"),
-    );
+    let config = cluster.config_edit(&node).unwrap();
+    config.sed(&["$ a not = [toml"]).unwrap();
     // `config.poll_interval`, 10 s by default, and some.
     let deadline = Instant::now() + Duration::from_secs(15);
     while failures() <= before.1 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(500));
     }
     let after = (pid(&cluster, &node), failures());
-    sh(&cluster, &node, &format!("mv {CONFIG}.e2e {CONFIG}"));
+    drop(config);
     // The refusal's warning.
     cluster.reset_agent(&node).unwrap();
     assert_eq!(after.0, before.0, "{node}: the agent after the poll");
@@ -564,11 +629,12 @@ fn a_failing_configure_holds_the_pod_in_init_error_with_its_message() {
     let node = cluster.second_worker();
     cluster.stop_agent(&node).unwrap();
     // Sockets that nothing listens on stand for the runtime: detection names both.
+    let config = cluster.config_edit(&node).unwrap();
     sh(
         &cluster,
         &node,
         &format!(
-            "cp {CONFIG} {CONFIG}.e2e && printf '[runtime]\\ncontainerd_socket = \"/nonexistent/containerd.sock\"\\n\
+            "printf '[runtime]\\ncontainerd_socket = \"/nonexistent/containerd.sock\"\\n\
              crio_socket = \"/nonexistent/crio.sock\"\\n' >{CONFIG}"
         ),
     );
@@ -613,7 +679,7 @@ fn a_failing_configure_holds_the_pod_in_init_error_with_its_message() {
     let waiting = pod
         .pointer("/status/containerStatuses/0/state/waiting/reason")
         .cloned();
-    sh(&cluster, &node, &format!("mv {CONFIG}.e2e {CONFIG}"));
+    drop(config);
     cluster.start_agent(&node).unwrap();
 
     assert_ne!(terminated["exitCode"], 0, "{terminated}");

@@ -1139,6 +1139,57 @@ impl Drop for DropIn<'_> {
     }
 }
 
+/// A node's agent config, saved by [`Cluster::config_edit`] and put back when this drops, also when a test panics. Putting
+/// the agent in step with the file, by a reload or a restart, is left to the test, after the drop.
+pub struct ConfigEdit {
+    cluster: Cluster,
+    node: String,
+}
+
+impl Cluster {
+    /// Saves the agent config of `node`, for the returned guard to put back.
+    ///
+    /// # Errors
+    ///
+    /// When the config cannot be copied.
+    pub fn config_edit(&self, node: &str) -> Result<ConfigEdit, Failure> {
+        self.sh(node, &format!("cp {CONFIG} {CONFIG}.e2e"))?;
+        Ok(ConfigEdit {
+            cluster: self.clone(),
+            node: node.to_owned(),
+        })
+    }
+}
+
+impl ConfigEdit {
+    /// Applies each `sed` script to the config.
+    ///
+    /// # Errors
+    ///
+    /// When a script changes nothing, as one that no longer matches the reference config.
+    pub fn sed(&self, scripts: &[&str]) -> Result<(), Failure> {
+        for script in scripts {
+            self.cluster.sh(
+                &self.node,
+                &format!(
+                    "new=$(sed '{script}' {CONFIG}) && [ \"$new\" != \"$(cat {CONFIG})\" ] \
+                     || {{ echo 'the sed script changes nothing: {script}' >&2; exit 1; }}
+                     sed -i '{script}' {CONFIG}"
+                ),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ConfigEdit {
+    fn drop(&mut self) {
+        let _ = self
+            .cluster
+            .sh(&self.node, &format!("mv {CONFIG}.e2e {CONFIG}"));
+    }
+}
+
 /// What an agent's `/metrics` answered, in the Prometheus text format.
 pub struct Metrics(String);
 

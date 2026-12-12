@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use e2e::balancer::PORT;
 use e2e::logs::tail;
-use e2e::node::{CONFIG, PEER_PORT};
+use e2e::node::{ConfigEdit, PEER_PORT};
 use e2e::reflector::KUBELET;
 use e2e::registry::PASSWORD;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, UNSIGNED, Upstream};
@@ -110,7 +110,7 @@ impl Expected {
 struct Worker {
     cluster: Cluster,
     name: String,
-    config_changed: bool,
+    config: Option<ConfigEdit>,
 }
 
 impl Worker {
@@ -120,7 +120,7 @@ impl Worker {
         Self {
             cluster,
             name,
-            config_changed: false,
+            config: None,
         }
     }
 
@@ -140,13 +140,10 @@ impl Worker {
 
     /// Sets the agent's `log.filter`; the agent restarts at the next [`Self::forget`].
     fn log_filter(&mut self, filter: &str) {
-        if !self.config_changed {
-            self.sh(&format!("cp {CONFIG} {CONFIG}.e2e"));
-            self.config_changed = true;
-        }
-        self.sh(&format!(
-            "sed -i 's/^filter = .*/filter = \"{filter}\"/' {CONFIG}"
-        ));
+        self.config
+            .get_or_insert_with(|| self.cluster.config_edit(&self.name).unwrap())
+            .sed(&[&format!("s/^filter = .*/filter = \"{filter}\"/")])
+            .unwrap();
     }
 
     /// Removes the signed image from the runtime under every upstream's name, and its artifacts, record and fetched mark
@@ -256,13 +253,9 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let restore = if self.config_changed {
-            format!("mv {CONFIG}.e2e {CONFIG}; ")
-        } else {
-            String::new()
-        };
+        drop(self.config.take());
         // The logs stay: `configure.rs` reads CRI-O's entries in the journal, and a graceful stop writes no warning.
-        let script = format!("{restore}{}; {}", self.rmi(), self.rmi_collected());
+        let script = format!("{}; {}", self.rmi(), self.rmi_collected());
         let _ = self.cluster.exec_output(&self.name, &["sh", "-c", &script]);
         let _ = self.cluster.restart_agent(&self.name);
         if !std::thread::panicking() {

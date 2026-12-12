@@ -16,7 +16,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use e2e::logs::{Entry, Level, tail};
-use e2e::node::{CONFIG, DropIn, POLICY, STATE};
+use e2e::node::{ConfigEdit, DropIn, POLICY, STATE};
 use e2e::prewarm::SEEDS;
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, SIGNED, UNSIGNED, runnable_policy};
 use e2e::{Cluster, IpFamily, Runtime, until};
@@ -253,15 +253,13 @@ impl Worker {
 }
 
 /// Puts `nri.socket` back and restarts the agent with an empty journal, even when the test fails.
-struct Held<'a>(&'a Worker);
+struct Held<'a>(&'a Worker, Option<ConfigEdit>);
 
 impl Drop for Held<'_> {
     fn drop(&mut self) {
         let worker = self.0;
-        worker.sh(&format!(
-            "sed -i 's|^socket = \"{HELD}\"$|#socket = \"{NRI_SOCKET}\"|' {CONFIG}; rm -rf {}",
-            parent(HELD)
-        ));
+        drop(self.1.take());
+        worker.sh(&format!("rm -rf {}", parent(HELD)));
         worker.cluster.reset_agent(&worker.node).unwrap();
     }
 }
@@ -291,15 +289,18 @@ fn the_gate_registers_again_after_the_runtime_restarts() {
 fn readyz_is_503_until_the_gate_registers_and_build_info_names_the_runtime() {
     let Some(worker) = Worker::new() else { return };
     // The agent starts on a socket nothing listens on yet, which the test then links to NRI's.
-    worker.sh(&format!(
-        "mkdir -p {dir} && sed -i 's|^#socket = \"{NRI_SOCKET}\"$|socket = \"{HELD}\"|' {CONFIG} && \
-         grep -q '^socket = \"{HELD}\"$' {CONFIG}",
-        dir = parent(HELD)
-    ));
-    let held = Held(&worker);
+    worker.sh(&format!("mkdir -p {}", parent(HELD)));
+    let config = worker.cluster.config_edit(&worker.node).unwrap();
+    config
+        .sed(&[&format!(
+            "s|^#socket = \"{NRI_SOCKET}\"$|socket = \"{HELD}\"|"
+        )])
+        .unwrap();
+    let held = Held(&worker, Some(config));
     worker.cluster.restart_agent(&worker.node).unwrap();
-    std::thread::sleep(Duration::from_millis(1500));
-    assert_eq!(worker.sh(&format!("{STATE}; state")).trim(), "503 0");
+    // An agent still starting does not answer yet; once it does, it stays unready while nothing listens.
+    let state = || worker.sh(&format!("{STATE}; state")).trim().to_owned();
+    until(Duration::from_secs(30), state, || state() == "503 0");
     assert_eq!(worker.build_info(), Vec::<String>::new());
 
     worker.sh(&format!("ln -s {NRI_SOCKET} {HELD}"));
@@ -539,27 +540,26 @@ fn fresh(prefix: &str) -> String {
 }
 
 /// Turns the audit log on and every other log off in the agent's config and restarts the agent, until dropped.
-struct Audit<'a>(&'a Worker);
+struct Audit<'a>(&'a Worker, Option<ConfigEdit>);
 
 impl<'a> Audit<'a> {
     fn on(worker: &'a Worker) -> Self {
-        worker.sh(&format!(
-            "cp {CONFIG} {CONFIG}.e2e && sed -i -e '/^\\[audit\\]/,/^\\[/ s/^#enabled = false$/enabled = true/' -e \
-             '/^\\[log\\]/,/^\\[/ s/^#*filter = .*$/filter = \"off\"/' {CONFIG} && grep -q '^enabled = true$' \
-             {CONFIG} && grep -q '^filter = \"off\"$' {CONFIG}"
-        ));
+        let config = worker.cluster.config_edit(&worker.node).unwrap();
+        config
+            .sed(&[
+                r"/^\[audit\]/,/^\[/ s/^#enabled = false$/enabled = true/",
+                r#"/^\[log\]/,/^\[/ s/^#*filter = .*$/filter = "off"/"#,
+            ])
+            .unwrap();
         worker.cluster.reset_agent(&worker.node).unwrap();
-        Self(worker)
+        Self(worker, Some(config))
     }
 }
 
 impl Drop for Audit<'_> {
     fn drop(&mut self) {
-        let worker = self.0;
-        let _ = worker
-            .cluster
-            .exec(&worker.node, &["mv", &format!("{CONFIG}.e2e"), CONFIG]);
-        worker.cluster.reset_agent(&worker.node).unwrap();
+        drop(self.1.take());
+        self.0.cluster.reset_agent(&self.0.node).unwrap();
     }
 }
 
@@ -641,19 +641,25 @@ const ENFORCE: &str = "speculaire-e2e=enforce";
 struct Enforced<'a> {
     worker: &'a Worker,
     images: Vec<String>,
+    config: Option<ConfigEdit>,
 }
 
 impl<'a> Enforced<'a> {
     fn on(worker: &'a Worker, policy: &str, images: Vec<String>) -> Self {
         // The drain, long enough for [`stopping`]'s pods, ends within `TimeoutStopSec=20s` (D39, D69).
-        worker.sh(&format!(
-            "cp {CONFIG} {CONFIG}.e2e && sed -i -e '/^\\[gate\\]/,/^\\[/ s/^#mode = \"audit\"$/mode = \"enforce\"/' -e \
-             '/^\\[gate.exempt\\]/,/^\\[/ s/^#namespaces = \\[\\]$/namespaces = [\"kube-system\"]/' -e \
-             '/^\\[shutdown\\]/,/^\\[/ s/^#drain_timeout = 10$/drain_timeout = 15/' {CONFIG} && grep -q \
-             '^mode = \"enforce\"$' {CONFIG} && grep -q '^namespaces = \\[\"kube-system\"\\]$' {CONFIG} && grep -q \
-             '^drain_timeout = 15$' {CONFIG}"
-        ));
-        let enforced = Self { worker, images };
+        let config = worker.cluster.config_edit(&worker.node).unwrap();
+        config
+            .sed(&[
+                r#"/^\[gate\]/,/^\[/ s/^#mode = "audit"$/mode = "enforce"/"#,
+                r#"/^\[gate.exempt\]/,/^\[/ s/^#namespaces = \[\]$/namespaces = ["kube-system"]/"#,
+                r"/^\[shutdown\]/,/^\[/ s/^#drain_timeout = 10$/drain_timeout = 15/",
+            ])
+            .unwrap();
+        let enforced = Self {
+            worker,
+            images,
+            config: Some(config),
+        };
         worker.cluster.policy(&worker.node, policy).unwrap();
         enforced.restart_agent();
         let require = match worker.cluster.runtime() {
@@ -673,11 +679,10 @@ impl<'a> Enforced<'a> {
         enforced
     }
 
-    /// Edits the agent's config with the `sed` script `edit`, checks that `line` is in it, and restarts the agent.
-    fn set(&self, edit: &str, line: &str) {
-        self.worker.sh(&format!(
-            "sed -i -e '{edit}' {CONFIG} && grep -q '^{line}$' {CONFIG}"
-        ));
+    /// Edits the agent's config with the `sed` script `edit` and restarts the agent.
+    fn set(&self, edit: &str) {
+        let config = self.config.as_ref().expect("held until dropped");
+        config.sed(&[edit]).unwrap();
         self.restart_agent();
     }
 
@@ -720,14 +725,10 @@ impl Drop for Enforced<'_> {
             .exec_output(&worker.node, &["sh", "-c", &unrequire]);
         let _ = worker.cluster.start_agent(&worker.node);
         self.restart_runtime();
-        let _ = worker.cluster.exec_output(
-            &worker.node,
-            &[
-                "sh",
-                "-c",
-                &format!("mv {CONFIG}.e2e {CONFIG}; rm -f {POLICY}"),
-            ],
-        );
+        drop(self.config.take());
+        let _ = worker
+            .cluster
+            .exec_output(&worker.node, &["rm", "-f", POLICY]);
         self.restart_agent();
         for image in &self.images {
             if !remove(worker, image) {
@@ -1200,20 +1201,14 @@ fn under_enforce_signed_images_start_on_their_first_pull_and_the_rest_are_refuse
     // Read before the agent restarts, which empties its histograms.
     let path = latency(&worker);
 
-    enforced.set(
-        r#"/^\[gate.exempt\]/,/^\[/ s/^namespaces = \["kube-system"\]$/namespaces = []/"#,
-        r"namespaces = \[\]",
-    );
+    enforced.set(r#"/^\[gate.exempt\]/,/^\[/ s/^namespaces = \["kube-system"\]$/namespaces = []/"#);
     create(&worker, "kube-system", "speculaire-e2e-exempt", &signed);
     rejected(&worker, "kube-system", "speculaire-e2e-exempt", "unmatched");
     if path == "annotation" {
         mismatch(&worker, &runnable, &unsigned);
         lap("mismatch");
     }
-    enforced.set(
-        r#"/^\[gate\]/,/^\[/ s/^#unmatched = "deny"$/unmatched = "allow"/"#,
-        r#"unmatched = "allow""#,
-    );
+    enforced.set(r#"/^\[gate\]/,/^\[/ s/^#unmatched = "deny"$/unmatched = "allow"/"#);
     create(&worker, "default", "speculaire-e2e-unmatched", &signed);
     ready(&worker, "default", "speculaire-e2e-unmatched");
     lap("no exemption, then unmatched allowed");
@@ -1337,10 +1332,9 @@ fn another_name(enforced: &Enforced<'_>, host: &str, unsigned: &str) {
     start(worker, "default", "speculaire-e2e-both", unsigned);
     rejected(worker, "default", "speculaire-e2e-both", refused);
     let exempt = format!("{host}/{}", SIGNED.split(':').next().unwrap());
-    enforced.set(
-        &format!(r#"/^\[gate.exempt\]/,/^\[/ s|^#images = \[\]$|images = ["{exempt}"]|"#),
-        &format!(r#"images = \["{exempt}"\]"#),
-    );
+    enforced.set(&format!(
+        r#"/^\[gate.exempt\]/,/^\[/ s|^#images = \[\]$|images = ["{exempt}"]|"#
+    ));
     start(worker, "default", "speculaire-e2e-exempted", unsigned);
     rejected(worker, "default", "speculaire-e2e-exempted", refused);
 }
@@ -1565,8 +1559,8 @@ fn a_pod_running_before_the_agent_starts_is_verified_under_synchronize_warned_of
                 && !warnings(&worker, guard.pod).is_empty()
         },
     );
-    // A retry or reload landing the same verdict again warns no more.
-    std::thread::sleep(Duration::from_secs(2));
+    // That a verdict landing again warns no more is the unit test's
+    // `a_running_container_is_asked_for_under_synchronize_and_warned_of_once_per_verdict_change`.
     let warned = warnings(&worker, guard.pod);
     let [warning] = warned.as_slice() else {
         panic!("not one warning: {warned:?}")
