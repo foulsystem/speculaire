@@ -247,7 +247,7 @@ fn hex(digest: &impl ToString) -> String {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_policy_file_outside_the_subset_stops_the_agent_which_starts_on_the_example() {
     if Cluster::from_env().ip_family() == IpFamily::Dual {
-        return;
+        e2e::skip!("the dual-stack pass");
     }
     let worker = Worker::new();
     let refused = EXAMPLE_POLICY.replacen(
@@ -278,7 +278,7 @@ fn a_policy_file_outside_the_subset_stops_the_agent_which_starts_on_the_example(
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_agent_holds_the_pinned_trust_root_until_after_now() {
     if Cluster::from_env().ip_family() == IpFamily::Dual {
-        return;
+        e2e::skip!("the dual-stack pass");
     }
     let worker = Worker::new();
     let expiry = worker
@@ -297,7 +297,7 @@ fn the_agent_holds_the_pinned_trust_root_until_after_now() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn discovery_records_every_fixture_from_zot_and_from_the_plain_upstreams_fallback_and_sig_tags() {
     if Cluster::from_env().ip_family() == IpFamily::Dual {
-        return;
+        e2e::skip!("the dual-stack pass");
     }
     let worker = Worker::new();
     let recorded =
@@ -451,7 +451,7 @@ fn fixtures_policy(host: &str) -> String {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn an_image_whose_artifacts_no_source_serves_is_unverifiable_until_a_peer_discovers_them() {
     if Cluster::from_env().ip_family() == IpFamily::Dual {
-        return;
+        e2e::skip!("the dual-stack pass");
     }
     // A is the worker; zot serves the keyless fixture and its bundle.
     let worker = Worker::new();
@@ -557,7 +557,7 @@ fn logged_at(worker: &Worker, since: SystemTime, line: &str) -> f64 {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_pull_by_tag_is_verified_from_its_manifest_fetch_before_the_runtime_lists_the_image() {
     if Cluster::from_env().ip_family() == IpFamily::Dual {
-        return;
+        e2e::skip!("the dual-stack pass");
     }
     let worker = Worker::new();
     let cluster = &worker.cluster;
@@ -610,7 +610,7 @@ fn a_manifest_fetched_and_never_pulled_keeps_its_artifacts_through_a_restart_unt
 {
     const GRACE: u64 = 20;
     if Cluster::from_env().ip_family() == IpFamily::Dual {
-        return;
+        e2e::skip!("the dual-stack pass");
     }
     let worker = Worker::new();
     let cluster = &worker.cluster;
@@ -719,7 +719,7 @@ impl Drop for PollInterval<'_> {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_changed_policy_verifies_again_on_sighup_or_a_poll_and_a_refused_one_keeps_the_verdicts() {
     if Cluster::from_env().ip_family() == IpFamily::Dual {
-        return;
+        e2e::skip!("the dual-stack pass");
     }
     let worker = Worker::new();
     let cluster = &worker.cluster;
@@ -831,7 +831,7 @@ fn a_changed_policy_verifies_again_on_sighup_or_a_poll_and_a_refused_one_keeps_t
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn speculaire_verify_on_a_node_allows_a_signed_fixture_and_exits_1_for_an_unsigned_image() {
     if Cluster::from_env().ip_family() == IpFamily::Dual {
-        return;
+        e2e::skip!("the dual-stack pass");
     }
     let worker = Worker::new();
     let cluster = &worker.cluster;
@@ -871,7 +871,7 @@ fn speculaire_verify_on_a_node_allows_a_signed_fixture_and_exits_1_for_an_unsign
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_pod_runs_the_runnable_fixture_which_speculaire_verify_on_its_node_allows() {
     if Cluster::from_env().ip_family() == IpFamily::Dual {
-        return;
+        e2e::skip!("the dual-stack pass");
     }
     let worker = Worker::new();
     let cluster = &worker.cluster;

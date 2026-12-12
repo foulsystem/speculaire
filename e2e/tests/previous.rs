@@ -40,9 +40,11 @@ const LOADS: [&str; 4] = [
 /// The nodes; none on the dual-stack pass or the chart.
 fn nodes() -> Option<Nodes> {
     let nodes = Nodes::new();
-    let skipped = nodes.cluster.ip_family() == IpFamily::Dual
-        || nodes.cluster.install() == Install::DaemonSet;
-    (!skipped).then_some(nodes)
+    if nodes.cluster.ip_family() == IpFamily::Dual || nodes.cluster.install() == Install::DaemonSet
+    {
+        e2e::skip!("the dual-stack pass, or the agent runs from the chart");
+    }
+    Some(nodes)
 }
 
 /// The nodes, A running the previous release's agent until `test` returns; nothing on the dual-stack pass or the chart.

@@ -261,7 +261,7 @@ fn restart_key_waits_for_a_rollout(switched: &Switched<'_>, node: &str, toml: &s
 fn the_agents_take_a_policy_edit_live_and_a_restart_key_at_a_rollout_restart() {
     let cluster = Cluster::from_env();
     if cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs as a unit, not from the chart");
     }
     let node = cluster.second_worker();
     // The node's config, enforcing with the chart's namespace and `kube-system` exempt, and the trusted root it pins.

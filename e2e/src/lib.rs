@@ -282,6 +282,17 @@ impl Cluster {
     }
 }
 
+/// Returns `Default::default()` from the test, or the function that would set it up, after writing `skipped: <reason>`
+/// past the test harness's capture: a skipped test passes, and only this line tells it from one that ran.
+#[macro_export]
+macro_rules! skip {
+    ($reason:expr) => {{
+        use ::std::io::Write as _;
+        let _ = writeln!(::std::io::stderr(), "skipped: {}", $reason);
+        return Default::default();
+    }};
+}
+
 /// Waits until `done`, at most `within`, and returns when it held; `what` says what did not happen.
 ///
 /// # Panics

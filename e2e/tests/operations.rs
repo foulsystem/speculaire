@@ -231,10 +231,10 @@ impl Drop for Restore<'_> {
 fn the_operations_guide_from_install_to_break_glass_gives_each_stated_result() {
     let cluster = Cluster::from_env();
     if !cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs from the chart, not as a unit");
     }
     if cluster.ip_family() == IpFamily::Dual {
-        return;
+        e2e::skip!("the dual-stack pass");
     }
     let name = cluster.control_plane();
     let images: serde_json::Value = serde_json::from_str(

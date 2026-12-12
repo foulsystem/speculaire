@@ -69,7 +69,7 @@ fn show(cluster: &Cluster, node: &str, property: &str) -> Result<String, Failure
 fn the_unit_is_active_with_its_settings_and_a_watchdog() {
     let cluster = Cluster::from_env();
     if !cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs from the chart, not as a unit");
     }
     for node in cluster.nodes().unwrap() {
         let node = node.name;
@@ -89,7 +89,7 @@ fn the_unit_is_active_with_its_settings_and_a_watchdog() {
 fn the_unit_has_every_hardening_setting() {
     let cluster = Cluster::from_env();
     if !cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs from the chart, not as a unit");
     }
     for node in cluster.nodes().unwrap() {
         let node = node.name;
@@ -164,7 +164,7 @@ fn every_scraped_metric_is_in_the_catalog() {
 fn the_journal_holds_structured_entries_and_nothing_at_warning() {
     let cluster = Cluster::from_env();
     if !cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs from the chart, not as a unit");
     }
     // containerd 2.3's NRI names no image: the gate warns of the identity gap at each registration (D15, D170). A host's
     // first failure to answer discovery warns (D277): `artifacts.rs` cuts a node off from upstream, and a runner's

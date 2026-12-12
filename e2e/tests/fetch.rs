@@ -214,7 +214,7 @@ fn a_blob_a_sends_slower_than_containerd_waits_for_a_head_still_comes_to_b_from_
     let nodes = Nodes::new();
     if nodes.cluster.runtime() != Runtime::Containerd || nodes.cluster.ip_family() == IpFamily::Dual
     {
-        return;
+        e2e::skip!("not containerd, or the dual-stack pass");
     }
     // 40 MiB at 1 MB/s: about 42 s.
     let image = nodes.image(40 << 20);

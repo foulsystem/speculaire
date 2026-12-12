@@ -8,7 +8,7 @@ use e2e::node::CONFIG;
 fn readyz_answers_another_node_and_stays_200_across_a_reload() {
     let cluster = Cluster::from_env();
     if !cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs from the chart, not as a unit");
     }
     let nodes = cluster.nodes().unwrap();
     let readyz = |from: &str, to: &str| {
@@ -57,7 +57,7 @@ fn readyz_answers_another_node_and_stays_200_across_a_reload() {
 fn debug_pprof_serves_a_profile_while_reloaded_on() {
     let cluster = Cluster::from_env();
     if !cluster.has_unit() {
-        return;
+        e2e::skip!("the agent runs from the chart, not as a unit");
     }
     let node = &cluster.nodes().unwrap()[0].name;
     let sh = |script: &str| cluster.exec(node, &["sh", "-c", script]).unwrap();

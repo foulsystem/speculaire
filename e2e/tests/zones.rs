@@ -53,7 +53,7 @@ impl Zones {
     fn new() -> Option<Self> {
         let nodes = Nodes::new();
         if nodes.cluster.ip_family() == IpFamily::Dual {
-            return None;
+            e2e::skip!("the dual-stack pass");
         }
         let labels = nodes
             .cluster
