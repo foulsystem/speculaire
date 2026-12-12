@@ -99,34 +99,38 @@ fn under_main(main: &Path, suffix: &str, uid: u32) -> Vec<PathBuf> {
     paths
 }
 
-/// The files to read, in order (`Read`): the first main file that opens, then the drop-ins by file name.
-/// A drop-in of the same name in several directories is read from the one of the highest priority.
+/// The files to read, in order (`Read`), each with its text: the first main file that opens, then the drop-ins by
+/// file name. A drop-in of the same name in several directories is read from the one of the highest priority.
 ///
 /// # Errors
 ///
 /// When a named file is missing, or a file or directory fails other than by its absence.
-pub(crate) fn files(paths: &SearchPaths, extension: &str) -> Result<Vec<PathBuf>, ReadError> {
+pub(crate) fn files(
+    paths: &SearchPaths,
+    extension: &str,
+) -> Result<Vec<(PathBuf, String)>, ReadError> {
     let mut files = Vec::new();
     for path in &paths.main_files {
-        if opens(path, paths.ignore_main_missing)? {
-            files.push(path.clone());
+        if let Some(text) = read(path, paths.ignore_main_missing)? {
+            files.push((path.clone(), text));
             break;
         }
     }
-    // A drop-in that is not found when opened, such as a dangling link, is skipped.
+    // A drop-in that is not found when read, such as a dangling link or one removed since it was listed, is skipped,
+    // as Go's `configfile.Read`, which reads the file it opened, skips it.
     for path in drop_ins(&paths.drop_in_dirs, &format!(".{extension}"))? {
-        if opens(&path, true)? {
-            files.push(path);
+        if let Some(text) = read(&path, true)? {
+            files.push((path, text));
         }
     }
     Ok(files)
 }
 
-/// Whether `path` opens: a missing file is `false` when `may_be_missing`, else an error.
-fn opens(path: &Path, may_be_missing: bool) -> Result<bool, ReadError> {
-    match std::fs::File::open(path) {
-        Ok(_) => Ok(true),
-        Err(e) if may_be_missing && e.kind() == ErrorKind::NotFound => Ok(false),
+/// The text of `path`: `None` for a missing file when `may_be_missing`, else an error.
+fn read(path: &Path, may_be_missing: bool) -> Result<Option<String>, ReadError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if may_be_missing && e.kind() == ErrorKind::NotFound => Ok(None),
         Err(source) => Err(ReadError {
             path: path.to_owned(),
             source,
@@ -277,10 +281,10 @@ mod tests {
             std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
             std::fs::write(&path, text).expect("a file");
         };
-        write("etc/containers/registries.conf", "");
+        write("etc/containers/registries.conf", "# main");
         write("usr/share/containers/registries.conf", "");
         write("etc/containers/registries.conf.d/20-b.conf", "");
-        write("etc/containers/registries.conf.d/10-a.conf", "");
+        write("etc/containers/registries.conf.d/10-a.conf", "# a");
         write("etc/containers/registries.conf.d/skip.txt", "");
         write("usr/share/containers/registries.conf.d/15-c.conf", "");
         write("usr/share/containers/registries.conf.d/10-a.conf", "");
@@ -301,17 +305,22 @@ mod tests {
         let found = files(&registries(&ctx), "conf").expect("files");
         let relative: Vec<_> = found
             .iter()
-            .map(|path| path.strip_prefix(dir.path()).expect("below").to_owned())
+            .map(|(path, text)| {
+                (
+                    path.strip_prefix(dir.path()).expect("below").to_owned(),
+                    &**text,
+                )
+            })
             .collect();
         assert_eq!(
             relative,
             [
-                "etc/containers/registries.conf",
-                "etc/containers/registries.conf.d/10-a.conf",
-                "usr/share/containers/registries.conf.d/15-c.conf",
-                "etc/containers/registries.conf.d/20-b.conf"
+                ("etc/containers/registries.conf", "# main"),
+                ("etc/containers/registries.conf.d/10-a.conf", "# a"),
+                ("usr/share/containers/registries.conf.d/15-c.conf", ""),
+                ("etc/containers/registries.conf.d/20-b.conf", "")
             ]
-            .map(PathBuf::from)
+            .map(|(path, text)| (PathBuf::from(path), text))
         );
     }
 
@@ -325,7 +334,7 @@ mod tests {
         });
         assert_eq!(
             files(&paths, "conf").expect("no file"),
-            Vec::<PathBuf>::new()
+            Vec::<(PathBuf, String)>::new()
         );
         paths.main_files = vec![dir.path().join("none.conf")];
         paths.ignore_main_missing = false;

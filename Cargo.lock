@@ -3019,6 +3019,7 @@ name = "speculaire-registry"
 version = "0.2.1"
 dependencies = [
  "aws-lc-rs",
+ "base64 0.23.1",
  "bytes",
  "http",
  "http-body-util",
@@ -3045,6 +3046,7 @@ dependencies = [
 name = "speculaire-registry-config"
 version = "0.2.1"
 dependencies = [
+ "base64 0.23.1",
  "secrecy",
  "serde",
  "serde_json",

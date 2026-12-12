@@ -47,21 +47,6 @@ impl Capabilities {
         self.0 & other.0 == other.0
     }
 
-    /// The names of the capabilities, in the order of `hosts.toml`'s documentation.
-    #[must_use]
-    pub fn names(self) -> Vec<&'static str> {
-        [
-            (Self::PULL, "pull"),
-            (Self::RESOLVE, "resolve"),
-            (Self::PUSH, "push"),
-            (Self::REFERRERS, "referrers"),
-        ]
-        .into_iter()
-        .filter(|(capability, _)| self.contains(*capability))
-        .map(|(_, name)| name)
-        .collect()
-    }
-
     fn named(name: &str) -> Option<Self> {
         match name.to_lowercase().as_str() {
             "pull" => Some(Self::PULL),
@@ -716,7 +701,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capabilities_combine_and_are_named_in_order() {
+    fn capabilities_combine_and_are_read_by_name() {
         let pull_push = Capabilities::PULL | Capabilities::PUSH;
         assert!(pull_push.contains(Capabilities::PULL));
         assert!(pull_push.contains(Capabilities::PULL | Capabilities::PUSH));
@@ -725,12 +710,6 @@ mod tests {
         assert!(Capabilities::NONE.contains(Capabilities::NONE));
         assert!(!Capabilities::NONE.contains(Capabilities::PULL));
         assert_eq!(Capabilities::PULL | Capabilities::PULL, Capabilities::PULL);
-        assert_eq!(pull_push.names(), ["pull", "push"]);
-        assert_eq!(
-            Capabilities::ALL.names(),
-            ["pull", "resolve", "push", "referrers"]
-        );
-        assert_eq!(Capabilities::NONE.names(), Vec::<&str>::new());
         for (name, capability) in [
             ("pull", Capabilities::PULL),
             ("Resolve", Capabilities::RESOLVE),

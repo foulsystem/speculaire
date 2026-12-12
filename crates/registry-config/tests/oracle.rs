@@ -22,7 +22,9 @@ use serde_json::{Value, json};
 use speculaire_oracle_harness::Oracle;
 use speculaire_registry_config::Headers;
 use speculaire_registry_config::containerd::config::{self, Auth, Pull, RawRegistry};
-use speculaire_registry_config::containerd::hosts::{self, DialTimeout, HostConfig, RegistryHost};
+use speculaire_registry_config::containerd::hosts::{
+    self, Capabilities, DialTimeout, HostConfig, RegistryHost,
+};
 
 /// A self-signed certificate and its key: files that Go's TLS code loads.
 const CA: &str = include_str!("data/test-ca.pem");
@@ -146,7 +148,7 @@ fn parsed<E>(result: Result<Vec<HostConfig>, E>) -> Value {
                         "scheme": h.scheme,
                         "host": h.host,
                         "path": h.path,
-                        "capabilities": h.capabilities.names(),
+                        "capabilities": names(h.capabilities),
                         "ca": h.ca().iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
                         "client": h.client().iter().map(|c| json!([
                             c.cert.to_string_lossy(),
@@ -167,6 +169,20 @@ fn parsed<E>(result: Result<Vec<HostConfig>, E>) -> Value {
     }
 }
 
+/// The names of `capabilities`, in the order the oracle writes them: that of `hosts.toml`'s documentation.
+fn names(capabilities: Capabilities) -> Vec<&'static str> {
+    [
+        (Capabilities::PULL, "pull"),
+        (Capabilities::RESOLVE, "resolve"),
+        (Capabilities::PUSH, "push"),
+        (Capabilities::REFERRERS, "referrers"),
+    ]
+    .into_iter()
+    .filter(|(capability, _)| capabilities.contains(*capability))
+    .map(|(_, name)| name)
+    .collect()
+}
+
 fn resolved(hosts: &[RegistryHost]) -> Value {
     let ok: Vec<Value> = hosts
         .iter()
@@ -175,7 +191,7 @@ fn resolved(hosts: &[RegistryHost]) -> Value {
                 "scheme": h.scheme,
                 "host": h.host,
                 "path": h.path,
-                "capabilities": h.capabilities.names(),
+                "capabilities": names(h.capabilities),
                 "header": headers(&h.header),
                 "fallback": h.http_fallback,
                 "skip_verify": h.tls.skip_verify.unwrap_or(false),

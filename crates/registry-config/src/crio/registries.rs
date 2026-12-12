@@ -599,28 +599,16 @@ pub fn load_except(ctx: &Context, skip: Option<&Path>) -> Result<Config, Error> 
         registries: Vec::new(),
         credential_helpers: Vec::new(),
     };
-    for path in files
+    for (path, text) in files
         .into_iter()
-        .filter(|path| Some(path.as_path()) != skip)
+        .filter(|(path, _)| Some(path.as_path()) != skip)
     {
-        let file = read_file(&path)?;
-        config.update(file);
+        config.update(parse_file(&text).map_err(|source| Error::Parse { path, source })?);
     }
     if config.credential_helpers.is_empty() {
         config.credential_helpers = vec![AUTHENTICATION_FILE_HELPER.to_owned()];
     }
     Ok(config)
-}
-
-fn read_file(path: &Path) -> Result<File, Error> {
-    let text = std::fs::read_to_string(path).map_err(|source| Error::Read {
-        path: path.to_owned(),
-        source,
-    })?;
-    parse_file(&text).map_err(|source| Error::Parse {
-        path: path.to_owned(),
-        source,
-    })
 }
 
 #[cfg(test)]
