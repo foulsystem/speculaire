@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, CONTENT_TYPE, LOCATION, USER_AGENT, WWW_AUTHENTICATE};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
@@ -11,6 +13,7 @@ use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::body::Incoming;
 use hyper_util::client::legacy::Client as Hyper;
 use hyper_util::rt::TokioExecutor;
+use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret, SecretString};
 use speculaire_runtime::registries::{Credentials, Endpoint};
 use tracing::debug;
@@ -356,10 +359,14 @@ fn bearer(token: &SecretString) -> HeaderValue {
 }
 
 fn basic(username: &str, password: &SecretString) -> HeaderValue {
-    sensitive(&format!(
-        "Basic {}",
-        base64(format!("{username}:{}", password.expose_secret()).as_bytes())
-    ))
+    let login = Zeroizing::new(format!("{username}:{}", password.expose_secret()));
+    // Sized for the whole value, so that it never moves and leaves a copy.
+    let mut value = Zeroizing::new(String::with_capacity(
+        "Basic ".len() + login.len().div_ceil(3) * 4,
+    ));
+    value.push_str("Basic ");
+    STANDARD.encode_string(login.as_bytes(), &mut value);
+    sensitive(&value)
 }
 
 fn sensitive(text: &str) -> HeaderValue {
@@ -367,26 +374,6 @@ fn sensitive(text: &str) -> HeaderValue {
     let mut value = HeaderValue::from_str(text).unwrap_or_else(|_| HeaderValue::from_static(""));
     value.set_sensitive(true);
     value
-}
-
-/// Standard Base64 with padding (RFC 4648 § 4).
-fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0_u32, |n, (i, byte)| n | (u32::from(*byte) << (16 - 8 * i)));
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
 }
 
 async fn follow(
@@ -532,20 +519,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn base64_is_the_standard_alphabet_with_padding() {
-        for (input, want) in [
-            ("", ""),
-            ("f", "Zg=="),
-            ("fo", "Zm8="),
-            ("foo", "Zm9v"),
-            ("foob", "Zm9vYg=="),
-            ("fooba", "Zm9vYmE="),
-            ("foobar", "Zm9vYmFy"),
-            ("user:pass", "dXNlcjpwYXNz"),
+    fn basic_auth_is_the_login_in_padded_standard_base64_and_sensitive() {
+        for (username, password, want) in [
+            ("user", "pass", "Basic dXNlcjpwYXNz"),
+            ("u", "", "Basic dTo="),
+            ("", "p", "Basic OnA="),
+            ("a?", ">>", "Basic YT86Pj4="),
+            ("", "", "Basic Og=="),
         ] {
-            assert_eq!(base64(input.as_bytes()), want, "{input:?}");
+            let value = basic(username, &SecretString::from(password));
+            assert_eq!(value, want, "{username:?} {password:?}");
+            assert!(value.is_sensitive());
         }
-        assert_eq!(base64(&[0xfb, 0xff, 0xfe]), "+//+");
     }
 
     #[test]

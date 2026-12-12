@@ -13,6 +13,9 @@ use std::io::ErrorKind;
 use std::marker::PhantomData;
 use std::path::PathBuf;
 
+use base64::Engine as _;
+use base64::alphabet::STANDARD;
+use base64::engine::{GeneralPurpose, GeneralPurposeConfig};
 use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
@@ -360,42 +363,19 @@ fn key_lookup_order<'a>(
     })
 }
 
-/// Go's `base64.StdEncoding.DecodeString`: padded, and blind to line breaks. What it decodes may be a password, so
-/// every copy is wiped when dropped.
+/// Go's `base64.StdEncoding.DecodeString`: padded, blind to line breaks, and blind to the bits past the last byte.
+/// What it decodes may be a password, so every copy is wiped when dropped.
 pub(crate) fn base64_decode(text: &str) -> Option<Zeroizing<Vec<u8>>> {
+    const GO_STD: GeneralPurpose = GeneralPurpose::new(
+        &STANDARD,
+        GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
+    );
+    // Both sized for every byte up front, so that neither moves and leaves a copy.
     let mut data = Zeroizing::new(Vec::with_capacity(text.len()));
     data.extend(text.bytes().filter(|b| *b != b'\r' && *b != b'\n'));
-    if !data.len().is_multiple_of(4) {
-        return None;
-    }
-    let value = |b: u8| match b {
-        b'A'..=b'Z' => Some(b - b'A'),
-        b'a'..=b'z' => Some(b - b'a' + 26),
-        b'0'..=b'9' => Some(b - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    };
-    // Sized for every byte, so that it never moves and leaves a copy.
-    let mut out = Zeroizing::new(Vec::with_capacity(data.len() / 4 * 3));
-    let quads = data.len() / 4;
-    #[expect(
-        clippy::chunks_exact_to_as_chunks,
-        reason = "a trailing partial chunk was refused above"
-    )]
-    for (i, quad) in data.chunks_exact(4).enumerate() {
-        let padding = quad.iter().rev().take_while(|b| **b == b'=').count();
-        if padding > 2 || (padding > 0 && i + 1 != quads) {
-            return None;
-        }
-        let mut bits = 0u32;
-        for b in &quad[..4 - padding] {
-            bits = (bits << 6) + u32::from(value(*b)?);
-        }
-        bits <<= 6 * padding;
-        let bytes = bits.to_be_bytes();
-        out.extend_from_slice(&bytes[1..4 - padding]);
-    }
+    let mut out = Zeroizing::new(vec![0; base64::decoded_len_estimate(data.len())]);
+    let len = GO_STD.decode_slice(&*data, &mut out).ok()?;
+    out.truncate(len);
     Some(out)
 }
 
@@ -623,6 +603,9 @@ mod tests {
         assert_eq!(base64_decode(""), Some(Vec::new()));
         assert_eq!(base64_decode("+/+/"), Some(vec![0xfb, 0xff, 0xbf]));
         assert_eq!(base64_decode("Pz8/"), Some(b"???".to_vec()));
+        // Go's `StdEncoding` is not `Strict`: the bits past the last byte may be set.
+        assert_eq!(base64_decode("YWJ="), Some(b"ab".to_vec()));
+        assert_eq!(base64_decode("YR=="), Some(b"a".to_vec()));
         for bad in [
             "dXNlcjpwYXN",
             "dXN=cjpw",

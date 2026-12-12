@@ -36,6 +36,8 @@ axum = { version = "0.8.9", default-features = false, features = [
   "http1",
   "tokio",
 ] }
+# Go's `base64.StdEncoding`: the `auth` of a login (registries' auth files, containerd's config) and Basic auth.
+base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bytes = "1.12.1"
 # D97: which agents a lookup returns, from a digest's holders; no cryptographic need.
 fastrand = "2.5.0"
