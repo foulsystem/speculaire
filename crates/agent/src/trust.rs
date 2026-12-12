@@ -32,7 +32,7 @@ pub struct Source(Kind);
 #[derive(Debug)]
 enum Kind {
     /// A pinned `trusted_root.json`, read, and read again as it changes (D30).
-    Pinned { path: PathBuf, file: Followed<Held> },
+    Pinned(Followed<Held>),
     /// A TUF repository.
     Tuf {
         /// The repository.
@@ -52,10 +52,9 @@ impl Source {
     /// When the pinned file cannot be read or is not a trusted root (D30): the agent and `check-config` refuse it.
     pub fn read(verify: &Verify) -> anyhow::Result<Self> {
         let kind = match verify.trusted_root.get() {
-            TrustedRoot::Pinned(path) => Kind::Pinned {
-                path: path.get().to_owned(),
-                file: Followed::read("the pinned trust root", path.get(), pinned)?,
-            },
+            TrustedRoot::Pinned(path) => {
+                Kind::Pinned(Followed::read("the pinned trust root", path.get(), pinned)?)
+            }
             TrustedRoot::PublicGood => {
                 let url = verify.tuf_url.get();
                 let mut repository = Endpoint::new(true, url.authority());
@@ -76,12 +75,12 @@ impl Source {
     #[must_use]
     pub fn hold(self) -> Holding {
         match self.0 {
-            Kind::Pinned { path, file } => {
+            Kind::Pinned(file) => {
                 let held = file.subscribe();
                 report(&held.borrow(), "pinned");
                 Holding {
                     held,
-                    pinned: Some((path, file)),
+                    pinned: Some(file),
                 }
             }
             Kind::Tuf {
@@ -121,7 +120,7 @@ impl Source {
     /// When no trust root is valid now: verification is unverifiable then, not refused.
     pub async fn once(self) -> Held {
         match self.0 {
-            Kind::Pinned { file, .. } => file.subscribe().borrow().clone(),
+            Kind::Pinned(file) => file.subscribe().borrow().clone(),
             Kind::Tuf {
                 repository, cache, ..
             } => TrustRoot::fetch(Cdn::new(repository), &cache, Timestamp::now())
@@ -135,7 +134,7 @@ impl Source {
 #[derive(Debug)]
 pub struct Holding {
     held: watch::Receiver<Held>,
-    pinned: Option<(PathBuf, Followed<Held>)>,
+    pinned: Option<Followed<Held>>,
 }
 
 impl Holding {
@@ -147,16 +146,16 @@ impl Holding {
 
     /// Reads the pinned file again, as SIGHUP does.
     pub fn reload(&mut self) {
-        if let Some((path, file)) = &mut self.pinned {
-            file.reload(path);
+        if let Some(file) = &mut self.pinned {
+            file.reload_same();
             self.read();
         }
     }
 
     /// Reads the pinned file again when it changed (D93).
     pub fn poll(&mut self) {
-        if let Some((path, file)) = &mut self.pinned {
-            file.poll(path);
+        if let Some(file) = &mut self.pinned {
+            file.poll_same();
             self.read();
         }
     }
@@ -328,11 +327,7 @@ mod tests {
             .expect("the recorded root");
         std::fs::write(&path, &recorded).expect("writes the root");
         let file = Followed::read("the pinned trust root", &path, pinned).expect("reads the root");
-        let mut holding = Source(Kind::Pinned {
-            path: path.clone(),
-            file,
-        })
-        .hold();
+        let mut holding = Source(Kind::Pinned(file)).hold();
         let mut held = holding.subscribe();
         let hash = |held: &mut watch::Receiver<Held>| {
             held.borrow_and_update()

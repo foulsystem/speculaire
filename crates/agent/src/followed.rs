@@ -49,25 +49,37 @@ impl<T> Followed<T> {
 
     /// Reads `path` again, as SIGHUP does.
     pub(crate) fn reload(&mut self, path: &Path) {
-        self.again(Watch::new(vec![path.to_owned()]), path);
+        path.clone_into(&mut self.path);
+        self.reload_same();
+    }
+
+    /// Reads the path read last again, as SIGHUP does.
+    pub(crate) fn reload_same(&mut self) {
+        self.again(Watch::new(vec![self.path.clone()]));
     }
 
     /// Reads `path` again when it is not the path read last, or its stamp differs from the one taken before (D93).
     pub(crate) fn poll(&mut self, path: &Path) {
-        if path != self.path {
+        if path == self.path {
+            self.poll_same();
+        } else {
             self.reload(path);
-        } else if let Some(now) = self.watch.changed() {
-            self.again(now, path);
         }
     }
 
-    /// Reads `path`, stamped `now` just before. A refused file is logged and counted once, and what was read before
-    /// stays (D30).
+    /// Reads the path read last again when its stamp differs from the one taken before (D93).
+    pub(crate) fn poll_same(&mut self) {
+        if let Some(now) = self.watch.changed() {
+            self.again(now);
+        }
+    }
+
+    /// Reads the path read last, stamped `now` just before. A refused file is logged and counted once, and what was
+    /// read before stays (D30).
     #[instrument(name = "file read", level = "debug", skip_all, fields(file = self.what))]
-    fn again(&mut self, now: Watch, path: &Path) {
+    fn again(&mut self, now: Watch) {
         self.watch = now;
-        path.clone_into(&mut self.path);
-        match (self.load)(path) {
+        match (self.load)(&self.path) {
             Ok(value) => {
                 self.holder.send_replace(value);
             }
