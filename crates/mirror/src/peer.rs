@@ -10,8 +10,8 @@ use std::future::Future;
 use std::io;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Instant;
 
@@ -26,7 +26,6 @@ use speculaire_oci::tagged::Tagged;
 use speculaire_pki::node::Credentials;
 use speculaire_runtime::content::Content;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
 use tracing::{Instrument as _, Span, debug_span, field, warn};
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
@@ -76,8 +75,8 @@ pub async fn serve<C: Content, A: Referrers>(
 #[derive(Debug)]
 pub struct Uploads {
     limit: AtomicUsize,
-    /// The bodies in flight.
-    active: watch::Sender<usize>,
+    /// The bodies in flight, locked while the gauge is set so that it ends at the last count.
+    active: Mutex<usize>,
     stopping: AtomicBool,
     series: PeerSeries,
 }
@@ -88,7 +87,7 @@ impl Uploads {
     pub fn new(limit: NonZeroUsize) -> Self {
         Self {
             limit: AtomicUsize::new(limit.get()),
-            active: watch::Sender::new(0),
+            active: Mutex::new(0),
             stopping: AtomicBool::new(false),
             series: PeerSeries::new(),
         }
@@ -113,15 +112,13 @@ impl Uploads {
     /// One more body, unless the cap is reached.
     fn start(self: &Arc<Self>) -> Option<Upload> {
         let limit = self.limit.load(Ordering::Relaxed);
-        let started = self.active.send_if_modified(|active| {
-            if *active >= limit {
-                return false;
-            }
-            *active += 1;
-            self.series.in_flight(*active);
-            true
-        });
-        started.then(|| Upload(Arc::clone(self)))
+        let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+        if *active >= limit {
+            return None;
+        }
+        *active += 1;
+        self.series.in_flight(*active);
+        Some(Upload(Arc::clone(self)))
     }
 }
 
@@ -130,10 +127,9 @@ struct Upload(Arc<Uploads>);
 
 impl Drop for Upload {
     fn drop(&mut self) {
-        self.0.active.send_modify(|active| {
-            *active -= 1;
-            self.0.series.in_flight(*active);
-        });
+        let mut active = self.0.active.lock().unwrap_or_else(PoisonError::into_inner);
+        *active -= 1;
+        self.0.series.in_flight(*active);
     }
 }
 

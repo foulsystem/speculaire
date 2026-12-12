@@ -72,11 +72,8 @@ exclude_re = [
   'store\.rs:\d+:\d+: replace match guard e\.kind\(\) == io::ErrorKind::NotFound with true in check_format$',
   # A duplex stream's flush does nothing: the multiplexer flushes the trunk after each frame (D163).
   'mux\.rs:\d+:\d+: replace <impl AsyncWrite for Connection>::poll_flush -> Poll<io::Result<\(\)>> with Poll::from\(Ok\(\(\)\)\)$',
-  # A connector always ready is what `Poll::from(Ok(()))` says too. A peer link's request goes out from `poll_write`,
-  # whose TLS records rustls writes at once; and a link dropped unshut loses only its `close_notify`, which the peer
-  # logs at debug (D238).
+  # A connector always ready is what `Poll::from(Ok(()))` says too.
   'links\.rs:\d+:\d+: replace <impl tower::Service<Uri> for Connector>::poll_ready -> Poll<io::Result<\(\)>> with Poll::from\(Ok\(\(\)\)\)$',
-  'links\.rs:\d+:\d+: replace <impl hyper::rt::Write for Stream>::poll_(flush|shutdown) -> Poll<io::Result<\(\)>> with Poll::from\(Ok\(\(\)\)\)$',
   # Kani's proofs, which `just kani` runs and nextest does not (D163).
   '\.rs:\d+:\d+: replace proofs::',
   # A gate dropped unstopped stops too, its stop channel closed; `stop` only waits for the connection to close, which

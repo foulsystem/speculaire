@@ -13,13 +13,12 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::Uri;
 use http_body_util::Empty;
-use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use rustls::pki_types::ServerName;
 use speculaire_pki::node::Credentials;
+use speculaire_registry::Stream;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
-use tokio_rustls::client::TlsStream;
 
 use super::{Holder, READ_MAX, lock};
 
@@ -78,9 +77,9 @@ fn client(credentials: &Arc<Credentials>) -> Client {
 pub(super) struct Connector(Arc<Credentials>);
 
 impl tower::Service<Uri> for Connector {
-    type Response = Stream;
+    type Response = TokioIo<Stream>;
     type Error = io::Error;
-    type Future = Pin<Box<dyn Future<Output = io::Result<Stream>> + Send>>;
+    type Future = Pin<Box<dyn Future<Output = io::Result<TokioIo<Stream>>> + Send>>;
 
     fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<io::Result<()>> {
         Poll::Ready(Ok(()))
@@ -92,7 +91,7 @@ impl tower::Service<Uri> for Connector {
     }
 }
 
-async fn open(credentials: &Arc<Credentials>, uri: &Uri) -> io::Result<Stream> {
+async fn open(credentials: &Arc<Credentials>, uri: &Uri) -> io::Result<TokioIo<Stream>> {
     let (node, address) = uri
         .authority()
         .and_then(|authority| authority.as_str().split_once('@'))
@@ -106,42 +105,5 @@ async fn open(credentials: &Arc<Credentials>, uri: &Uri) -> io::Result<Stream> {
     let tls = TlsConnector::from(Arc::new(config))
         .connect(ServerName::IpAddress(address.ip().into()), tcp)
         .await?;
-    Ok(Stream(TokioIo::new(tls)))
-}
-
-/// A link as hyper's client holds it.
-pub(super) struct Stream(TokioIo<TlsStream<TcpStream>>);
-
-impl hyper::rt::Read for Stream {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: hyper::rt::ReadBufCursor<'_>,
-    ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0).poll_read(cx, buf)
-    }
-}
-
-impl hyper::rt::Write for Stream {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.0).poll_write(cx, buf)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0).poll_flush(cx)
-    }
-
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0).poll_shutdown(cx)
-    }
-}
-
-impl Connection for Stream {
-    fn connected(&self) -> Connected {
-        Connected::new()
-    }
+    Ok(TokioIo::new(Stream::Tls(Box::new(tls))))
 }

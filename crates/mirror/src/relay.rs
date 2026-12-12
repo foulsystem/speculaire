@@ -27,7 +27,6 @@ use speculaire_registry::{Client, Request, Response as Upstreamed};
 use speculaire_runtime::content::{Content as _, Error};
 use speculaire_runtime::images::Images;
 use speculaire_runtime::registries::{self, Registries, Source};
-use tokio::sync::Notify;
 use tracing::{debug, warn};
 
 use crate::cache::{Cache, Writer};
@@ -91,7 +90,6 @@ pub struct Relay {
     known: Known,
     /// The runtime's image list, whose blobs the cache evicts last (D67); `None` until it is first read.
     listed: Listed,
-    over: Arc<Notify>,
 }
 
 impl Relay {
@@ -111,7 +109,6 @@ impl Relay {
             registries,
             known: Known::new(),
             listed: Listed::follow(images),
-            over: Arc::new(Notify::new()),
         }
     }
 
@@ -143,7 +140,7 @@ impl Relay {
     /// Evicts whenever a blob kept makes the cache exceed its bound; never returns.
     pub async fn evict_when_over(&self) {
         loop {
-            self.over.notified().await;
+            self.cache.crossed().await;
             self.evict().await;
         }
     }
@@ -348,11 +345,7 @@ impl Relay {
     async fn keep(&self, digest: &Digest, bytes: &[u8]) -> io::Result<()> {
         let mut writer = self.cache.writer().await?;
         writer.write(bytes).await?;
-        writer.commit(&self.cache, digest).await?;
-        if self.cache.over() {
-            self.over.notify_one();
-        }
-        Ok(())
+        writer.commit(&self.cache, digest).await
     }
 
     async fn blob(&self, pull: &Pull<'_>, digest: &Digest) -> Answer {
@@ -463,7 +456,6 @@ impl Relay {
             hash: Hash::new(digest),
             writer,
             cache: Arc::clone(&self.cache),
-            over: Arc::clone(&self.over),
             held: None,
             name: name.to_owned(),
         };
@@ -656,7 +648,6 @@ struct Relaying {
     hash: Hash,
     writer: Option<Writer>,
     cache: Arc<Cache>,
-    over: Arc<Notify>,
     held: Option<Bytes>,
     name: String,
 }
@@ -706,17 +697,10 @@ impl Relaying {
         if let Some(Feed::Peers(download)) = feed {
             download.finish(true);
         }
-        if let Some(writer) = self.writer.take() {
-            match writer.commit(&self.cache, self.hash.expected()).await {
-                Ok(()) => {
-                    if self.cache.over() {
-                        self.over.notify_one();
-                    }
-                }
-                Err(err) => {
-                    warn!(error = %err, digest = %self.hash.expected(), "the blob cache could not keep a blob");
-                }
-            }
+        if let Some(writer) = self.writer.take()
+            && let Err(err) = writer.commit(&self.cache, self.hash.expected()).await
+        {
+            warn!(error = %err, digest = %self.hash.expected(), "the blob cache could not keep a blob");
         }
         Ok(self.held.take().map(|last| (last, self)))
     }

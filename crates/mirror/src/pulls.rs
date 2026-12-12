@@ -14,7 +14,7 @@ use http_body_util::combinators::UnsyncBoxBody;
 use hyper::Response;
 use speculaire_oci::reference::Digest;
 use speculaire_oci::tagged::Tagged;
-use speculaire_runtime::content::{Blob, Content, Error};
+use speculaire_runtime::content::{Content, Error};
 use tokio::time::Instant;
 use tracing::warn;
 
@@ -257,28 +257,17 @@ pub(crate) async fn from_content<C: Content>(
     head: bool,
     range: Option<&str>,
 ) -> Answer {
-    match content.open(digest).await {
-        Ok(Some(blob)) => from_blob(blob, Source::Local, kind, digest, head, range).await,
-        Ok(None) => Answer::Missing,
-        Err(err) => Answer::Failed(err),
-    }
-}
-
-/// The answer of a pull of `digest`, whose content is `blob`, from `source`.
-async fn from_blob(
-    blob: Blob,
-    source: Source,
-    kind: Kind,
-    digest: &Digest,
-    head: bool,
-    range: Option<&str>,
-) -> Answer {
+    let blob = match content.open(digest).await {
+        Ok(Some(blob)) => blob,
+        Ok(None) => return Answer::Missing,
+        Err(err) => return Answer::Failed(err),
+    };
     let served = match kind {
         Kind::Manifest => crate::serve::manifest(blob, digest, head).await,
         _ => crate::serve::blob_response(blob, digest, head, range).await,
     };
     match served {
-        Ok(response) => Answer::Served(source, response),
+        Ok(response) => Answer::Served(Source::Local, response),
         Err(crate::serve::Miss::NotHeld) => Answer::Missing,
         Err(crate::serve::Miss::Failed(err)) => Answer::Failed(err),
     }

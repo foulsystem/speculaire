@@ -16,7 +16,7 @@ use speculaire_oci::reference::Digest;
 use speculaire_runtime::content::{Blob, Content, Error};
 use speculaire_runtime::inventory::{Change, Inventory, Update};
 use tokio::io::AsyncWriteExt as _;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Notify, broadcast, mpsc};
 use tracing::{debug, warn};
 
 use crate::metrics::CacheSeries;
@@ -50,6 +50,8 @@ pub struct Cache {
     parts: AtomicU64,
     /// Each blob kept and each blob gone, sent while the state is locked, so in the order the state changed.
     changes: broadcast::Sender<Change>,
+    /// Notified when a blob kept leaves the cache over its bound.
+    crossed: Notify,
     series: CacheSeries,
 }
 
@@ -121,6 +123,7 @@ impl Cache {
             state: Mutex::new(state),
             parts: AtomicU64::new(0),
             changes: broadcast::channel(BACKLOG).0,
+            crossed: Notify::new(),
             series: CacheSeries::new(),
         };
         cache.report();
@@ -160,6 +163,11 @@ impl Cache {
     #[must_use]
     pub fn over(&self) -> bool {
         self.size() + self.space.claimed() > self.space.max()
+    }
+
+    /// Returns when a blob kept leaves the cache over its bound, or has since the last call.
+    pub(crate) async fn crossed(&self) {
+        self.crossed.notified().await;
     }
 
     /// The blob with `digest`, read without counting as served: the order of eviction stays as it was.
@@ -280,6 +288,9 @@ impl Writer {
         state.total += size;
         drop(state);
         cache.report();
+        if cache.over() {
+            cache.crossed.notify_one();
+        }
         Ok(())
     }
 
