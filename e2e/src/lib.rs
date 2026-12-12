@@ -90,6 +90,7 @@ pub enum Install {
 }
 
 /// The cluster named by `just e2e-test` in the `SPECULAIRE_E2E_*` variables.
+#[derive(Clone)]
 pub struct Cluster {
     name: String,
     context: String,

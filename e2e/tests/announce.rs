@@ -12,7 +12,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::balancer::PORT;
-use e2e::node::{CONFIG, PEER_PORT};
+use e2e::node::{ConfigEdit, PEER_PORT};
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image, Kind};
 use e2e::{Cluster, IpFamily, Runtime};
@@ -26,7 +26,7 @@ struct Agent {
     name: String,
     observer: String,
     reflectors: Vec<SocketAddr>,
-    changed: bool,
+    config: Option<ConfigEdit>,
 }
 
 impl Agent {
@@ -44,7 +44,7 @@ impl Agent {
             name,
             observer,
             reflectors,
-            changed: false,
+            config: None,
         };
         agent.cluster.wait_connected(&agent.name).unwrap();
         agent
@@ -58,13 +58,10 @@ impl Agent {
 
     /// Edits the agent's config with `sed` scripts, restarts it and waits for its streams.
     fn config(&mut self, scripts: &[&str]) {
-        if !self.changed {
-            self.sh(&format!("cp {CONFIG} {CONFIG}.e2e"));
-            self.changed = true;
-        }
-        for script in scripts {
-            self.sh(&format!("sed -i '{script}' {CONFIG}"));
-        }
+        self.config
+            .get_or_insert_with(|| self.cluster.config_edit(&self.name).unwrap())
+            .sed(scripts)
+            .unwrap();
         self.restart();
     }
 
@@ -137,10 +134,8 @@ impl Agent {
 
 impl Drop for Agent {
     fn drop(&mut self) {
-        if self.changed {
-            let _ = self
-                .cluster
-                .exec(&self.name, &["mv", &format!("{CONFIG}.e2e"), CONFIG]);
+        if let Some(config) = self.config.take() {
+            drop(config);
             let _ = self.cluster.restart_agent(&self.name);
             let _ = self.cluster.wait_ready(&self.name);
         }
@@ -223,7 +218,15 @@ fn on_containerd_a_blob_of_another_namespace_is_never_announced() {
         "ctr -n default image pull --plain-http {} >/dev/null",
         other.reference
     ));
-    std::thread::sleep(Duration::from_secs(3));
+    // The agent handles containerd's events in order: once an image of `k8s.io` pulled after is announced, the other
+    // would have been.
+    let sentinel = agent.image(1 << 20);
+    agent.pull(&sentinel);
+    agent.wait_holders(
+        &sentinel.blobs,
+        std::slice::from_ref(&holder),
+        Duration::from_secs(2),
+    );
     for blob in &other.blobs {
         assert_eq!(agent.lookups(blob), [vec![], vec![]], "{blob}");
     }
@@ -234,8 +237,8 @@ fn on_containerd_a_blob_of_another_namespace_is_never_announced() {
         assert_eq!(agent.lookups(blob), [vec![], vec![]], "{blob}");
     }
     agent.sh(&format!(
-        "ctr -n default image rm --sync {}; crictl rmi {}",
-        other.reference, pulled.reference
+        "ctr -n default image rm --sync {}; crictl rmi {} {}",
+        other.reference, pulled.reference, sentinel.reference
     ));
 }
 

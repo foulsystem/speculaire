@@ -13,7 +13,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use e2e::logs::{Level, tail};
-use e2e::node::CONFIG;
+use e2e::node::ConfigEdit;
 use e2e::registry::{
     self, Access, Certificates, LARGE_IMAGE, PASSWORD, Proxy, Registry, TokenServer, USER,
 };
@@ -32,7 +32,7 @@ struct Worker {
     name: String,
     undo: Vec<String>,
     configured: bool,
-    agent_changed: bool,
+    config: Option<ConfigEdit>,
 }
 
 impl Worker {
@@ -50,7 +50,7 @@ impl Worker {
             name,
             undo: Vec::new(),
             configured: false,
-            agent_changed: false,
+            config: None,
         };
         // A test that failed before the guard dropped leaves the agent as it was: start from a ready one, with an empty
         // blob cache (the agent counts what it holds, so it restarts).
@@ -59,10 +59,10 @@ impl Worker {
             // These tests count what comes from upstream: with peers on, the other nodes would send the blobs of the
             // test image (D102), which `fetch.rs` checks. A poll each second finds a changed file in time for the next
             // step (D159).
-            worker.sh(&format!(
-                "cp {CONFIG} {CONFIG}.e2e && sed -i 's|^url = .*|url = \"\"|; s|^#poll_interval = 10$|poll_interval = 1|' {CONFIG} && grep -q '^poll_interval = 1$' {CONFIG}"
-            ));
-            worker.agent_changed = true;
+            worker.edit(&[
+                "s|^url = .*|url = \"\"|",
+                "s|^#poll_interval = 10$|poll_interval = 1|",
+            ]);
             worker.cluster.stop_agent(&worker.name).unwrap();
             worker.sh(&format!("rm -rf {CACHE}/blobs {CACHE}/tmp"));
             worker.cluster.start_agent(&worker.name).unwrap();
@@ -145,28 +145,24 @@ impl Worker {
         self.configure();
     }
 
+    /// Edits the agent's config with `sed` scripts, which [`Drop`] puts back.
+    fn edit(&mut self, scripts: &[&str]) {
+        self.config
+            .get_or_insert_with(|| self.cluster.config_edit(&self.name).unwrap())
+            .sed(scripts)
+            .unwrap();
+    }
+
     /// Edits the agent's config with `sed` scripts and restarts it.
     fn agent_config(&mut self, scripts: &[&str]) {
-        if !self.agent_changed {
-            self.sh(&format!("cp {CONFIG} {CONFIG}.e2e"));
-            self.agent_changed = true;
-        }
-        for script in scripts {
-            self.sh(&format!("sed -i '{script}' {CONFIG}"));
-        }
+        self.edit(scripts);
         self.cluster.restart_agent(&self.name).unwrap();
         self.wait_ready();
     }
 
     /// Edits the agent's config with `sed` scripts and has the agent read it again, as a reload does.
     fn live_config(&mut self, scripts: &[&str]) {
-        if !self.agent_changed {
-            self.sh(&format!("cp {CONFIG} {CONFIG}.e2e"));
-            self.agent_changed = true;
-        }
-        for script in scripts {
-            self.sh(&format!("sed -i '{script}' {CONFIG}"));
-        }
+        self.edit(scripts);
         self.cluster.reload_agent(&self.name).unwrap();
     }
 
@@ -256,11 +252,7 @@ impl Drop for Worker {
         if self.configured {
             let _ = self.cluster.configure(&self.name);
         }
-        if self.agent_changed {
-            let _ = self
-                .cluster
-                .exec_output(&self.name, &["mv", &format!("{CONFIG}.e2e"), CONFIG]);
-        }
+        self.config = None;
         // Some of these tests provoke warnings on purpose; `unit.rs` asserts the journal holds none, so the
         // journal is emptied and the agent restarted for the entries it writes at start, with its config put back.
         let _ = self.cluster.restart_with_empty_logs(&self.name);
@@ -559,15 +551,20 @@ fn on_crio_a_login_added_to_the_auth_file_is_used_by_the_next_pull_without_a_res
         &auth_file(&private.address, &basic_credentials()),
     );
     // No SIGHUP and no restart: a poll finds the file, within `config.poll_interval` (1 s here). CRI-O reads the file
-    // too, so a pull before the poll succeeds straight from upstream: only the relay's bytes tell.
-    std::thread::sleep(Duration::from_secs(3));
-    let bytes = worker.upstream_bytes();
-    assert_pulled(&worker.pull(&image, None));
-    assert!(
-        worker.upstream_bytes() > bytes + 1_000_000.0,
-        "the relay did not use the new login: {} then {}",
-        bytes,
-        worker.upstream_bytes()
+    // too, so a pull before the poll succeeds straight from upstream: only the relay's bytes tell, and the pull repeats
+    // until they do.
+    until(
+        Duration::from_secs(30),
+        || "the relay did not use the new login".to_owned(),
+        || {
+            let bytes = worker.upstream_bytes();
+            assert_pulled(&worker.pull(&image, None));
+            let relayed = worker.upstream_bytes() > bytes + 1_000_000.0;
+            if !relayed {
+                worker.rmi(&image);
+            }
+            relayed
+        },
     );
     assert!(worker.cached().len() >= 3, "{:?}", worker.cached());
 }
@@ -587,9 +584,28 @@ fn on_crio_lowering_the_bound_of_the_blob_cache_evicts_at_the_next_fill_without_
     assert_ne!(older.len(), 0);
     worker.rmi(&first);
 
-    worker.live_config(&["s/^#max_size = .*/max_size = \"12MiB\"/"]);
+    // The reload logs that it applied the config once the filter lets its debug line through.
+    let since = worker.cluster.clock(&worker.name).unwrap();
+    worker.live_config(&[
+        "s/^#max_size = .*/max_size = \"12MiB\"/",
+        "s/^filter = .*/filter = \"info,speculaire_agent::serve=debug\"/",
+    ]);
+    let logs = || {
+        worker
+            .cluster
+            .agent_logs(&worker.name, Some(since))
+            .unwrap()
+    };
+    until(
+        Duration::from_secs(30),
+        || format!("the config was not reloaded:\n{}", tail(&logs(), 15)),
+        || {
+            logs()
+                .iter()
+                .any(|entry| entry.message == "config reloaded")
+        },
+    );
     // Nothing is evicted until a blob is kept.
-    std::thread::sleep(Duration::from_secs(3));
     assert!(worker.series("speculaire_blob_cache_evictions_total") < 1.0);
     assert_eq!(worker.cached(), older);
 
@@ -878,9 +894,14 @@ fn on_containerd_the_mirror_sends_no_upstream_request() {
         .undo
         .push(format!("rmdir /etc/containerd/certs.d/{address}"));
     worker.configure();
-    // containerd fetches no blob it holds: let it collect what an earlier pull of the image left.
+    // containerd fetches no blob it holds: wait until it collected what an earlier pull of the image left.
     worker.forget();
-    std::thread::sleep(Duration::from_secs(10));
+    let (_, index) = TEST_IMAGE.rsplit_once('@').unwrap();
+    until(
+        Duration::from_secs(60),
+        || format!("containerd still holds {index}"),
+        || !worker.sh("ctr -n k8s.io content ls -q").contains(index),
+    );
     let image = format!("{address}/app/web:1");
     // What other nodes hold comes from them (D102), the rest falls through: either way the mirror is asked.
     let asked = |worker: &Worker| {

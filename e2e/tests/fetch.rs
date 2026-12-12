@@ -14,7 +14,7 @@ mod peers;
 use std::time::{Duration, Instant};
 
 use e2e::logs::{Level, tail};
-use e2e::node::CONFIG;
+use e2e::node::ConfigEdit;
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image};
 use e2e::{IpFamily, Runtime, until};
@@ -30,29 +30,26 @@ const UPLOAD_BYTES: &str = "speculaire_peer_upload_bytes_total";
 struct Changed<'a> {
     nodes: &'a Nodes,
     node: String,
+    config: Option<ConfigEdit>,
 }
 
 impl<'a> Changed<'a> {
     fn new(nodes: &'a Nodes, node: &str, scripts: &[&str]) -> Self {
-        nodes.sh(node, &format!("cp {CONFIG} {CONFIG}.e2e"));
-        for script in scripts {
-            nodes.sh(node, &format!("sed -i '{script}' {CONFIG}"));
-        }
+        let config = nodes.cluster.config_edit(node).unwrap();
+        config.sed(scripts).unwrap();
         nodes.cluster.reset_agent(node).unwrap();
         nodes.cluster.wait_connected(node).unwrap();
         Self {
             nodes,
             node: node.to_owned(),
+            config: Some(config),
         }
     }
 }
 
 impl Drop for Changed<'_> {
     fn drop(&mut self) {
-        let _ = self
-            .nodes
-            .cluster
-            .exec(&self.node, &["mv", &format!("{CONFIG}.e2e"), CONFIG]);
+        drop(self.config.take());
         if self.nodes.cluster.reset_agent(&self.node).is_ok() {
             self.nodes.cluster.wait_connected(&self.node).unwrap();
         }
