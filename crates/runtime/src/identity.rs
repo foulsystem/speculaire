@@ -12,7 +12,7 @@
 pub mod annotation;
 
 use std::collections::HashMap;
-use std::future::{Future, pending, ready};
+use std::future::pending;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -131,16 +131,6 @@ fn repositories(image: &Image) -> impl Iterator<Item = &str> {
         .map(|(_, name)| name)
 }
 
-/// How a container's image identity is read.
-pub trait Identity: Send + Sync {
-    /// The image identity of `container`, created in `pod`, and its names.
-    fn identify<'a>(
-        &'a self,
-        pod: &Pod<'_>,
-        container: &Container<'a>,
-    ) -> impl Future<Output = Identified<'a>> + Send;
-}
-
 /// A copy of the runtime's image list, by image ID.
 #[derive(Debug, Default)]
 struct ById(ArcSwap<HashMap<Digest, Arc<Image>>>);
@@ -175,7 +165,9 @@ impl Nri {
         self.images.keep(list);
     }
 
-    fn read<'a>(&self, container: &Container<'a>) -> Identified<'a> {
+    /// The image identity of `container`.
+    #[must_use]
+    pub fn read<'a>(&self, container: &Container<'a>) -> Identified<'a> {
         let Some(image) = container.image else {
             return Identified::Unknown(MISSING);
         };
@@ -217,16 +209,6 @@ impl Nri {
     }
 }
 
-impl Identity for Nri {
-    fn identify<'a>(
-        &'a self,
-        _pod: &Pod<'_>,
-        container: &Container<'a>,
-    ) -> impl Future<Output = Identified<'a>> + Send {
-        ready(self.read(container))
-    }
-}
-
 /// CRI-O's path, `image_id`: the image ID of [`IMAGE_REF`], looked up in a copy of the image list (D65).
 #[derive(Debug, Default)]
 pub struct ImageId {
@@ -239,7 +221,9 @@ impl ImageId {
         self.images.keep(list);
     }
 
-    fn read(&self, container: &Container<'_>) -> Identified<'static> {
+    /// The image identity of `container`.
+    #[must_use]
+    pub fn read(&self, container: &Container<'_>) -> Identified<'static> {
         let Some(id) = container.annotations.get(IMAGE_REF) else {
             return Identified::Unknown(MISSING);
         };
@@ -253,18 +237,7 @@ impl ImageId {
     }
 }
 
-impl Identity for ImageId {
-    fn identify<'a>(
-        &'a self,
-        _pod: &Pod<'_>,
-        container: &Container<'a>,
-    ) -> impl Future<Output = Identified<'a>> + Send {
-        ready(self.read(container))
-    }
-}
-
-/// The [`Identity`] of the node's runtime: one type, as [`NodeContent`](crate::NodeContent) is, because `Identity` has
-/// no `dyn` form.
+/// How the node's runtime reads a container's image identity.
 ///
 /// The runtime's name chooses between containerd's paths and CRI-O's (D169): CRI-O announces NRI v0.12.2 from 1.37 yet
 /// fills no `Container.image`, and 1.35 and 1.36 announce none NRI reads. containerd's version chooses between its two
@@ -397,10 +370,13 @@ impl NodeIdentity {
         }
         pending::<()>().await;
     }
-}
 
-impl Identity for NodeIdentity {
-    async fn identify<'a>(&'a self, pod: &Pod<'_>, container: &Container<'a>) -> Identified<'a> {
+    /// The image identity of `container`, created in `pod`, and its names.
+    pub async fn identify<'a>(
+        &'a self,
+        pod: &Pod<'_>,
+        container: &Container<'a>,
+    ) -> Identified<'a> {
         match self.read(container) {
             Ok(identified) => identified,
             Err(annotation) => annotation.identify(pod, container).await,

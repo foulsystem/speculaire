@@ -129,10 +129,10 @@ pub struct Nri {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// The socket could not be reached or read.
-    #[error("{path}: {source}")]
+    #[error("{}: {source}", path.display())]
     Socket {
         /// The socket.
-        path: String,
+        path: PathBuf,
         /// What failed.
         source: io::Error,
     },
@@ -151,7 +151,7 @@ pub enum Error {
 /// When the socket cannot be reached or read, or CRI-O does not answer 200.
 pub fn config(socket: &Path) -> Result<String, Error> {
     let at = |source| Error::Socket {
-        path: socket.display().to_string(),
+        path: socket.to_owned(),
         source,
     };
     let mut stream = UnixStream::connect(socket).map_err(at)?;

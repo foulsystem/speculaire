@@ -19,14 +19,9 @@ use speculaire_oci::reference::Digest;
 
 use crate::containerd::with_namespace;
 
-/// The size of a read from a file, at most.
+/// The size of a read from a file, at most: a shorter span is read at its length, so that a small blob such as a
+/// manifest holds no more memory than its own length.
 const CHUNK: u64 = 256 * 1024;
-
-/// The size of the next read of a span with `left` bytes to go: what is left, when shorter than [`CHUNK`], so that a
-/// small blob such as a manifest holds no more memory than its own length.
-fn chunk(left: u64) -> u64 {
-    left.min(CHUNK)
-}
 
 /// A chunk of a blob.
 pub type Chunks = Pin<Box<dyn Stream<Item = Result<Bytes, Error>> + Send>>;
@@ -142,7 +137,7 @@ impl Blob {
                         return Ok(None);
                     }
                     let (file, read) = tokio::task::spawn_blocking(move || {
-                        let read = read_span(&file, first, chunk(left));
+                        let read = read_span(&file, first, left.min(CHUNK));
                         (file, read)
                     })
                     .await
@@ -229,16 +224,4 @@ pub trait Content: Send + Sync + 'static {
     ///
     /// When looking fails other than by the blob's absence.
     fn open(&self, digest: &Digest) -> impl Future<Output = Result<Option<Blob>, Error>> + Send;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{CHUNK, chunk};
-
-    #[test]
-    fn a_span_shorter_than_a_chunk_is_read_at_its_length() {
-        assert_eq!(chunk(0), 0);
-        assert_eq!(chunk(2048), 2048);
-        assert_eq!(chunk(u64::MAX), CHUNK);
-    }
 }

@@ -7,6 +7,7 @@ use std::process::Command;
 use std::time::SystemTime;
 
 use secrecy::ExposeSecret;
+use speculaire_pki::mirror::Mirror;
 use speculaire_registry_config::crio::registries::{self, Registry};
 
 use super::{CriO, dropin};
@@ -14,10 +15,18 @@ use crate::certificates;
 use crate::files::{self, Change};
 use crate::wiring::{Error, Problem, Reload, Report, Target, Wiring, io_at};
 
-const CERTS: [(&str, u32); 3] = [
-    ("ca.crt", 0o644),
-    ("client.cert", 0o644),
-    ("client.key", 0o600),
+/// What a file of the mirror's directory of `certs.d` holds.
+type Part = fn(&Mirror) -> &str;
+
+/// The files of the mirror's directory of `certs.d`: each name, what it holds and its mode.
+const CERTS: [(&str, Part, u32); 3] = [
+    ("ca.crt", Mirror::ca, 0o644),
+    ("client.cert", Mirror::client_certificate, 0o644),
+    (
+        "client.key",
+        |mirror| mirror.client_key().expose_secret(),
+        0o600,
+    ),
 ];
 
 impl CriO {
@@ -73,7 +82,7 @@ fn own_cert_dirs(certs: &Path, ca: &str) -> Result<Vec<PathBuf>, Error> {
 }
 
 fn remove_cert_dir(dir: &Path, changes: &mut Vec<Change>) -> Result<(), Error> {
-    for (name, _) in CERTS {
+    for (name, _, _) in CERTS {
         let path = dir.join(name);
         changes.extend(files::remove(&path).map_err(io_at(&path))?);
     }
@@ -96,16 +105,11 @@ impl Wiring for CriO {
         let mirror = certificates::ensure(&mirror_dir, target.address, now, &mut report.changes)?;
         let certs = self.certs();
         let dir = certs.join(target.address.to_string());
-        for (name, mode) in CERTS {
-            let contents = match name {
-                "ca.crt" => mirror.ca().to_owned(),
-                "client.cert" => mirror.client_certificate().to_owned(),
-                _ => mirror.client_key().expose_secret().to_owned(),
-            };
+        for (name, contents, mode) in CERTS {
             let path = dir.join(name);
-            report
-                .changes
-                .extend(files::write(&path, contents.as_bytes(), mode).map_err(io_at(&path))?);
+            report.changes.extend(
+                files::write(&path, contents(&mirror).as_bytes(), mode).map_err(io_at(&path))?,
+            );
         }
         // The directory of an address the mirror had before is the mirror's own, by its CA.
         if let Some(old_ca) = old_ca {

@@ -11,11 +11,8 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use containerd_client::events::{SnapshotCommit, SnapshotPrepare, SnapshotRemove};
-use containerd_client::services::v1::SubscribeRequest;
-use containerd_client::services::v1::events_client::EventsClient;
 use containerd_client::services::v1::snapshots::snapshots_client::SnapshotsClient;
 use containerd_client::services::v1::snapshots::{Info, StatSnapshotRequest};
 use containerd_client::tonic::{Request, Status};
@@ -24,6 +21,7 @@ use prost::Message as _;
 use speculaire_oci::reference::Digest;
 use tracing::debug;
 
+use super::events::{RETRY, subscribe};
 use super::{Containerd, NAMESPACE, with_namespace};
 
 const PREPARE: &str = "/snapshot/prepare";
@@ -32,9 +30,6 @@ const REMOVE: &str = "/snapshot/remove";
 
 /// The snapshots kept in [`Prepared`]; past it, all are dropped. A node runs far fewer containers.
 const PREPARED: usize = 4096;
-
-/// How long to wait before following again, after containerd went away.
-const RETRY: Duration = Duration::from_secs(1);
 
 /// The labels a container's snapshot carries when its user namespace maps IDs (v2.3.7 `core/snapshots/snapshotter.go:39-41`).
 const ID_MAPPINGS: [&str; 2] = [
@@ -177,13 +172,7 @@ impl Containerd {
         let Some(channel) = self.channel().await else {
             return Ok(());
         };
-        let filters = [PREPARE, COMMIT, REMOVE]
-            .map(|topic| format!("namespace=={NAMESPACE:?},topic=={topic:?}"))
-            .to_vec();
-        let mut stream = EventsClient::new(channel)
-            .subscribe(SubscribeRequest { filters })
-            .await?
-            .into_inner();
+        let mut stream = subscribe(channel, &[PREPARE, COMMIT, REMOVE]).await?;
         prepared.clear();
         while let Some(envelope) = stream.message().await? {
             prepared.apply(&envelope);

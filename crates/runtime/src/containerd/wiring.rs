@@ -50,15 +50,15 @@ impl Wiring for Containerd {
         let entry = Self::entry(target);
         let mirror_dir = target.directory.clone();
         let mut edits = Vec::new();
-        for file in targets {
-            let old = files::read(&file.path)
-                .map_err(io_at(&file.path))?
+        for path in targets {
+            let old = files::read(&path)
+                .map_err(io_at(&path))?
                 .unwrap_or_default();
             let new = hosts::add(&old, &entry, &mirror_dir).map_err(|source| Error::Edit {
-                path: file.path.clone(),
+                path: path.clone(),
                 source,
             })?;
-            edits.push((file.path, old, new));
+            edits.push((path, old, new));
         }
         let mut report = Report {
             notes: skipped
@@ -87,14 +87,15 @@ impl Wiring for Containerd {
         let mirror_dir = target.directory.clone();
         let mut report = Report::default();
         let mut edits = Vec::new();
-        for file in targets.iter().filter(|t| t.exists) {
-            let old = files::read(&file.path).map_err(io_at(&file.path))?;
-            let Some(old) = old else { continue };
+        for path in targets {
+            let Some(old) = files::read(&path).map_err(io_at(&path))? else {
+                continue;
+            };
             let new = hosts::remove(&old, &mirror_dir).map_err(|source| Error::Edit {
-                path: file.path.clone(),
+                path: path.clone(),
                 source,
             })?;
-            edits.push((file.path.clone(), old, new));
+            edits.push((path, old, new));
         }
         // A containerd that does not answer keeps the pins, and does not stop the rest: a run once it answers takes
         // them off.
@@ -137,12 +138,12 @@ impl Wiring for Containerd {
         let entry = Self::entry(target);
         let mirror_dir = target.directory.clone();
         let mut problems = Vec::new();
-        for file in targets {
+        for path in targets {
             let problem = |message: String| Problem {
-                path: file.path.clone(),
+                path: path.clone(),
                 message,
             };
-            let Some(text) = files::read(&file.path).map_err(io_at(&file.path))? else {
+            let Some(text) = files::read(&path).map_err(io_at(&path))? else {
                 problems.push(problem(
                     "is missing, and has no mirror entry: run `speculaire configure`".to_owned(),
                 ));

@@ -28,7 +28,7 @@ fn listed(id: &str, repo_tags: &[&str], repo_digests: &[&str]) -> List {
     list
 }
 
-fn identify<'a>(identity: &'a impl Identity, container: &'a Container) -> Identified<'a> {
+fn identify<'a>(identity: &'a NodeIdentity, container: &'a Container) -> Identified<'a> {
     identity
         .identify(&(&api::PodSandbox::default()).into(), &container.into())
         .now_or_never()
@@ -69,7 +69,7 @@ fn unconfirmed(names: &[&str]) -> Identified<'static> {
 fn nri_reads_the_image_digest_and_the_name_the_pod_asked_for_once_the_list_names_the_image_by_it() {
     let nri = Nri::default();
     let two = nri_container("reg.test/one:1", Some("reg.test/two:2"));
-    let identified = identify(&nri, &two);
+    let identified = nri.read(&(&two).into());
     assert_eq!(
         identified,
         unconfirmed(&["reg.test/two", "reg.test/one"]),
@@ -92,7 +92,7 @@ fn nri_reads_the_image_digest_and_the_name_the_pod_asked_for_once_the_list_names
         ],
         &[&by_digest],
     ));
-    let identified = identify(&nri, &two);
+    let identified = nri.read(&(&two).into());
     let want = Identified::Listed {
         digest: digest(1),
         name: "reg.test/two:2",
@@ -105,7 +105,7 @@ fn nri_reads_the_image_digest_and_the_name_the_pod_asked_for_once_the_list_names
             digest: digest(1),
             name: asked,
         };
-        assert_eq!(identify(&nri, &container), want, "{asked}");
+        assert_eq!(nri.read(&(&container).into()), want, "{asked}");
     }
 
     let every = ["reg.test/one", "reg.test/two", "docker.io/library/busybox"];
@@ -116,7 +116,11 @@ fn nri_reads_the_image_digest_and_the_name_the_pod_asked_for_once_the_list_names
         (None, &every[..]),
     ] {
         let container = nri_container("reg.test/one:1", asked);
-        assert_eq!(identify(&nri, &container), unconfirmed(names), "{asked:?}");
+        assert_eq!(
+            nri.read(&(&container).into()),
+            unconfirmed(names),
+            "{asked:?}"
+        );
     }
 }
 
@@ -138,7 +142,7 @@ fn nri_takes_the_manifest_listed_for_the_repository_the_pod_asked_for() {
         digest: digest(3),
         name: "reg.test/two:2",
     };
-    assert_eq!(identify(&nri, &container), want);
+    assert_eq!(nri.read(&(&container).into()), want);
 }
 
 #[test]
@@ -159,7 +163,7 @@ fn nri_without_an_image_name_or_digest_reads_no_identity() {
             ..Container::default()
         };
         let nri = Nri::default();
-        let identified = identify(&nri, &container);
+        let identified = nri.read(&(&container).into());
         assert_eq!(identified, Identified::Unknown(MISSING), "{image:?}");
         assert_eq!(identified.identity(), None);
         assert_eq!(identified.digests().count(), 0);
@@ -184,7 +188,7 @@ fn image_id_reads_the_listed_image_with_every_manifest_and_repository_once() {
     ));
     for image_ref in [ID.to_owned(), format!("sha256:{ID}")] {
         let container = annotated(&image_ref);
-        let identified = identify(&image_id, &container);
+        let identified = image_id.read(&(&container).into());
         let Identified::Image(image) = &identified else {
             panic!("{image_ref}: {identified:?}");
         };
@@ -201,30 +205,30 @@ fn image_id_reads_the_listed_image_with_every_manifest_and_repository_once() {
 fn image_id_without_a_listed_image_is_unlisted_until_a_list_names_it() {
     let image_id = ImageId::default();
     let unlisted = annotated(ID);
-    assert_eq!(identify(&image_id, &unlisted), Identified::Unlisted);
+    assert_eq!(image_id.read(&(&unlisted).into()), Identified::Unlisted);
     assert_eq!(Identified::Unlisted.identity(), None);
     assert_eq!(Identified::Mismatched.identity(), None);
     image_id.keep(&listed(ID, &["reg.test/one:1"], &[]));
-    let Identified::Image(image) = identify(&image_id, &unlisted) else {
+    let Identified::Image(image) = image_id.read(&(&unlisted).into()) else {
         panic!("the image is listed now");
     };
     assert_eq!(image.repo_digests, []);
     let other = "0".repeat(64);
     image_id.keep(&listed(&other, &[], &[]));
     assert_eq!(
-        identify(&image_id, &unlisted),
+        image_id.read(&(&unlisted).into()),
         Identified::Unlisted,
         "the list is replaced"
     );
     for bad in ["", "ad4f", &format!("{ID}0"), "sha256:", "é"] {
         assert_eq!(
-            identify(&image_id, &annotated(bad)),
+            image_id.read(&(&annotated(bad)).into()),
             Identified::Unknown(NOT_CONFIG),
             "{bad:?}"
         );
     }
     assert_eq!(
-        identify(&image_id, &Container::default()),
+        image_id.read(&(&Container::default()).into()),
         Identified::Unknown(MISSING)
     );
 }

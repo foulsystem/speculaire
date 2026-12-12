@@ -10,9 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use containerd_client::events::{ContentCreate, ContentDelete};
+use containerd_client::services::v1::ListContentRequest;
 use containerd_client::services::v1::content_client::ContentClient;
-use containerd_client::services::v1::events_client::EventsClient;
-use containerd_client::services::v1::{ListContentRequest, SubscribeRequest};
 use containerd_client::tonic::transport::Channel;
 use containerd_client::tonic::{Request, Status};
 use containerd_client::types::Envelope;
@@ -21,22 +20,16 @@ use prost::Message as _;
 use speculaire_oci::reference::Digest;
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
-use tracing::{debug, warn};
 
+use super::events::{BACKLOG, Lost, forward};
 use super::{Containerd, NAMESPACE, with_namespace};
 use crate::inventory::{Change, Inventory, Update};
 
 /// How often the content is listed again, for what the garbage collector deleted (D99).
 pub const RECONCILE: Duration = Duration::from_secs(60);
 
-/// How long to wait before following again, after containerd went away.
-const RETRY: Duration = Duration::from_secs(1);
-
 const CREATE: &str = "/content/create";
 const DELETE: &str = "/content/delete";
-
-/// Events the subscription may hold while the listing runs.
-const BACKLOG: usize = 1024;
 
 /// The change an event of containerd stands for: content created or deleted in `k8s.io`, with a digest that
 /// parses. Every other event is none.
@@ -54,18 +47,6 @@ pub fn change(envelope: &Envelope) -> Option<Change> {
     Digest::parse(&digest).ok().map(change)
 }
 
-/// Why following stopped.
-enum Lost {
-    /// No containerd to connect to.
-    Unreachable,
-    /// A call failed.
-    Call(Status),
-    /// The event stream ended.
-    Ended,
-    /// Nobody reads the updates any more.
-    Closed,
-}
-
 impl Inventory for Containerd {
     fn follow(self: Arc<Self>, updates: mpsc::Sender<Update>) -> BoxFuture<'static, ()> {
         Box::pin(async move { self.follow_every(&updates, RECONCILE).await })
@@ -75,28 +56,8 @@ impl Inventory for Containerd {
 impl Containerd {
     /// Follows the content, listing it every `every`, until `updates` closes or it is lost once the agent stops.
     async fn follow_every(&self, updates: &mpsc::Sender<Update>, every: Duration) {
-        loop {
-            let lost = tokio::select! {
-                () = updates.closed() => return,
-                lost = self.watch(updates, every) => lost,
-            };
-            // The agent's own teardown cut the connection: that is no failure to report.
-            if self.stopping().is_set() {
-                return;
-            }
-            match lost {
-                Lost::Closed => return,
-                Lost::Unreachable => debug!("no containerd to list content from"),
-                Lost::Call(status) => {
-                    warn!(error = %status, "containerd's content cannot be followed: listing it again");
-                }
-                Lost::Ended => warn!("containerd's content events stopped: listing it again"),
-            }
-            tokio::select! {
-                () = updates.closed() => return,
-                () = tokio::time::sleep(RETRY) => {}
-            }
-        }
+        self.follow("content", updates.closed(), || self.watch(updates, every))
+            .await;
     }
 
     /// Subscribes to the content events, then lists every `every` and forwards each event in between.
@@ -108,7 +69,7 @@ impl Containerd {
             return Lost::Unreachable;
         };
         let (sender, mut events) = mpsc::channel(BACKLOG);
-        let mut subscription = std::pin::pin!(subscribe(channel.clone(), sender));
+        let mut subscription = std::pin::pin!(forward(channel.clone(), &[CREATE, DELETE], sender));
         let mut tick = tokio::time::interval(every);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
@@ -156,23 +117,6 @@ async fn list(channel: Channel) -> Result<HashSet<Digest>, Status> {
         );
     }
     Ok(listing)
-}
-
-/// Sends the content events of `k8s.io` to `events` until the stream ends, or `events` closes.
-async fn subscribe(channel: Channel, events: mpsc::Sender<Envelope>) -> Result<(), Status> {
-    let filters = [CREATE, DELETE]
-        .map(|topic| format!("namespace=={NAMESPACE:?},topic=={topic:?}"))
-        .to_vec();
-    let mut stream = EventsClient::new(channel)
-        .subscribe(SubscribeRequest { filters })
-        .await?
-        .into_inner();
-    while let Some(envelope) = stream.message().await? {
-        if events.send(envelope).await.is_err() {
-            break;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

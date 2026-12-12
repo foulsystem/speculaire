@@ -10,11 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
-use containerd_client::services::v1::events_client::EventsClient;
 use containerd_client::services::v1::images_client::ImagesClient;
 use containerd_client::services::v1::{
     GetImageRequest, Image, ImageCreate, ImageDelete, ImageUpdate, ListImagesRequest,
-    SubscribeRequest,
 };
 use containerd_client::tonic::transport::Channel;
 use containerd_client::tonic::{Code, Request, Status};
@@ -23,8 +21,8 @@ use prost::Message as _;
 use speculaire_oci::reference::Digest;
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
-use tracing::{debug, warn};
 
+use super::events::{BACKLOG, Lost, forward};
 use super::{Containerd, NAMESPACE, with_namespace};
 
 /// How often the images are listed again, for a change whose event was lost.
@@ -34,15 +32,9 @@ pub const RECONCILE: Duration = Duration::from_secs(60);
 /// event, so an image created while the first listing ran may have no event.
 const SETTLE: Duration = Duration::from_secs(1);
 
-/// How long to wait before following again, after containerd went away.
-const RETRY: Duration = Duration::from_secs(1);
-
 const CREATE: &str = "/images/create";
 const UPDATE: &str = "/images/update";
 const DELETE: &str = "/images/delete";
-
-/// Events the subscription may hold while a listing runs.
-const BACKLOG: usize = 1024;
 
 /// What an event of containerd says about an image of `k8s.io`.
 #[derive(Debug, PartialEq, Eq)]
@@ -98,16 +90,6 @@ impl FromIterator<(String, Digest)> for Store {
     }
 }
 
-/// Why following stopped.
-enum Lost {
-    /// No containerd to connect to.
-    Unreachable,
-    /// A call failed.
-    Call(Status),
-    /// The event stream ended.
-    Ended,
-}
-
 impl Containerd {
     /// Keeps `store` equal to containerd's image store in `k8s.io` until the agent stops; dropping the future stops it
     /// sooner.
@@ -117,21 +99,10 @@ impl Containerd {
 
     /// [`Containerd::keep`], listing every `every`.
     async fn keep_every(&self, store: &Store, every: Duration) {
-        loop {
-            let lost = self.watch_images(store, every).await;
-            // The agent's own teardown cut the connection: that is no failure to report.
-            if self.stopping().is_set() {
-                return;
-            }
-            match lost {
-                Lost::Unreachable => debug!("no containerd to list images from"),
-                Lost::Call(status) => {
-                    warn!(error = %status, "containerd's image store cannot be followed: listing it again");
-                }
-                Lost::Ended => warn!("containerd's image events stopped: listing the images again"),
-            }
-            tokio::time::sleep(RETRY).await;
-        }
+        self.follow("images", std::future::pending(), || {
+            self.watch_images(store, every)
+        })
+        .await;
     }
 
     /// Subscribes to the image events, then lists every `every`, and once [`SETTLE`] after subscribing, and applies
@@ -141,36 +112,39 @@ impl Containerd {
             return Lost::Unreachable;
         };
         let (sender, mut events) = mpsc::channel(BACKLOG);
-        let mut subscription = std::pin::pin!(subscribe(channel.clone(), sender));
+        let mut subscription =
+            std::pin::pin!(forward(channel.clone(), &[CREATE, UPDATE, DELETE], sender));
         let mut tick = tokio::time::interval(every);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut settle = std::pin::pin!(tokio::time::sleep(SETTLE));
         let mut settled = false;
-        // The one writer's copy: each change is published as a new snapshot.
-        let mut images = HashMap::new();
+        // Each listing, or each event applied to a copy of the last snapshot, is published as a new snapshot.
         loop {
-            let applied = tokio::select! {
+            let images = tokio::select! {
                 ended = &mut subscription => {
                     return match ended {
                         Ok(()) => Lost::Ended,
                         Err(status) => Lost::Call(status),
                     };
                 }
-                _ = tick.tick() => list(channel.clone()).await.map(|listing| images = listing),
+                _ = tick.tick() => list(channel.clone()).await,
                 () = &mut settle, if !settled => {
                     settled = true;
-                    list(channel.clone()).await.map(|listing| images = listing)
+                    list(channel.clone()).await
                 }
                 // The subscription holds the sender: `events` stays open while it runs.
                 Some(envelope) = events.recv() => match event(&envelope) {
-                    Some(event) => apply(channel.clone(), &mut images, event).await,
+                    Some(event) => {
+                        let mut images = HashMap::clone(&store.images.load());
+                        apply(channel.clone(), &mut images, event).await.map(|()| images)
+                    }
                     None => continue,
                 },
             };
-            if let Err(status) = applied {
-                return Lost::Call(status);
+            match images {
+                Ok(images) => store.images.store(Arc::new(images)),
+                Err(status) => return Lost::Call(status),
             }
-            store.images.store(Arc::new(images.clone()));
         }
     }
 }
@@ -221,23 +195,6 @@ async fn apply(
 fn target(image: Image) -> Option<(String, Digest)> {
     let digest = Digest::parse(&image.target?.digest).ok()?;
     Some((image.name, digest))
-}
-
-/// Sends the image events of `k8s.io` to `events` until the stream ends, or `events` closes.
-async fn subscribe(channel: Channel, events: mpsc::Sender<Envelope>) -> Result<(), Status> {
-    let filters = [CREATE, UPDATE, DELETE]
-        .map(|topic| format!("namespace=={NAMESPACE:?},topic=={topic:?}"))
-        .to_vec();
-    let mut stream = EventsClient::new(channel)
-        .subscribe(SubscribeRequest { filters })
-        .await?
-        .into_inner();
-    while let Some(envelope) = stream.message().await? {
-        if events.send(envelope).await.is_err() {
-            break;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
