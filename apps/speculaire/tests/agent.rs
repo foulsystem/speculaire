@@ -330,15 +330,14 @@ fn write_config(path: &Path, node: &Node, extra: &str) {
             format!("[verify]\ntrusted_root = \"{TRUSTED_ROOT}\"\n{cache}"),
         ),
     };
-    std::fs::write(
+    put(
         path,
-        format!(
+        &format!(
             "{extra}\n{log}{verify}[metrics]\naddress = \"{ANY_PORT}\"\n{}\n[mirror]\naddress = \"{ANY_PORT}\"\ndirectory = \"{}\"\n",
             node.table(),
             mirror_certificates().display()
         ),
-    )
-    .unwrap();
+    );
 }
 
 fn wait_until(mut ready: impl FnMut() -> bool) {
