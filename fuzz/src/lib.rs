@@ -845,7 +845,7 @@ pub fn nri_request(data: &[u8]) {
 /// # Panics
 ///
 /// When reading panics, differs from prost's, or refuses a request prost decodes for another reason than a group; or
-/// an identity read waits or differs from the request.
+/// an identity read differs from the request.
 pub fn nri_create(data: &[u8]) {
     use prost::Message as _;
     use speculaire_nri::api::CreateContainerRequest;
@@ -859,23 +859,20 @@ pub fn nri_create(data: &[u8]) {
         (Ok(_) | Err(_), Err(_)) => {}
     }
     if let Ok(Request {
-        pod,
         container: Some(container),
+        ..
     }) = read
     {
-        identify(&pod.unwrap_or_default(), &container);
+        identify(&container);
     }
 }
 
 /// Reads `container`'s image identity on both paths: a digest read is the request's, a name confirmed is the one the
 /// pod asked for, which a list naming the image by it confirms, and an image ID listed reads as its image.
-fn identify(
-    pod: &speculaire_nri::create::Pod<'_>,
-    container: &speculaire_nri::create::Container<'_>,
-) {
+fn identify(container: &speculaire_nri::create::Container<'_>) {
     use speculaire_runtime::cri::ListedImage;
     use speculaire_runtime::identity::annotation::IMAGE_NAME;
-    use speculaire_runtime::identity::{IMAGE_REF, Identified, Identity, ImageId, Nri};
+    use speculaire_runtime::identity::{IMAGE_REF, Identified, ImageId, Nri};
     use speculaire_runtime::images::{Image, List, Update};
 
     let asked = container.annotations.get(IMAGE_NAME);
@@ -890,7 +887,7 @@ fn identify(
     list.apply(Update::Listing(named.into_iter().collect()));
     let nri = Nri::default();
     nri.keep(&list);
-    match ready(nri.identify(pod, container)) {
+    match nri.read(container) {
         Identified::Listed { digest, name } => {
             let image = container.image.expect("a listed identity has an image");
             assert_eq!(digest.to_string(), image.digest);
@@ -916,7 +913,7 @@ fn identify(
     list.apply(Update::Listing(listed.iter().cloned().collect()));
     let image_id = ImageId::default();
     image_id.keep(&list);
-    match (ready(image_id.identify(pod, container)), listed) {
+    match (image_id.read(container), listed) {
         (Identified::Image(image), Some(listed)) => assert_eq!(*image, listed),
         (Identified::Unknown(_), None) => {}
         (identified, listed) => panic!("{identified:?} for {listed:?}"),

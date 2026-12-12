@@ -236,15 +236,6 @@ fn tidy(text: String) -> String {
     }
 }
 
-/// A `hosts.toml` of the directories of `config_path`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Target {
-    /// The file.
-    pub path: PathBuf,
-    /// Whether it exists.
-    pub exists: bool,
-}
-
 /// What `configure` leaves alone, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Skipped {
@@ -264,7 +255,7 @@ pub struct Skipped {
 /// # Errors
 ///
 /// When a directory cannot be listed: the error names it.
-pub fn targets(roots: &[PathBuf]) -> Result<(Vec<Target>, Vec<Skipped>), Error> {
+pub fn targets(roots: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<Skipped>), Error> {
     let mut targets = Vec::new();
     let mut skipped = Vec::new();
     for root in roots {
@@ -280,10 +271,7 @@ pub fn targets(roots: &[PathBuf]) -> Result<(Vec<Target>, Vec<Skipped>), Error> 
         for dir in dirs.into_iter().filter(|dir| dir.is_dir()) {
             let file = dir.join("hosts.toml");
             if std::fs::metadata(&file).is_ok_and(|meta| meta.len() > 0) {
-                targets.push(Target {
-                    path: file,
-                    exists: true,
-                });
+                targets.push(file);
             } else if dir.file_name().is_none_or(|name| name != DEFAULT_DIR) {
                 skipped.push(Skipped {
                     dir,
@@ -295,17 +283,14 @@ pub fn targets(roots: &[PathBuf]) -> Result<(Vec<Target>, Vec<Skipped>), Error> 
     if let Some(root) = roots.first() {
         let dir = root.join(DEFAULT_DIR);
         let file = dir.join("hosts.toml");
-        if !targets.iter().any(|t| t.path == file) {
+        if !targets.contains(&file) {
             let alone = match std::fs::read_dir(&dir) {
                 Ok(mut entries) => entries.next().is_none(),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => true,
                 Err(e) => return Err(io_at(&dir)(e)),
             };
             if alone || std::fs::metadata(&file).is_ok() {
-                targets.push(Target {
-                    path: file,
-                    exists: false,
-                });
+                targets.push(file);
             } else {
                 skipped.push(Skipped {
                     dir,
@@ -555,14 +540,13 @@ mod tests {
         std::fs::write(first.join("not-a-dir"), "").unwrap();
         let roots = [first.clone(), second.clone(), dir.path().join("missing")];
         let (targets, skipped) = targets(&roots).unwrap();
-        let paths: Vec<_> = targets.iter().map(|t| (t.path.clone(), t.exists)).collect();
         assert_eq!(
-            paths,
+            targets,
             [
-                (first.join("docker.io/hosts.toml"), true),
-                (second.join("_default/hosts.toml"), true),
-                (second.join("ghcr.io/hosts.toml"), true),
-                (first.join("_default/hosts.toml"), false),
+                first.join("docker.io/hosts.toml"),
+                second.join("_default/hosts.toml"),
+                second.join("ghcr.io/hosts.toml"),
+                first.join("_default/hosts.toml"),
             ]
         );
         let names: Vec<_> = skipped.iter().map(|s| s.dir.clone()).collect();
@@ -599,14 +583,13 @@ mod tests {
         std::fs::create_dir_all(root.join("_default")).unwrap();
         std::fs::write(root.join("_default/ca.crt"), "").unwrap();
         let (found, skipped) = targets(std::slice::from_ref(&root)).unwrap();
-        assert_eq!(found, []);
+        assert_eq!(found, Vec::<PathBuf>::new());
         assert_eq!(skipped[0].dir, root.join("_default"));
         // An empty `_default`, and a missing root, are to be created.
         std::fs::remove_file(root.join("_default/ca.crt")).unwrap();
         assert_eq!(targets(std::slice::from_ref(&root)).unwrap().0.len(), 1);
         std::fs::remove_dir_all(&root).unwrap();
         let (found, _) = targets(std::slice::from_ref(&root)).unwrap();
-        assert_eq!(found[0].path, root.join("_default/hosts.toml"));
-        assert!(!found[0].exists);
+        assert_eq!(found, [root.join("_default/hosts.toml")]);
     }
 }

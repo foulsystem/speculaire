@@ -282,7 +282,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 
 - **Decision:**
   - **Config:** `load_snapshotters(path)` reads, at each `Configure`, the CRI images section's `snapshotter` (default `overlayfs`), the runtime section's `containerd.default_runtime_name` (default `runc`) and each `containerd.runtimes.<handler>.snapshotter` from `io.containerd.cri.v1.runtime`. Before version 4 the runtime section takes `[containerd]` from the CRI plugin, all but `snapshotter`, `disable_snapshot_annotations` and `discard_unpacked_layers`, where it has none of its own, as containerd migrates it.
-  - **Trait:** `Identity::identify(&PodSandbox, &Container)` takes the container's pod, as NRI's `CreateContainer` gives it; only `annotation` reads it.
+  - **Method:** `NodeIdentity::identify(&PodSandbox, &Container)` takes the container's pod, as NRI's `CreateContainer` gives it; only `annotation` reads it.
   - **Handler:** the pod's `runtime_handler` (NRI `PodSandbox` field 7), `untrusted` when the pod annotation `io.kubernetes.cri.untrusted-workload` is `true`, and `default_runtime_name` when empty. Its own `snapshotter` wins; a handler without one, or one the config lacks, takes the images section's.
 - **Because:**
   - containerd creates the container's snapshot in `RuntimeSnapshotter`, the handler's `snapshotter` else the images section's (v2.3.7 `internal/cri/server/images/service.go:191`, called at `internal/cri/server/container_create.go:372`), on the handler `GetSandboxRuntime` resolves from the sandbox's (`internal/cri/config/config.go:731-760`). NRI's `runtime_handler` is the sandbox's, as the pod asked it (`internal/cri/nri/nri_api_linux.go:612-616`).

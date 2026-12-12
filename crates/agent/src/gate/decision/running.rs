@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use speculaire_nri::api::{Container, PodSandbox};
+use speculaire_runtime::identity::Identified;
 use speculaire_runtime::identity::annotation::NOT_STORED;
-use speculaire_runtime::identity::{Identified, Identity};
 use speculaire_verify::Verdict;
 use speculaire_verify::engine::Asking;
 use tokio::sync::watch;

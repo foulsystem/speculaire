@@ -9,12 +9,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use containerd_client::services::v1::SubscribeRequest;
-use containerd_client::services::v1::events_client::EventsClient;
 use containerd_client::types::Envelope;
 use futures_util::future::BoxFuture;
 use tokio::sync::mpsc;
 
+use super::events::subscribe;
 use super::{Containerd, NAMESPACE};
 use crate::images::{self, Images, Lost, RELIST, Update};
 
@@ -51,14 +50,8 @@ impl Containerd {
         let Some(channel) = self.channel().await else {
             return Lost::Unreachable("no containerd to subscribe to".to_owned());
         };
-        let filters = TOPICS
-            .map(|topic| format!("namespace=={NAMESPACE:?},topic=={topic:?}"))
-            .to_vec();
-        let subscribed = EventsClient::new(channel)
-            .subscribe(SubscribeRequest { filters })
-            .await;
-        let mut stream = match subscribed {
-            Ok(response) => response.into_inner(),
+        let mut stream = match subscribe(channel, &TOPICS).await {
+            Ok(stream) => stream,
             Err(status) => return Lost::Unreachable(status.to_string()),
         };
         loop {

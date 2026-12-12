@@ -3,11 +3,10 @@
 //! `recorded/<runtime>-<version>/` holds what an NRI plugin received for a pod run by tag (`tag.pb`) and by another
 //! name, and `crictl images -o json` on the node right after.
 
-use futures_util::FutureExt as _;
-use speculaire_nri::create::{Container, Pod, Request};
+use speculaire_nri::create::{Container, Request};
 use speculaire_oci::reference::Digest;
 use speculaire_runtime::cri::ListedImage;
-use speculaire_runtime::identity::{Identified, Identity, ImageId, Nri};
+use speculaire_runtime::identity::{Identified, ImageId, Nri};
 use speculaire_runtime::images::{Image, List, Update};
 
 /// busybox:1.37's index, which both runtimes pulled.
@@ -51,13 +50,6 @@ fn list(path: &str) -> List {
     list
 }
 
-fn identify<'a>(identity: &'a impl Identity, container: &Container<'a>) -> Identified<'a> {
-    identity
-        .identify(&Pod::default(), container)
-        .now_or_never()
-        .expect("the path reads the request alone")
-}
-
 fn digest(text: &str) -> Digest {
     Digest::parse(text).expect("a digest")
 }
@@ -80,7 +72,7 @@ fn nri_on_containerd_2_4_2_reads_the_index_the_image_was_listed_with_and_the_pod
     ] {
         let request = recorded(path);
         let container = container(&request);
-        let identified = identify(&nri, &container);
+        let identified = nri.read(&container);
         let want = Identified::Listed {
             digest: digest(INDEX),
             name,
@@ -102,7 +94,7 @@ fn image_id_on_cri_o_1_37_2_reads_every_manifest_and_name_of_the_image() {
         let request = recorded(path);
         let container = container(&request);
         assert!(container.image.is_none(), "CRI-O fills no Container.image");
-        let identified = identify(&image_id, &container);
+        let identified = image_id.read(&container);
         let Identified::Image(image) = &identified else {
             panic!("{path}: {identified:?}");
         };
@@ -122,5 +114,5 @@ fn nri_on_cri_o_1_37_2_reads_no_identity() {
     let request = recorded("crio-1.37.2/tag.pb");
     let container = container(&request);
     let nri = Nri::default();
-    assert!(matches!(identify(&nri, &container), Identified::Unknown(_)));
+    assert!(matches!(nri.read(&container), Identified::Unknown(_)));
 }

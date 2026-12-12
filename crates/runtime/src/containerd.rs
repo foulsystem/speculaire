@@ -6,6 +6,7 @@
 //! from `config.toml`.
 
 pub mod content;
+mod events;
 pub mod hosts;
 pub mod images;
 pub mod inventory;

@@ -15,7 +15,7 @@ use std::time::Duration;
 use speculaire_nri::Answer;
 use speculaire_nri::create::{Container, Request};
 use speculaire_oci::reference::{Reference, Repository};
-use speculaire_runtime::identity::{Identified, Identity, MISSING, NodeIdentity};
+use speculaire_runtime::identity::{Identified, MISSING, NodeIdentity};
 use speculaire_runtime::images::List;
 use speculaire_verify::engine::{Asked, Asking};
 use speculaire_verify::{Glob, Held, Lookup, Policies, Verdict, Verdicts};
