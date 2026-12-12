@@ -58,6 +58,7 @@
 # The TUF repository of the root, when none is pinned (D143). Restart.
 #tuf_url = "https://tuf-repo-cdn.sigstore.dev"
 # Where the TUF metadata is kept, served when the repository cannot be reached until it expires (D143). Restart.
+# The agent deletes it as it stops after `speculaire unconfigure` (D276).
 #tuf_cache = "/var/lib/speculaire/tuf"
 # How often the TUF metadata is refreshed, in seconds (D143). Restart.
 #tuf_refresh = 21600
@@ -65,6 +66,7 @@
 #stale_max = 3600
 # Where the verdicts and the signature results are saved across a restart, on a tmpfs cleared at reboot. The agent
 # creates the directory, or narrows it to 0700 (D31, D176, D204). Restart.
+# The agent deletes it as it stops after `speculaire unconfigure` (D276).
 #cache = "/run/speculaire/cache.bin"
 
 [sbom]
@@ -75,6 +77,7 @@
 [artifacts]
 # Where the artifact store keeps the signatures and attestations discovery fetched, laid out as the blob cache is
 # (D121), while their images are listed (D131). Restart.
+# The agent deletes it as it stops after `speculaire unconfigure` (D276).
 #directory = "/var/lib/speculaire/artifacts"
 # How long after a manifest is fetched through the mirror the store keeps what it names, unless an image listed names it,
 # in seconds (D153). Restart.
@@ -112,6 +115,7 @@
 # (D67, D205, D244).
 #max_size = "20GiB"
 # Where the blob cache keeps the blobs and the manifests the mirror served on CRI-O (D67, D88). Restart.
+# The agent deletes it as it stops after `speculaire unconfigure` (D276).
 #directory = "/var/lib/speculaire/blobs"
 
 [metrics]
