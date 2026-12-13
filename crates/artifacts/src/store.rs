@@ -148,7 +148,7 @@ impl Discovering<'_> {
     ///
     /// # Errors
     ///
-    /// As [`Store::keep`].
+    /// When the blob cannot be created or written, its content does not match `digest`, or it cannot be moved.
     pub(crate) async fn keep(&self, digest: &Digest, bytes: &[u8]) -> Result<(), Error> {
         let mut writer = self.store.writer(digest).await?;
         writer.write(bytes).await?;
@@ -159,7 +159,7 @@ impl Discovering<'_> {
     ///
     /// # Errors
     ///
-    /// As [`Writer::commit`].
+    /// When the content does not match the digest, or the file cannot be flushed or moved.
     pub(crate) async fn commit(&self, writer: Writer) -> Result<(), Error> {
         writer.link(self.store, Some(self)).await
     }
@@ -334,6 +334,7 @@ impl Store {
     /// # Errors
     ///
     /// As [`Self::writer`] and [`Writer::commit`].
+    #[cfg(any(test, feature = "testing"))]
     pub async fn keep(&self, digest: &Digest, bytes: &[u8]) -> Result<(), Error> {
         let mut writer = self.writer(digest).await?;
         writer.write(bytes).await?;
@@ -577,11 +578,13 @@ impl Writer {
     /// # Errors
     ///
     /// When it does not match, or the file cannot be flushed or moved.
+    #[cfg(any(test, feature = "testing"))]
     pub async fn commit(self, store: &Store) -> Result<(), Error> {
         self.link(store, None).await
     }
 
-    /// As [`Self::commit`], the blob held by `discovering` before the link: a collection beside it leaves the blob.
+    /// Keeps the file as its blob when the content matches the digest, held by `discovering` before the link: a
+    /// collection beside it leaves the blob.
     async fn link(
         mut self,
         store: &Store,
@@ -840,22 +843,12 @@ async fn create_parent(path: &Path) -> Result<(), Error> {
 
 /// The bytes of the files one level below each directory below `blobs`, `<alg>/<hex>`.
 fn size_below(blobs: &Path) -> Result<u64, Error> {
-    let mut bytes = 0;
-    for algorithm in std::fs::read_dir(blobs).map_err(|e| io_error(blobs, e))? {
-        let algorithm = algorithm.map_err(|e| io_error(blobs, e))?.path();
-        let Ok(files) = std::fs::read_dir(&algorithm) else {
-            continue;
-        };
-        for file in files {
-            let file = file.map_err(|e| io_error(&algorithm, e))?;
-            if let Ok(meta) = file.metadata()
-                && meta.is_file()
-            {
-                bytes += meta.len();
-            }
-        }
-    }
-    Ok(bytes)
+    Ok(named(blobs, "")?
+        .iter()
+        .filter_map(|(_, path)| std::fs::symlink_metadata(path).ok())
+        .filter(std::fs::Metadata::is_file)
+        .map(|meta| meta.len())
+        .sum())
 }
 
 fn io_error(path: &Path, source: io::Error) -> Error {
