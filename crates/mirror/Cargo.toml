@@ -46,6 +46,7 @@ speculaire-pki = { workspace = true, features = ["testing"] }
 hyper = { workspace = true, features = ["client", "http2"] }
 secrecy.workspace = true
 metrics-exporter-prometheus.workspace = true
+proptest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
 

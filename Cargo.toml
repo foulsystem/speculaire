@@ -133,6 +133,9 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = [
 ] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 prost = "0.14.5"
+# D290: property tests, run by `just check` and nightly with more cases; without `fork` and `timeout`, which bring
+# rusty-fork, wait-timeout and bit-set.
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # D237: the CPU profile of `/debug/pprof/profile`, on frame pointers (D116); its protobuf is ours, on `prost`, so
 # without the second prost of its `prost-codec`.
 pprof = { version = "0.15.0", default-features = false, features = [

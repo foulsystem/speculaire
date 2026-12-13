@@ -73,7 +73,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - We port parts of containerd and NRI (D9, D17, D29), and Apache-2.0 §4 requires keeping their notices.
 - **Revisit when:** —
 
-## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252)
+## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290)
 
 - **Decision:**
   - **Workflow:**
@@ -332,7 +332,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured (M2 step 00, arm64):** `just oracle` runs both tests in under 2 s once built.
 - **Revisit when:** containerd exports the host config parsers: drop the linkname.
 
-## D71: cargo-vet gates every crate version of `Cargo.lock` inside `required` (amends D27; amended by D265)
+## D71: cargo-vet gates every crate version of `Cargo.lock` inside `required` (amends D27; amended by D265, D290)
 
 - **Decision:**
   - `supply-chain/` holds cargo-vet's store. It imports the audit sets of mozilla, google, bytecode-alliance, zcash, isrg and embark-studios, trusts the nine crates.io publishers those sets already trust (dtolnay, cuviper, epage, kennykerr, BurntSushi, Amanieu, alexcrichton, seanmonstar, sunfishcode), and exempts the rest. Every crate is held to cargo-vet's default, `safe-to-deploy`.
@@ -1401,3 +1401,26 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured (2026-12-11):** `main` at b865efd, in the build image: 96.26 % of lines (35 288, 1 321 missed), 93.91 % of regions.
 - **Cost:** a pull request may still lower coverage by up to 16 points in one go; the job still repeats `check`'s tests.
 - **Revisit when:** the upload API accepts this repository's reports, and the rule gates each pull request against `main` (D72's revisit), or coverage falls within 2 points of 80 %.
+
+
+## D290: Property tests use proptest, 256 cases in `check` and 65 536 nightly (amends D27, D71)
+
+- **Decision:**
+  - proptest 1.12 is a workspace dev-dependency with `default-features = false, features = ["std"]`. A property test stays when it finds a bug, kills a mutant the examples miss, or replaces more lines of examples than it adds. Three do:
+    - **`read_head`** (`speculaire-mirror`): a head gives a size only for the content from the offset, `offset == first <= last < size == last + 1`. It found the bug fixed in 985caeae: a `Content-Range` ending before its start was accepted.
+    - **The blob cache** (`speculaire-mirror`): after any steps (keep, serve, evict with protection, a file deleted or grown behind the cache), it counts what a model counts and evicts in the model's order. It kills two mutants of `Cache::evict`'s `NotFound` arm that the examples missed.
+    - **`seeds`** (`speculaire-reflect`): the seeds are the best-ranked distinct nodes, by a model. It replaces three examples.
+  - `just check` runs them at proptest's 256 cases. `just properties [cases]` runs the workspace's tests at 65 536 cases, under nextest's `properties` profile, which kills a test after 10 minutes. `fuzz.yml` runs it nightly in a `properties` job.
+  - The failing cases proptest writes to `proptest-regressions/` beside a test are committed: they run first, every time. `crates/mirror/proptest-regressions/fetch/tests.txt` holds the case of 985caeae.
+  - proptest's crates are dev-dependencies, so cargo-vet holds them to `safe-to-run`. proptest, rand 0.10 and cpufeatures 0.3 are exempted; chacha20, rand_core 0.10, rand_xorshift and unarray pass imported audits.
+- **Because:**
+  - The fuzz targets check that a parser never panics and agrees with an oracle (D27, D75). A rule over every input, or over any sequence of steps against a model, is neither.
+  - The other candidates earned nothing, so they were dropped: duration and digest round trips, the frame reader across chunked and dropped reads, the reconnect backoff's bounds and the verify cache's round trip. Their files had no missed mutant, or one only the error's kind shows (`Digest::parse`), and each property added lines.
+  - Without `fork` and `timeout`, proptest brings no rusty-fork, wait-timeout or bit-set; nextest already kills a hung test (D72).
+- **Measured (2026-12-13):**
+  - **Mutants:** `cargo mutants --test-workspace=false` on the touched files and the candidates', 465 mutants. Before, 9 missed. After, 7 missed: the two of `Cache::evict` are caught.
+  - **Lines:** tests +197 −155.
+  - **`check`:** its nextest step took 24.9–35.3 s before and 25.2–30.8 s after, three warm runs each: within the noise.
+  - **Nightly:** 65 536 cases take 175 s of tests on an M-series Mac, 167 s of it the blob cache's.
+- **Cost:** seven more crates in `Cargo.lock` and three exemptions to renew. Each model is code to keep beside the code it checks. A nightly failure reproduces only once its seed is committed.
+- **Revisit when:** a candidate above gains a mutant its examples miss, or the nightly job finds nothing in six months.

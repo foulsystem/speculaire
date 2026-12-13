@@ -2,7 +2,7 @@
 name: fuzz
 
 # Pinned nightly with real libFuzzer, scheduled and manual: each target in a job of its own. Pull requests run the
-# stable smoke tests in ci.yml (`just check`).
+# stable smoke tests in ci.yml (`just check`). The property tests run here with more cases (D290).
 on:
   schedule:
     - cron: "0 3 * * *"
@@ -17,6 +17,33 @@ concurrency:
 permissions: {}
 
 jobs:
+  properties:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # renovate: datasource=crate depName=cargo-nextest
+      CARGO_NEXTEST_VERSION: "0.9.152"
+      # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
+      # renovate: datasource=github-releases depName=protocolbuffers/protobuf
+      PROTOC_VERSION: "37.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+        with:
+          # renovate: datasource=crate depName=just
+          just-version: "1.59.0"
+      - run: just toolchains
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+      # A failure prints the shrunk case and its seed: add the seed to the test's proptest-regressions/ file.
+      - run: just properties
+
   # The targets, one per file of fuzz/fuzz_targets/, as a JSON list for the matrix.
   targets:
     runs-on: ubuntu-26.04

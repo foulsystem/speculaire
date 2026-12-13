@@ -44,6 +44,7 @@ prost-build.workspace = true
 [dev-dependencies]
 divan.workspace = true
 metrics-exporter-prometheus.workspace = true
+proptest.workspace = true
 speculaire-pki = { workspace = true, features = ["testing"] }
 # The integration tests queue pushes by hand.
 speculaire-reflect = { path = ".", features = ["testing"] }

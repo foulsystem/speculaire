@@ -97,6 +97,10 @@ check: (rustfmt "--check")
     cargo test --doc --workspace --all-features --locked
     just fuzz-smoke
 
+# The tests with `cases` cases for each property test instead of the 256 of `check` (D290): the nightly run.
+properties cases="65536":
+    PROPTEST_CASES={{ cases }} cargo nextest run --profile properties --workspace --all-features --locked
+
 # Format Rust (pinned nightly rustfmt) and TOML.
 fmt: rustfmt
     taplo fmt
