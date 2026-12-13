@@ -279,38 +279,53 @@ async fn serve(
     let mut poll = polls(period);
     // D93: a poll reads a file again when it differs from its stamp, taken before the last read; SIGHUP always does.
     loop {
-        tokio::select! {
+        let forced = tokio::select! {
             _ = terminate.recv() => break,
             _ = interrupt.recv() => break,
-            _ = hangup.recv() => {
-                watch = watch.again();
-                reload(path, &mut config, &logs);
-                mirror.apply(&config);
-                status.apply(&config.debug);
-                report_registries(registries.reload());
-                identity.reload();
-                policy.reload(config.verify.policy.get());
-                trust.reload();
-                open_reflector(&config, &identity, (&resolver, &plans, &zoning), &mut reflector, &status).await;
-                open_sharing(&config, &identity, &mirror, &node, &store, &links, &mut sharing);
-            }
-            _ = poll.tick() => {
-                if let Some(now) = watch.changed() {
-                    watch = now;
-                    reload(path, &mut config, &logs);
-                    mirror.apply(&config);
-                    status.apply(&config.debug);
-                }
-                if let Some(reloaded) = registries.poll() {
-                    report_registries(reloaded);
-                }
-                identity.poll();
-                policy.poll(config.verify.policy.get());
-                trust.poll();
-                open_reflector(&config, &identity, (&resolver, &plans, &zoning), &mut reflector, &status).await;
-                open_sharing(&config, &identity, &mirror, &node, &store, &links, &mut sharing);
-            }
+            _ = hangup.recv() => true,
+            _ = poll.tick() => false,
+        };
+        let stamped = if forced {
+            Some(watch.again())
+        } else {
+            watch.changed()
+        };
+        if let Some(now) = stamped {
+            watch = now;
+            reload(path, &mut config, &logs);
+            mirror.apply(&config);
+            status.apply(&config.debug);
         }
+        if forced {
+            report_registries(registries.reload());
+            identity.reload();
+            policy.reload(config.verify.policy.get());
+            trust.reload();
+        } else {
+            if let Some(reloaded) = registries.poll() {
+                report_registries(reloaded);
+            }
+            identity.poll();
+            policy.poll(config.verify.policy.get());
+            trust.poll();
+        }
+        open_reflector(
+            &config,
+            &identity,
+            (&resolver, &plans, &zoning),
+            &mut reflector,
+            &status,
+        )
+        .await;
+        open_sharing(
+            &config,
+            &identity,
+            &mirror,
+            &node,
+            &store,
+            &links,
+            &mut sharing,
+        );
         verifier
             .verdicts
             .set_stale_max(config.verify.stale_max.get());
