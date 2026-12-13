@@ -54,6 +54,7 @@ fn score(image: &str, node: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::cmp::Reverse;
     use std::num::NonZeroU32;
 
     use super::{score, seeds};
@@ -90,49 +91,23 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_order_of_the_nodes_changes_nothing() {
-        let names: Vec<String> = (0..50).map(|n| format!("node-{n}")).collect();
-        let mut nodes: Vec<&str> = names.iter().map(String::as_str).collect();
-        let first = chosen("app:1", &nodes, 3);
-        assert_eq!(first.len(), 3);
-        let mut rng = fastrand::Rng::with_seed(51);
-        for _ in 0..64 {
-            rng.shuffle(&mut nodes);
-            assert_eq!(chosen("app:1", &nodes, 3), first, "nodes {nodes:?}");
-        }
-    }
-
-    #[test]
-    fn a_node_named_twice_counts_once() {
-        let once = chosen("app:1", &["a", "b", "c"], 3);
-        assert_eq!(chosen("app:1", &["a", "b", "a", "c", "b"], 3), once);
-        assert_eq!(chosen("app:1", &[], 2), Vec::<&str>::new());
-    }
-
-    /// Rendezvous hashing: a node leaving moves no seed but its own, so a reconnect changes at most one seed.
-    #[test]
-    fn a_leaving_node_replaces_only_itself() {
-        for case in 0..512 {
-            let mut rng = fastrand::Rng::with_seed(case);
-            let image = format!("registry.example/app:{}", rng.u16(..));
-            let names: Vec<String> = (0..rng.usize(1..40))
-                .map(|n| format!("node-{n}-{}", rng.u32(..)))
-                .collect();
-            let mut nodes: Vec<&str> = names.iter().map(String::as_str).collect();
-            let count = rng.u32(1..6);
-            let before = chosen(&image, &nodes, count);
-            let gone = nodes.swap_remove(rng.usize(..nodes.len()));
-            let after = chosen(&image, &nodes, count);
-            let kept: Vec<&str> = before.iter().copied().filter(|&n| n != gone).collect();
-            let expected = nodes
-                .len()
-                .min(usize::try_from(count).expect("a u32 fits a usize"));
-            assert_eq!(after.len(), expected, "case {case}");
-            assert_eq!(after[..kept.len()], kept, "case {case}: {gone} left");
-            if kept.len() == before.len() {
-                assert_eq!(after, before, "case {case}: {gone}, not a seed, left");
-            }
+    proptest::proptest! {
+        /// The seeds are the distinct nodes sorted on their rank, first `count`, whatever the nodes' order and
+        /// repeats. Rendezvous hashing follows: a node leaving moves no seed but its own.
+        #[test]
+        fn the_seeds_are_the_best_ranked_distinct_nodes(
+            image in "\\PC{0,24}",
+            // Short names out of few letters, so that a node is often named twice.
+            nodes in proptest::collection::vec("[a-d]{0,2}", 0..32),
+            count in 1..8_u32,
+        ) {
+            let nodes: Vec<&str> = nodes.iter().map(String::as_str).collect();
+            let mut ranked = nodes.clone();
+            ranked.sort_unstable();
+            ranked.dedup();
+            ranked.sort_by_key(|&node| (Reverse(score(&image, node)), node));
+            ranked.truncate(usize::try_from(count).expect("a u32 fits a usize"));
+            proptest::prop_assert_eq!(chosen(&image, &nodes, count), ranked);
         }
     }
 }

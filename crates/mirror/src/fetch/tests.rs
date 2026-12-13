@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use http::HeaderValue;
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
+use proptest::prelude::*;
 use speculaire_pki::testing::Cluster;
 use speculaire_runtime::content::{Blob, Content, Error};
 use tempfile::TempDir;
@@ -1102,96 +1103,89 @@ fn head(status: StatusCode, headers: &[(&str, &str)]) -> (StatusCode, HeaderMap)
     (status, headers)
 }
 
+/// Numbers of a head: small ones, which meet, and the largest, which overflow.
+fn number() -> impl Strategy<Value = u64> {
+    prop_oneof![0..4_u64, u64::MAX - 1..=u64::MAX]
+}
+
+proptest! {
+    /// A head gives the size only for the content from `offset` to the end: a `200` of it all, or a `206` of
+    /// `first-last/size` where `offset == first <= last < size == last + 1`, its body that long. Each field is the one
+    /// that fits or any number.
+    #[test]
+    fn a_head_gives_the_size_only_for_the_content_from_the_offset(
+        status in prop::sample::select(&[
+            StatusCode::OK,
+            StatusCode::PARTIAL_CONTENT,
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::NOT_FOUND,
+        ][..]),
+        offset in number(),
+        size in number(),
+        fits in any::<[bool; 3]>(),
+        numbers in [number(), number(), number()],
+    ) {
+        let [first, last, length] = numbers;
+        let first = if fits[0] { offset } else { first };
+        let last = if fits[1] { size.wrapping_sub(1) } else { last };
+        let length = if fits[2] { last.wrapping_sub(first).wrapping_add(1) } else { length };
+        let (length_text, range) = (length.to_string(), format!("bytes {first}-{last}/{size}"));
+        let (status, headers) = head(status, &[("content-length", &length_text), ("content-range", &range)]);
+        let (first, last, size_wide, length_wide) = (u128::from(first), u128::from(last), u128::from(size), u128::from(length));
+        let expected = match status {
+            StatusCode::SERVICE_UNAVAILABLE => Err(Fetched::Busy),
+            StatusCode::OK if offset == 0 => Ok(length),
+            StatusCode::PARTIAL_CONTENT
+                if offset > 0
+                    && first == u128::from(offset)
+                    && first <= last
+                    && last + 1 == size_wide
+                    && length_wide == last - first + 1 =>
+            {
+                Ok(size)
+            }
+            _ => Err(Fetched::Error),
+        };
+        prop_assert_eq!(read_head(status, &headers, offset), expected, "{} {:?} from {}", status, headers, offset);
+    }
+}
+
+/// What a head's numbers alone do not show: how they are written.
 #[test]
-fn a_head_gives_the_size_only_for_the_content_asked_for() {
-    let ok = StatusCode::OK;
+fn a_head_written_otherwise_gives_no_size() {
     let partial = StatusCode::PARTIAL_CONTENT;
-    for (status, headers, offset, expected) in [
-        (ok, vec![("content-length", "10")], 0, Ok(10)),
-        (ok, vec![("content-length", "10")], 5, Err(Fetched::Error)),
-        (ok, vec![], 0, Err(Fetched::Error)),
-        (ok, vec![("content-length", "+10")], 0, Err(Fetched::Error)),
-        (ok, vec![("content-length", "-1")], 0, Err(Fetched::Error)),
-        (
-            partial,
-            vec![("content-length", "5"), ("content-range", "bytes 5-9/10")],
-            5,
-            Ok(10),
-        ),
-        (
-            partial,
-            vec![("content-length", "5"), ("content-range", "bytes 5-9/10")],
-            0,
-            Err(Fetched::Error),
-        ),
-        (
-            partial,
-            vec![("content-length", "10"), ("content-range", "bytes 0-9/10")],
-            0,
-            Err(Fetched::Error),
-        ),
-        (
-            partial,
-            vec![("content-length", "4"), ("content-range", "bytes 5-8/10")],
-            5,
-            Err(Fetched::Error),
-        ),
-        (
-            partial,
-            vec![("content-length", "5"), ("content-range", "bytes 4-8/10")],
-            5,
-            Err(Fetched::Error),
-        ),
-        (
-            partial,
-            vec![("content-length", "6"), ("content-range", "bytes 5-9/10")],
-            5,
-            Err(Fetched::Error),
-        ),
-        // A range past its own end.
+    for (status, headers, offset) in [
+        (StatusCode::OK, vec![], 0),
+        (StatusCode::OK, vec![("content-length", "+10")], 0),
+        (StatusCode::OK, vec![("content-length", "-1")], 0),
+        // #495: a range past its own end.
         (
             partial,
             vec![("content-length", "1"), ("content-range", "bytes 10-5/6")],
             10,
-            Err(Fetched::Error),
         ),
         // A range that ends before it starts, which RFC 9110 makes invalid, even empty at the end.
         (
             partial,
             vec![("content-length", "0"), ("content-range", "bytes 5-4/5")],
             5,
-            Err(Fetched::Error),
         ),
         (
             partial,
             vec![("content-length", "5"), ("content-range", "bytes 5-9/*")],
             5,
-            Err(Fetched::Error),
         ),
         (
             partial,
             vec![("content-length", "5"), ("content-range", "5-9/10")],
             5,
-            Err(Fetched::Error),
         ),
-        (
-            partial,
-            vec![("content-length", "5")],
-            5,
-            Err(Fetched::Error),
-        ),
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            vec![],
-            0,
-            Err(Fetched::Busy),
-        ),
-        (StatusCode::NOT_FOUND, vec![], 0, Err(Fetched::Error)),
+        (partial, vec![("content-length", "5")], 5),
     ] {
         let (status, headers) = head(status, &headers);
         assert_eq!(
             read_head(status, &headers, offset),
-            expected,
+            Err(Fetched::Error),
             "{status} {headers:?} from {offset}"
         );
     }

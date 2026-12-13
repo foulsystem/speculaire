@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use bytes::Bytes;
 use futures_util::TryStreamExt as _;
+use proptest::prelude::*;
 
 use super::*;
 
@@ -102,25 +103,16 @@ async fn opening_again_deletes_leftovers_and_counts_what_was_kept() {
 }
 
 #[tokio::test]
-async fn above_the_bound_the_least_recently_served_blob_goes_first() {
+async fn the_size_kept_and_the_evictions_are_counted() {
     let (handle, _guard) = crate::fetch::tests::recorder();
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::open(dir.path(), Space::new(25)).unwrap();
     for n in 1..=3 {
         keep(&cache, &digest(n), &[n; 10]).await;
     }
-    // 30 bytes against 25: serving the first makes the second the oldest.
-    assert!(read(&cache, &digest(1)).await.is_some());
     assert!(cache.over());
-    let evicted = cache.evict(&HashSet::new());
-    assert_eq!(evicted, [digest(2)]);
-    assert_eq!(cache.size(), 20);
-    assert!(!cache.contains(&digest(2)));
-    assert!(read(&cache, &digest(2)).await.is_none());
-    assert!(read(&cache, &digest(1)).await.is_some());
+    assert_eq!(cache.evict(&HashSet::new()), [digest(1)]);
     assert!(!cache.over());
-    // Within the bound, nothing goes.
-    assert_eq!(cache.evict(&HashSet::new()).len(), 0);
     crate::fetch::tests::assert_counted(
         &handle,
         &[
@@ -128,24 +120,6 @@ async fn above_the_bound_the_least_recently_served_blob_goes_first() {
             "speculaire_blob_cache_evictions_total 1",
         ],
     );
-}
-
-#[tokio::test]
-async fn protected_blobs_go_last_and_only_when_nothing_else_is_left() {
-    let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::open(dir.path(), Space::new(15)).unwrap();
-    for n in 1..=3 {
-        keep(&cache, &digest(n), &[n; 10]).await;
-    }
-    // The oldest two are protected: the newest, unprotected, goes first even though it is the most recently kept.
-    let protected = HashSet::from([digest(1), digest(2)]);
-    assert_eq!(cache.evict(&protected), [digest(3), digest(1)]);
-    assert_eq!(cache.digests(), [digest(2)]);
-    // A bound of zero evicts what is protected too.
-    cache.space().set_max(0);
-    assert_eq!(cache.space().max(), 0);
-    assert_eq!(cache.evict(&protected), [digest(2)]);
-    assert_eq!(cache.size(), 0);
 }
 
 #[tokio::test]
@@ -189,26 +163,6 @@ async fn a_blob_evicted_once_opened_still_streams() {
         .await
         .unwrap();
     assert_eq!(chunks.concat(), b"one");
-}
-
-#[tokio::test]
-async fn a_blob_deleted_behind_the_cache_is_forgotten_at_the_next_read() {
-    let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
-    keep(&cache, &digest(1), b"one").await;
-    keep(&cache, &digest(2), b"two").await;
-    std::fs::remove_file(dir.path().join("blobs/sha256").join(digest(1).encoded())).unwrap();
-    assert!(read(&cache, &digest(1)).await.is_none());
-    assert!(!cache.contains(&digest(1)));
-    assert_eq!(cache.size(), 3);
-    // One whose size changed is not the blob that was kept.
-    std::fs::write(
-        dir.path().join("blobs/sha256").join(digest(2).encoded()),
-        b"longer",
-    )
-    .unwrap();
-    assert!(read(&cache, &digest(2)).await.is_none());
-    assert_eq!(cache.size(), 0);
 }
 
 #[tokio::test]
@@ -258,6 +212,125 @@ async fn the_order_of_service_survives_a_restart() {
     }
     let cache = Cache::open(dir.path(), Space::new(25)).unwrap();
     assert_eq!(cache.evict(&HashSet::new()), [digest(2)]);
+}
+
+/// What a test does to the cache, to the blobs `digest(n)` for `n` in `0..4`, of `n + 1` bytes each.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Keep(u8),
+    Read(u8),
+    /// Deletes the file, or makes it longer, behind the cache's back.
+    Damage {
+        n: u8,
+        delete: bool,
+    },
+    Forget(u8),
+    /// Sets the bound and evicts, the blobs whose bit is set protected.
+    Evict {
+        max: u64,
+        protected: u8,
+    },
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    let n = || 0..4_u8;
+    prop_oneof![
+        n().prop_map(Step::Keep),
+        n().prop_map(Step::Read),
+        (n(), any::<bool>()).prop_map(|(n, delete)| Step::Damage { n, delete }),
+        n().prop_map(Step::Forget),
+        (0..12_u64, any::<u8>()).prop_map(|(max, protected)| Step::Evict { max, protected }),
+    ]
+}
+
+fn blob(n: u8) -> Vec<u8> {
+    vec![n; usize::from(n) + 1]
+}
+
+/// Runs `steps` against a model: the blobs counted, least recently served first, and whether each file is intact.
+async fn follow(steps: &[Step]) -> Result<(), TestCaseError> {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::open(dir.path(), Space::new(u64::MAX)).unwrap();
+    let mut model: Vec<(u8, bool)> = Vec::new();
+    for &step in steps {
+        let at = |model: &[(u8, bool)], n| model.iter().position(|&(m, _)| m == n);
+        match step {
+            Step::Keep(n) => {
+                keep(&cache, &digest(n), &blob(n)).await;
+                if let Some(i) = at(&model, n) {
+                    model.remove(i);
+                }
+                model.push((n, true));
+            }
+            Step::Read(n) => {
+                let read = read(&cache, &digest(n)).await;
+                let intact = at(&model, n).is_some_and(|i| model.remove(i).1);
+                if intact {
+                    model.push((n, true));
+                }
+                prop_assert_eq!(read, intact.then(|| blob(n)), "{:?}", step);
+            }
+            Step::Damage { n, delete } => {
+                let path = cache.path(&digest(n));
+                if delete {
+                    let _ = std::fs::remove_file(path);
+                } else if path.exists() {
+                    std::fs::write(path, [blob(n), blob(n)].concat()).unwrap();
+                }
+                if let Some(i) = at(&model, n) {
+                    model[i].1 = false;
+                }
+            }
+            Step::Forget(n) => {
+                let gone = at(&model, n).filter(|&i| !model[i].1);
+                if let Some(i) = gone {
+                    model.remove(i);
+                }
+                prop_assert_eq!(cache.forget(&digest(n)), gone.is_some(), "{:?}", step);
+            }
+            Step::Evict { max, protected } => {
+                let protected: HashSet<Digest> = (0..4)
+                    .filter(|n| protected & (1 << n) != 0)
+                    .map(digest)
+                    .collect();
+                let mut evicted = Vec::new();
+                while model.iter().map(|&(n, _)| u64::from(n) + 1).sum::<u64>() > max {
+                    let victim = (0..model.len())
+                        .min_by_key(|&i| (protected.contains(&digest(model[i].0)), i))
+                        .expect("blobs are counted over the bound");
+                    evicted.push(digest(model.remove(victim).0));
+                }
+                cache.space().set_max(max);
+                prop_assert_eq!(cache.evict(&protected), evicted, "{:?}", step);
+            }
+        }
+        let counted: HashSet<Digest> = model.iter().map(|&(n, _)| digest(n)).collect();
+        prop_assert_eq!(
+            cache.digests().into_iter().collect::<HashSet<_>>(),
+            counted.clone()
+        );
+        let size: u64 = model.iter().map(|&(n, _)| u64::from(n) + 1).sum();
+        prop_assert_eq!(cache.size(), size);
+        // A file on disk as it was kept is counted (#363).
+        for n in 0..4 {
+            let digest = digest(n);
+            let kept = std::fs::read(cache.path(&digest)).is_ok_and(|bytes| bytes == blob(n));
+            prop_assert!(!kept || counted.contains(&digest), "{}", digest);
+        }
+    }
+    Ok(())
+}
+
+proptest! {
+    /// After any steps, the cache counts the blobs the model does, at their size, and every file on disk; it evicts
+    /// the least recently served first, those protected last, until within the bound.
+    #[test]
+    fn any_steps_keep_the_count_and_the_order_of_eviction(steps in prop::collection::vec(step(), 0..24)) {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(follow(&steps))?;
+    }
 }
 
 #[tokio::test]
