@@ -511,4 +511,4 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
   - `SecurityProfileOCI` is Alpha and off in Kubernetes 1.38 (`pkg/features/kube_features.go:2138-2140`), and containerd's support is a draft (containerd/containerd#14517).
 - **Measured:** `a_seccomp_profile_is_relayed_kept_and_served_to_a_peer_as_an_image_is` in `crates/mirror/src/relay/tests.rs`: the relay serves and keeps a profile built as CRI-O's tests build one, and a second node takes its manifest from its registry and its blobs from the first node's peer API.
 - **Cost:** a profile from a registry runs ungated where Pod Security's level is `privileged`. `docs/support.md` § Known limits lists it.
-- **Revisit when:** `SecurityProfileOCI` reaches Beta, or NRI's `SecurityProfile` carries the OCI type and its reference, as an issue on containerd/nri asks.
+- **Revisit when:** `SecurityProfileOCI` reaches Beta, or NRI's `SecurityProfile` carries the OCI type and its reference, as containerd/nri#372 asks.
