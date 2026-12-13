@@ -1020,6 +1020,90 @@ async fn a_tag_and_the_manifests_below_it_come_from_peers_before_upstream() {
     );
 }
 
+/// A seccomp profile from a registry (KEP-6061) is a manifest by digest whose config is the profile's media type and
+/// whose one layer is the profile, as CRI-O's tests build one (`internal/securityprofile/store_test.go`,
+/// `seccompArtifact`). The relay serves and keeps it as an image's, and a peer serves its blobs from that cache.
+#[tokio::test]
+async fn a_seccomp_profile_is_relayed_kept_and_served_to_a_peer_as_an_image_is() {
+    const SECCOMP: &str = "application/vnd.cncf.seccomp-profile.config.v1+json";
+    let (first, second) = (Node::new().await, Node::new().await);
+    let config = Bytes::from_static(b"{}");
+    let profile = Bytes::from_static(
+        br#"{"defaultAction":"SCMP_ACT_ERRNO","syscalls":[{"names":["read","write","exit_group"],"action":"SCMP_ACT_ALLOW"}]}"#,
+    );
+    let manifest = Bytes::from(format!(
+        r#"{{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","artifactType":"{SECCOMP}","config":{{"mediaType":"{SECCOMP}","digest":"{}","size":{}}},"layers":[{{"mediaType":"application/json","digest":"{}","size":{}}}]}}"#,
+        sha(&config),
+        config.len(),
+        sha(&profile),
+        profile.len()
+    ));
+    let digest = sha(&manifest);
+    let mut reply = Reply::ok(manifest.clone());
+    reply.headers.push((
+        "content-type".to_owned(),
+        "application/vnd.oci.image.manifest.v1+json".to_owned(),
+    ));
+    let parts = [
+        (&manifest, Kind::Manifest),
+        (&config, Kind::Blob),
+        (&profile, Kind::Blob),
+    ];
+    for node in [&first, &second] {
+        node.registry
+            .put(&format!("/v2/app/web/manifests/{digest}"), reply.clone());
+        for (bytes, _) in &parts[1..] {
+            node.registry.put(
+                &format!("/v2/app/web/blobs/{}", sha(bytes)),
+                Reply::ok((*bytes).clone()),
+            );
+        }
+    }
+    let relay = first.relay(1 << 30);
+    for (bytes, kind) in parts {
+        let got = read(relay.pull(pull(kind, &by(&sha(bytes)), false, None)).await)
+            .await
+            .expect("the relay serves each piece of the profile");
+        assert_eq!(got.source, metrics::Source::Upstream);
+        assert!(got.error.is_none(), "{:?}", got.error);
+        assert!(got.body == bytes.as_ref(), "the bytes differ");
+        assert!(relay.cache().contains(&sha(bytes)));
+    }
+    // A second node asks its registry for the manifest by digest, which a peer never answers for a root (D123), and
+    // the first node's peer API for the blobs below it, from the first's cache.
+    let mut nodes = Nodes::new();
+    let (holder, _) = nodes
+        .serving(
+            "node-a",
+            Arc::clone(relay.cache()),
+            crate::listed::Listed::of(Vec::new()),
+            crate::fetch::tests::Held(HashMap::new()),
+            4,
+        )
+        .await;
+    let relay = second.relay_from(
+        1 << 30,
+        Listed(Vec::new()),
+        nodes.fetcher(vec![holder], SETTINGS),
+    );
+    for (bytes, kind) in parts {
+        let got = read(relay.pull(pull(kind, &by(&sha(bytes)), false, None)).await)
+            .await
+            .expect("the second relay serves each piece of the profile");
+        let from = if matches!(kind, Kind::Manifest) {
+            metrics::Source::Upstream
+        } else {
+            metrics::Source::Peer
+        };
+        assert_eq!(got.source, from);
+        assert!(got.body == bytes.as_ref(), "the bytes differ");
+    }
+    assert_eq!(
+        second.registry.requests(),
+        [format!("GET /v2/app/web/manifests/{digest}")]
+    );
+}
+
 #[tokio::test]
 async fn a_wrong_blob_from_a_peer_fails_the_pull_and_the_retry_goes_upstream() {
     let node = Node::new().await;

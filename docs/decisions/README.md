@@ -16,7 +16,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D6 [distribution](distribution.md): the mirror never gets the `resolve` capability (amended by D66, D123)
 - D7 [distribution](distribution.md): full-blob responses are hashed in flight; relayed `Range` requests are not (amended by D52, D67, D73, D102)
 - D8 [verification](verification.md): crypto comes from sigstore-rust (`sigstore-verify`, `sigstore-trust-root`) (amended by D43, D136, D139, D143, D145, D147)
-- D9 [gate](gate.md): enforcement is an external NRI plugin, on our own `nri` crate (amended by D64, D163, D166, D180, D198)
+- D9 [gate](gate.md): enforcement is an external NRI plugin, on our own `nri` crate (amended by D64, D163, D166, D180, D198, D292)
 - D10 [gate](gate.md): no containerd bindir image-verifier in v1
 - D11 [verification](verification.md): the policy is shaped like `ClusterImagePolicy` and matched on the pod-spec image name; every matching policy must pass (amended by D65, D81, D136, D142, D149)
 - D12 [verification](verification.md): SBOMs are checked for signature, format and package presence in v1; content rules come later; no vulnerability scanning on the node (amended by D150)
@@ -292,3 +292,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D289 [build](build.md): `just cov`, and so the `coverage` job, fails under 80 % of lines, the `code_coverage` rule's minimum; `check` keeps its nextest run (amends D72)
 - D290 [build](build.md): property tests use proptest, 256 cases in `check` and 65 536 in the nightly `properties` job of `fuzz.yml`; three are kept, on `read_head`, the blob cache and `seeds`, each finding a bug, killing missed mutants or replacing examples; `proptest-regressions/` is committed; proptest's crates are `safe-to-run` (amends D27, D71)
 - D291 [identity](identity.md): a node identity's key, or the cluster CA's, may be ML-DSA, as kubelet 1.38's `clientCertificateKeyAlgorithm` and kubeadm's `encryptionAlgorithm` make; links are TLS 1.3 and the zone read takes it; an ML-DSA-65 handshake is about 10 KB larger (amends D16, D215, D223)
+- D292 [gate](gate.md): a seccomp profile pulled from a registry (KEP-6061) is relayed and discovered as any manifest, and not gated: NRI carries no reference to it, it only narrows its base, and Pod Security's `baseline` refuses it; revisit at Beta or when NRI carries it (amends D9)

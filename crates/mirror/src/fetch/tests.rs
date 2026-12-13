@@ -123,15 +123,24 @@ impl Nodes {
         listed: Listed,
         max_uploads: usize,
     ) -> (Holder, Arc<Uploads>) {
-        self.serving(node, held(blobs), listed, Held(HashMap::new()), max_uploads)
-            .await
+        self.serving(
+            node,
+            Arc::new(held(blobs)),
+            listed,
+            Held(HashMap::new()),
+            max_uploads,
+        )
+        .await
     }
 
     /// The peer API of `node`, serving `content`, the tags of `listed` and `artifacts`, at most `max_uploads` at once.
-    pub(crate) async fn serving<A: crate::referrers::Referrers + Send + Sync + 'static>(
+    pub(crate) async fn serving<
+        C: Content,
+        A: crate::referrers::Referrers + Send + Sync + 'static,
+    >(
         &mut self,
         node: &str,
-        content: Held,
+        content: Arc<C>,
         listed: Listed,
         artifacts: A,
         max_uploads: usize,
@@ -143,7 +152,7 @@ impl Nodes {
         tokio::spawn(serve(
             listener,
             self.credentials(node),
-            Arc::new(content),
+            content,
             listed,
             Arc::new(artifacts),
             Arc::clone(&uploads),
