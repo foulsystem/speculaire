@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
-    KeyUsagePurpose,
+    KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, SignatureAlgorithm,
 };
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
@@ -23,10 +23,16 @@ pub struct Cluster {
 }
 
 impl Cluster {
-    /// A new CA whose subject common name is `name`.
+    /// A new CA whose subject common name is `name`, with a P-256 key.
     #[must_use]
     pub fn new(name: &str) -> Self {
-        let key = KeyPair::generate().expect("a CA key");
+        Self::with_algorithm(name, &PKCS_ECDSA_P256_SHA256)
+    }
+
+    /// A new CA whose subject common name is `name`, with an `algorithm` key, as kubeadm's `encryptionAlgorithm` picks.
+    #[must_use]
+    pub fn with_algorithm(name: &str, algorithm: &'static SignatureAlgorithm) -> Self {
+        let key = KeyPair::generate_for(algorithm).expect("a CA key");
         let mut params = CertificateParams::default();
         params.distinguished_name.push(DnType::CommonName, name);
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -53,10 +59,21 @@ impl Cluster {
         self.issue(&kubelet(node))
     }
 
-    /// A certificate from `params` with a new key, in one PEM file as kubelet writes it: the certificate, then the key.
+    /// A certificate from `params` with a new P-256 key, as [`Self::issue_with`] writes it.
     #[must_use]
     pub fn issue(&self, params: &CertificateParams) -> String {
-        let key = KeyPair::generate().expect("a key");
+        self.issue_with(params, &PKCS_ECDSA_P256_SHA256)
+    }
+
+    /// A certificate from `params` with a new `algorithm` key, as kubelet's `clientCertificateKeyAlgorithm` picks, in
+    /// one PEM file as kubelet writes it: the certificate, then the key.
+    #[must_use]
+    pub fn issue_with(
+        &self,
+        params: &CertificateParams,
+        algorithm: &'static SignatureAlgorithm,
+    ) -> String {
+        let key = KeyPair::generate_for(algorithm).expect("a key");
         let cert = params.signed_by(&key, &self.issuer).expect("a certificate");
         format!("{}{}", cert.pem(), key.serialize_pem())
     }

@@ -408,7 +408,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Cost:** `speculaire-mirror` depends on `speculaire-reflect` for `Zone`, and the fetch series triple.
 - **Revisit when:** an operator needs the zone of uploads, or the agent must rank holders by its own answer times over their zone.
 
-## D223: An agent whose zone is `"auto"` reads its own `Node` with the kubelet certificate (amends D16, D196, D212)
+## D223: An agent whose zone is `"auto"` reads its own `Node` with the kubelet certificate (amends D16, D196, D212; amended by D291)
 
 - **Decision:**
   - **Server:** `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` when both are set, as kubelet sets them in every pod; else `clusters[0].cluster.server` of `/etc/kubernetes/kubelet.conf`, kubeadm's; else none, and the read fails. The server is found again at each read, since kubeadm writes `kubelet.conf` after the node boots.

@@ -2,7 +2,7 @@
 
 Who may talk to whom between nodes. Index: `docs/decisions/README.md`.
 
-## D16: mTLS identity is the kubelet client certificate (amended by D60, D95, D223)
+## D16: mTLS identity is the kubelet client certificate (amended by D60, D95, D223, D291)
 
 - **Decision:**
   - Each agent and reflector loads `/var/lib/kubelet/pki/kubelet-client-current.pem` (certificate and key in one file). It trusts the cluster CA, kubeadm's `/etc/kubernetes/pki/ca.crt`. Both paths are configurable; kubeadm is the only supported layout.
@@ -49,13 +49,14 @@ Who may talk to whom between nodes. Index: `docs/decisions/README.md`.
 - **Measured (macOS arm64, local runs):** `rcgen` CA unit tests: every case of D16 fails as listed, from both sides; another node fails as `expected node b, certificate is for node c` on the client and passes on the server; a server-auth-only certificate fails with `InvalidPurposeContext`, an expired one with `ExpiredContext`. A handshake in memory after the files were deleted succeeds with the loaded pair. A repointed link presents the new certificate on the next poll. The agent with no certificate is ready with `speculaire_p2p_enabled 0`, and 1 after the file is written, within the 1 s poll of the test. `node_subject` fuzzed for 60 s: 246 684 runs, no crash.
 - **Revisit when:** a peer link must outlive a rotation with the old certificate refused, or a distro keeps the certificate outside a file (D16).
 
-## D215: Node links resume no TLS session (amends D95; amended by D238)
+## D215: Node links resume no TLS session (amends D95; amended by D238, D291)
 
 - **Decision:** `Credentials::server` sends no session ticket, and `Credentials::client` and `client_any` keep no session. Every connection between nodes is a full handshake that checks both certificates against the identity and CA in use.
 - **Because:**
   - A resumed handshake skips the certificate check, so a CA swapped in or a node certificate gone stale would not reach a resumed link.
   - Callers build a config per connection, so no session was ever resumed, yet rustls 0.23.46's defaults paid for it: each client config allocated a session cache (`src/client/builder.rs:172`, `src/client/client_conn.rs:535`) and stored the tickets it got, and the server made, stored and sent 2 tickets per connection (`src/server/builder.rs:113,123`), each holding the client's chain.
 - **Measured (macOS arm64, in-memory handshake of `crates/pki/src/testing.rs`, release):** 1694 to 1510 bytes on the wire per handshake; the time, about 210 µs, moved within its noise.
+- **Measured (same, rustls 0.23.48, D291):** rustls offers X25519MLKEM768 first since 0.23.48 (`src/crypto/aws_lc_rs/mod.rs:254-259`), so a handshake between P-256 nodes is 3817 bytes, 1505 with X25519 alone. With ML-DSA node keys under a P-256 CA: 11 002 bytes for ML-DSA-44, 14 061 for ML-DSA-65, 17 975 for ML-DSA-87; under an ML-DSA-65 CA, 20 544 for ML-DSA-65 keys. The time, best of 10 batches of 200: P-256 225 µs, ML-DSA-44 264 µs, ML-DSA-65 323 µs, ML-DSA-87 392 µs.
 - **Revisit when:** handshakes between nodes show in a profile, so that resuming would pay for a check skipped.
 
 ## D238: Node links outlive one request, until idle for 5 s or a reload (amends D95, D100, D215)
@@ -75,3 +76,17 @@ Who may talk to whom between nodes. Index: `docs/decisions/README.md`.
   - A reload drops the handshakes under way, and a request sent as the peer closes fails over to the next holder. kubelet rotates its certificate once in months; kind, every 7.5 min (D16).
 - **Measured (kind, containerd 2.4, a control plane and 4 workers holding 14 images each; every agent restarted at once and read 60 s later, two runs each):** connections the peer APIs accepted, counted by an `iptables` rule on port 7481, 392 and 387 → 60 and 56; the agents'"'"' CPU time summed, from their units'"'"' `CPUUsageNSec`, 1647 and 1423 ms → 1072 and 1120 ms. kind'"'"'s kubelet keys are EC P-256, whose signatures cost less than the real cluster'"'"'s RSA-2048. Unit tests: a second fetch from a holder opens no connection, one after an identity or a CA load does, and one after a link was cut does; the peer API closes an idle link after 10 s, and the links open at a reload of its identity.
 - **Revisit when:** a profile still shows handshakes between nodes, or a peer request needs several at once on one link (HTTP/2).
+
+## D291: A node identity may hold an ML-DSA key, as kubelet's `clientCertificateKeyAlgorithm` makes from Kubernetes 1.38 (amends D16, D215, D223)
+
+- **Decision:**
+  - A node identity's key, and the cluster CA's, may be of any kind the aws-lc-rs provider of rustls signs and checks, ML-DSA-44, -65 and -87 included. Nothing in `speculaire_pki::node` checks a key's kind, so no code changes.
+  - Links already speak TLS 1.3 only (D95), which ML-DSA needs. The zone read (D223) offers TLS 1.2 and 1.3, and the API server, a Go 1.27 binary, takes 1.3.
+- **Because:**
+  - kubelet 1.38 makes its client key with `clientCertificateKeyAlgorithm`, opt-in, ECDSA-P256 by default; ML-DSA keys "require TLS 1.3" (kubernetes v1.38.0-rc.1 `staging/src/k8s.io/kubelet/config/v1beta1/types.go:252-263`, `pkg/kubelet/certificate/keyalgorithm/keyalgorithm.go:33-75`). It writes the key as PKCS#8 `PRIVATE KEY` (`staging/src/k8s.io/client-go/util/keyutil/key.go:99-125`), which `PrivateKeyDer` reads.
+  - The API server refuses an ML-DSA CSR unless its feature gate `CertificateSigningRequestMLDSA` is on (`pkg/apis/certificates/validation/validation.go:259,503-520`), and that Beta gate is off in 1.38 unless the cluster's compatibility version is 1.38 (`pkg/features/kube_features.go:1415-1418`). Without it, a kubelet with an ML-DSA key never gets a certificate, and its node never joins.
+  - rustls 0.23.48 checks ML-DSA signatures and signs with ML-DSA keys from PKCS#8 (`src/crypto/aws_lc_rs/mod.rs:180-182`, `sign.rs:23-45`). kubeadm's `encryptionAlgorithm` makes an ML-DSA CA (`CHANGELOG/CHANGELOG-1.38.md:1149`, same version).
+- **Cost:** an ML-DSA-65 node key makes a handshake about 10 KB larger and 0.1 ms longer (D215). Links outlive their request (D238), so a node makes few.
+- **Measured (macOS arm64, unit tests):** under a P-256 CA and an ML-DSA-65 CA, every pair of P-256, ML-DSA-44, -65 and -87 nodes links both ways, to a node named and to any node; an ML-DSA node of another cluster is refused with `UnknownIssuer`, or `BadSignature` when that CA is also named `kubernetes`. kubelet's own ML-DSA-65 pair, written by Go 1.27's `crypto/x509` under an RSA-2048 CA (`crates/pki/tests/fixtures/kubelet.go`), loads as the identity of node `a` and links. A rotation from a P-256 key to an ML-DSA-65 one is presented at the next poll. The zone read presents an ML-DSA-65 certificate to a server that offers TLS 1.2 and 1.3, and reads the zone; to a server of TLS 1.2 alone it presents none, and fails with `CertificateRequired`.
+- **Measured (kind v0.33.0, `kindest/node` v1.38.0-rc.1, 2026-12-13):** with the gate on and the worker's `clientCertificateKeyAlgorithm: ML-DSA-65`, kubelet's ML-DSA-65 certificate, signed by kubeadm's RSA-2048 CA, and the control plane's RSA-2048 one, both copied from the nodes, link each way, to a node named and to any node; the worker's certificate reads its zone from the cluster's API server. The `peer` and `zones` suites have not run on it.
+- **Revisit when:** a kind cluster with ML-DSA kubelet keys fails the `peer` or `zones` suite, or a supported API server stops offering TLS 1.3.
