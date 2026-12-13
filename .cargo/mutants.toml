@@ -52,8 +52,7 @@ exclude_re = [
   # The log line and expiry gauge of a pinned trust root read again: the root it holds is the same either way.
   'trust\.rs:\d+:\d+: replace Holding::read with \(\)$',
   # A target with exactly as many referrers as the cap: truncating to the cap keeps them all, only a warning differs.
-  'discover\.rs:\d+:\d+: replace > with >= in Discovery::bundles$',
-  'peers\.rs:\d+:\d+: replace > with >= in Discovery::listed$',
+  'discover\.rs:\d+:\d+: replace > with >= in Discovery::referred$',
   # inotify's flags are distinct bits: `^` sets the same ones as `|`.
   'crio/images\.rs:\d+:\d+: replace \| with \^ in watch_blocking$',
   # The stand-in `watch` off Linux: Linux, where mutants run, compiles it out, and elsewhere `Lost` has no `Default`.

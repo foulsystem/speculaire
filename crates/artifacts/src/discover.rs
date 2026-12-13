@@ -25,7 +25,7 @@ use speculaire_oci::index::Index;
 use speculaire_oci::manifest::{self, Children};
 use speculaire_oci::platform::Host;
 use speculaire_oci::reference::Digest;
-use speculaire_oci::referrers::{self, Descriptor, Referrer};
+use speculaire_oci::referrers::{self, Descriptor, Referrer, SIMPLE_SIGNING};
 use speculaire_registry::{Client, Request, Response, link};
 use speculaire_runtime::registries::{Endpoint, Reference, Registries, Source};
 use tokio::time::Instant;
@@ -239,13 +239,19 @@ impl Discovery {
         let mut artifacts = if again {
             Vec::new()
         } else {
-            self.nearby(&discovering, root, index.as_deref()).await?
+            self.artifacts(&discovering, Origin::Peers, root, index.as_deref())
+                .await?
         };
         if artifacts.is_empty() {
             let (upstream, fetched) = self.root(root, names, index.as_ref()).await?;
             index = fetched;
             artifacts = self
-                .upstream(&discovering, &upstream, root, index.as_deref())
+                .artifacts(
+                    &discovering,
+                    Origin::Upstream(&upstream),
+                    root,
+                    index.as_deref(),
+                )
                 .await?;
         }
         if let Some(bytes) = &index
@@ -264,11 +270,12 @@ impl Discovery {
         Ok(artifacts)
     }
 
-    /// The artifacts of `root` from `upstream`, `index` being its manifest when it is an index.
-    async fn upstream(
+    /// The artifacts of `root` from `origin`, `index` being its manifest when held: the attestations of the node's
+    /// platform, then the bundles of each target, and upstream the legacy `.sig` tag's manifest.
+    async fn artifacts(
         &self,
         discovering: &Discovering<'_>,
-        upstream: &Upstream,
+        origin: Origin<'_>,
         root: &Digest,
         index: Option<&[u8]>,
     ) -> Result<Vec<Artifact>, Error> {
@@ -278,7 +285,7 @@ impl Discovery {
             targets.push(platform.clone());
             for attestation in attestations {
                 if let Some(artifact) = self
-                    .attestation(discovering, upstream, &platform, &attestation)
+                    .attestation(discovering, origin, &platform, &attestation)
                     .await?
                 {
                     artifacts.push(artifact);
@@ -287,9 +294,11 @@ impl Discovery {
             }
         }
         for target in &targets {
-            self.bundles(discovering, upstream, target, &mut artifacts)
+            self.referred(discovering, origin, target, &mut artifacts)
                 .await?;
-            if let Some(artifact) = self.signature(discovering, upstream, target).await? {
+            if let Origin::Upstream(upstream) = origin
+                && let Some(artifact) = self.signature(discovering, upstream, target).await?
+            {
                 artifacts.push(artifact);
             }
         }
@@ -403,16 +412,36 @@ impl Discovery {
         })
     }
 
+    /// The manifest `digest` from `origin`; `None` when it cannot be had.
+    async fn manifest_from(
+        &self,
+        origin: Origin<'_>,
+        digest: &Digest,
+    ) -> Result<Option<Bytes>, Error> {
+        Ok(match origin {
+            Origin::Upstream(upstream) => {
+                let path = format!("/{}/manifests/{digest}", upstream.source.repository);
+                match self.manifest(upstream, path, Some(digest)).await? {
+                    Fetched::Got(bytes) => Some(bytes),
+                    Fetched::Missing | Fetched::Failed => None,
+                }
+            }
+            Origin::Peers => {
+                self.nearby_bytes(Wanted::Manifest, digest, self.limits.manifest)
+                    .await?
+            }
+        })
+    }
+
     /// The attestation manifest `digest` of `target`, kept with its blobs.
     async fn attestation(
         &self,
         discovering: &Discovering<'_>,
-        upstream: &Upstream,
+        origin: Origin<'_>,
         target: &Digest,
         digest: &Digest,
     ) -> Result<Option<Artifact>, Error> {
-        let path = format!("/{}/manifests/{digest}", upstream.source.repository);
-        let Fetched::Got(bytes) = self.manifest(upstream, path, Some(digest)).await? else {
+        let Some(bytes) = self.manifest_from(origin, digest).await? else {
             return Ok(None);
         };
         let Ok(Children::Image { config, layers }) = manifest::children(&bytes) else {
@@ -425,57 +454,62 @@ impl Discovery {
             kind: Kind::Attestation,
             blobs: std::iter::once(config).chain(layers).collect(),
         };
-        self.keep(discovering, Origin::Upstream(upstream), &bytes, artifact)
-            .await
+        self.keep(discovering, origin, &bytes, artifact).await
     }
 
-    /// The Sigstore bundle referrers of `target`, kept with their blobs.
-    async fn bundles(
+    /// The Sigstore bundles that `origin` lists about `target`, and the legacy `.sig` manifests peers list, kept with
+    /// their blobs. Upstream, a `.sig` manifest is found by its tag, not listed.
+    async fn referred(
         &self,
         discovering: &Discovering<'_>,
-        upstream: &Upstream,
+        origin: Origin<'_>,
         target: &Digest,
         artifacts: &mut Vec<Artifact>,
     ) -> Result<(), Error> {
-        let mut descriptors = self.referrers(upstream, target).await?;
-        descriptors.retain(|d| d.may_be_bundle() && d.size <= self.limits.manifest);
+        let (mut descriptors, signatures) = match origin {
+            Origin::Upstream(upstream) => (self.referrers(upstream, target).await?, false),
+            Origin::Peers => (self.peers.referrers(target).await, true),
+        };
+        descriptors.retain(|d| {
+            (d.may_be_bundle()
+                || (signatures && d.artifact_type.as_deref() == Some(SIMPLE_SIGNING)))
+                && d.size <= self.limits.manifest
+        });
         if descriptors.len() > self.limits.referrers {
             warn!(%target, referrers = descriptors.len(), kept = self.limits.referrers, "a target has too many referrers");
             descriptors.truncate(self.limits.referrers);
         }
         for descriptor in descriptors {
-            let path = format!(
-                "/{}/manifests/{}",
-                upstream.source.repository, descriptor.digest
-            );
-            let Fetched::Got(bytes) = self
-                .manifest(upstream, path, Some(&descriptor.digest))
-                .await?
-            else {
+            let digest = descriptor.digest;
+            let Some(bytes) = self.manifest_from(origin, &digest).await? else {
                 continue;
             };
-            // The index is a hint: a manifest refers to the target only when its own subject says so.
-            let referrer = match Referrer::parse(&bytes) {
+            // The list is a hint: a manifest refers to the target only when its own subject says so.
+            let (kind, referrer) = match Referrer::parse(&bytes) {
                 Ok(referrer)
                     if referrer.subject.as_ref() == Some(target) && referrer.is_bundle() =>
                 {
-                    referrer
+                    (Kind::Bundle, referrer)
+                }
+                Ok(referrer)
+                    if signatures
+                        && referrer.subject.is_none()
+                        && referrer.listed_type() == SIMPLE_SIGNING =>
+                {
+                    (Kind::Signature, referrer)
                 }
                 _ => {
-                    debug!(%target, referrer = %descriptor.digest, "a referrer that is no bundle of the target is dropped");
+                    debug!(%target, referrer = %digest, "a referrer that is no bundle or signature of the target is dropped");
                     continue;
                 }
             };
             let artifact = Artifact {
                 target: target.clone(),
-                manifest: descriptor.digest,
-                kind: Kind::Bundle,
+                manifest: digest,
+                kind,
                 blobs: referrer.blobs().map(|blob| blob.digest.clone()).collect(),
             };
-            if let Some(artifact) = self
-                .keep(discovering, Origin::Upstream(upstream), &bytes, artifact)
-                .await?
-            {
+            if let Some(artifact) = self.keep(discovering, origin, &bytes, artifact).await? {
                 artifacts.push(artifact);
             }
         }
