@@ -8,20 +8,19 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use bytes::Bytes;
-use http::{Method, StatusCode};
-use http_body_util::{BodyExt as _, Limited};
+use http::StatusCode;
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
-use speculaire_registry::{Client, HEADER_TIMEOUT, Request};
-use speculaire_runtime::registries::{Credentials, Endpoint, Tls};
+use speculaire_registry::Client;
+use speculaire_runtime::registries::{Endpoint, Tls};
 use tokio::signal::unix::{SignalKind, signal};
+
+use crate::kube::{authority, endpoint, get, reason};
 
 /// Where the kubelet mounts the pod's service account token, the cluster CA and the namespace.
 const ACCOUNT: &str = "/var/run/secrets/kubernetes.io/serviceaccount";
 /// How often the API is asked.
 const POLL: Duration = Duration::from_secs(1);
-/// The largest answer read: the namespace's pods.
-const MAX_BODY: usize = 16 << 20;
 
 /// Does nothing until SIGTERM or SIGINT: as a container's PID 1, it is sent no signal it has no handler for.
 ///
@@ -128,9 +127,11 @@ impl Api {
         loop {
             let mut done = true;
             let mut failed = Vec::new();
+            // One list for every DaemonSet: it may be large.
+            let pods = self.pods().await;
             for (name, last) in names.iter().zip(&mut lines) {
                 // The API server may be away a moment: an error is waited on like a pod, and the deadline bounds both.
-                let progress = self.progress(name).await;
+                let progress = self.progress(name, &pods).await;
                 let line = match &progress {
                     Ok(progress) => format!("{name}: {progress}"),
                     Err(e) => format!("{name}: {e:#}"),
@@ -166,8 +167,8 @@ impl Api {
             tokio::time::sleep(POLL).await;
         }
     }
-    /// Where the `DaemonSet` `name` stands now.
-    async fn progress(&self, name: &str) -> anyhow::Result<Progress> {
+    /// Where the `DaemonSet` `name` stands now, among `pods`, the namespace's.
+    async fn progress(&self, name: &str, pods: &anyhow::Result<Pods>) -> anyhow::Result<Progress> {
         let namespace = &self.namespace;
         let daemonset = self
             .get(&format!(
@@ -175,12 +176,18 @@ impl Api {
             ))
             .await?;
         let daemonset = DaemonSet::parse(&daemonset)?;
-        let pods = Pods::parse(
+        let pods = pods.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
+        Ok(Progress::of(&daemonset, pods))
+    }
+
+    /// The pods of the namespace now.
+    async fn pods(&self) -> anyhow::Result<Pods> {
+        let namespace = &self.namespace;
+        Pods::parse(
             &self
                 .get(&format!("/api/v1/namespaces/{namespace}/pods"))
                 .await?,
-        )?;
-        Ok(Progress::of(&daemonset, &pods))
+        )
     }
 
     /// The body of a 200 to `GET path`.
@@ -190,65 +197,6 @@ impl Api {
             anyhow::bail!("GET {path}: {status}: {}", reason(&body));
         }
         Ok(body)
-    }
-}
-
-/// The status and the body of `GET path` on the API server at `endpoint`, both within [`HEADER_TIMEOUT`]. Nothing logs
-/// the request's headers (D37).
-pub(crate) async fn get(
-    client: &Client,
-    endpoint: &Endpoint,
-    path: &str,
-) -> anyhow::Result<(StatusCode, Bytes)> {
-    let request = Request {
-        method: Method::GET,
-        path: path.to_owned(),
-        repository: String::new(),
-        headers: Vec::new(),
-    };
-    let answer = async {
-        let response = client
-            .send(endpoint, &Credentials::Anonymous, &request)
-            .await?;
-        let body = Limited::new(response.body, MAX_BODY)
-            .collect()
-            .await
-            .map_err(|e| anyhow::anyhow!("GET {path}: {e}"))?
-            .to_bytes();
-        Ok((response.status, body))
-    };
-    // A server that sends its headers and then stalls would otherwise hold the read forever.
-    tokio::time::timeout(HEADER_TIMEOUT, answer)
-        .await
-        .map_err(|_| {
-            anyhow::anyhow!(
-                "GET {path}: no answer within {} s",
-                HEADER_TIMEOUT.as_secs()
-            )
-        })?
-}
-
-/// The start of an error's body: the API server's `Status` names the missing object or permission, and holds no secret.
-pub(crate) fn reason(body: &[u8]) -> String {
-    String::from_utf8_lossy(&body[..body.len().min(512)]).into_owned()
-}
-
-/// The authority of `host` and `port`, as the kubelet names the API server to a pod.
-pub(crate) fn authority(host: &str, port: &str) -> String {
-    if host.contains(':') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    }
-}
-
-/// The API server at `authority`, over HTTPS with `tls`. Its paths start at the root, not at the distribution API's
-/// `/v2`.
-pub(crate) fn endpoint(authority: String, tls: Tls) -> Endpoint {
-    Endpoint {
-        root: String::new(),
-        tls,
-        ..Endpoint::new(true, authority)
     }
 }
 

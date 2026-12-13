@@ -8,6 +8,7 @@ mod followed;
 pub mod gate;
 pub mod hook;
 mod identity;
+mod kube;
 mod listen;
 pub mod log;
 pub mod node;

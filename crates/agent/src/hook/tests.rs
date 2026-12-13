@@ -7,11 +7,9 @@ use axum::routing::get;
 use bytes::Bytes;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
-use speculaire_registry::Client;
 use speculaire_runtime::registries::Endpoint;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use super::{Api, DaemonSet, Pods, Progress, authority};
+use super::{Api, DaemonSet, Pods, Progress};
 
 const UID: &str = "ds-uid";
 
@@ -226,41 +224,6 @@ async fn an_unknown_daemonset_is_waited_on_with_the_server_s_reason() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("404 Not Found"), "{error}");
-}
-
-#[tokio::test]
-async fn a_server_that_stalls_mid_body_fails_the_get_at_the_timeout() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = Endpoint {
-        root: String::new(),
-        ..Endpoint::new(false, listener.local_addr().unwrap().to_string())
-    };
-    tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let mut request = [0; 1024];
-        let n = stream.read(&mut request).await.unwrap();
-        assert!(request[..n].starts_with(b"GET /stall "));
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\npart")
-            .await
-            .unwrap();
-        // The headers are sent on the real clock; from here time jumps whenever the runtime is idle.
-        tokio::time::pause();
-        std::future::pending::<()>().await;
-    });
-    let error = tokio::time::timeout(
-        Duration::from_secs(600),
-        super::get(&Client::new(), &endpoint, "/stall"),
-    )
-    .await
-    .expect("the get ends")
-    .unwrap_err();
-    assert_eq!(error.to_string(), "GET /stall: no answer within 30 s");
-}
-
-#[test]
-fn an_ipv6_api_server_is_bracketed() {
-    assert_eq!(authority("fd00::1", "443"), "[fd00::1]:443");
 }
 
 /// The API server is asked at its root over HTTPS, trusting the cluster CA alone.
