@@ -17,7 +17,13 @@ on:
 permissions: {}
 
 jobs:
+  musl:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/musl.yml
+
   prewarm:
+    needs: musl
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
@@ -39,7 +45,11 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
-      - run: just musl x86_64-unknown-linux-musl
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: speculaire-x86_64-unknown-linux-musl
+          path: target/musl/x86_64-unknown-linux-musl
+      - run: chmod +x target/musl/x86_64-unknown-linux-musl/speculaire
       # Each kind node runs systemd, kubelet and the runtime, which watch files: the defaults run out past a few nodes.
       - run: sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576
       # A sample every 5 s, `<unix time> <MiB used> <CPU idle %>`, summed up in the job summary.

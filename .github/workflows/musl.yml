@@ -1,8 +1,9 @@
 name: musl
 
-# The static-PIE binaries we ship, natively on each architecture in the build image (D13, D57, D58), for the workflows
-# that call it: `just musl` fails unless the binary is static-pie and carries its cargo-auditable list. Each is the
-# artifact `speculaire-<target>`, which drops the executable bit. release.yml builds its own, at the verified tag.
+# The static-PIE binaries we ship, natively on each architecture in the build image (D13, D57, D58), for every workflow
+# that runs one: `just musl` fails unless the binary is static-pie and carries its cargo-auditable list. Each is the
+# artifact `speculaire-<target>`, which drops the executable bit. A caller needing one target builds both, a runner job
+# rather than an input.
 on:
   workflow_call:
     inputs:
@@ -10,6 +11,10 @@ on:
         description: Run the distribution-spec conformance suite against the mirror of each binary (D85)
         type: boolean
         default: false
+      tag:
+        description: The v<version> tag to build instead of the caller's commit; the binary must print its version (D252)
+        type: string
+        default: ""
 
 # Each job grants only what it needs.
 permissions: {}
@@ -32,13 +37,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           # renovate: datasource=crate depName=just
           just-version: "1.59.0"
       - env:
           TARGET: ${{ matrix.target }}
-        run: just musl "$TARGET"
+          TAG: ${{ inputs.tag }}
+        run: |
+          just musl "$TARGET"
+          bin="target/musl/$TARGET/speculaire"
+          if [[ -n $TAG ]]; then
+            "$bin" version | grep -Fx "speculaire ${TAG#v} ${TARGET%%-*}-linux-musl"
+          fi
+          sha256sum "$bin"
       - if: inputs.conformance
         run: just conformance
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
