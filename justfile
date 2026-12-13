@@ -197,6 +197,8 @@ mutants *args:
 
 # Mutation testing of the code changed since the branch left `base` (`--in-diff`): minutes, where `just mutants`
 # takes longer. `args` as for `just mutants`: just mutants-diff origin/main --iterate
+# Two passes, with the result of one over the workspace's tests (D293): each mutant against its own package's tests,
+# then those it missed or timed out on against every package's (`--iterate`). Exit 2 is missed mutants, 3 timeouts.
 [positional-arguments]
 mutants-diff base="origin/main" *args:
     #!/usr/bin/env bash
@@ -204,7 +206,14 @@ mutants-diff base="origin/main" *args:
     shift
     mkdir -p target/mutants
     git diff "{{ base }}...HEAD" > target/mutants/branch.diff
-    {{ just_executable() }} mutants --in-diff "$(pwd)/target/mutants/branch.diff" "$@"
+    diff="$(pwd)/target/mutants/branch.diff"
+    status=0
+    {{ just_executable() }} mutants --in-diff "$diff" --test-workspace=false "$@" || status=$?
+    case $status in
+    0) ;;
+    2 | 3) {{ just_executable() }} mutants --in-diff "$diff" --iterate "$@" ;;
+    *) exit "$status" ;;
+    esac
 
 # The exclusions of .cargo/mutants.toml that match no mutant or file (D74), each listed, failing if any. Mutants are
 # listed without the configuration, with no build, and without colours, which CI's `CARGO_TERM_COLOR=always` would

@@ -373,7 +373,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - In PR #22, the upload failed with `Coverage upload failed (HTTP 404): Not Found` on `PUT /repos/spnngl/speculaire/code-coverage/report`, with Code Quality enabled and no code coverage setting in the repository's settings.
 - **Revisit when:** the upload API accepts this repository's reports: make a failed upload fail the job again, and check that a pull request lowering coverage is blocked. Or when the first pull request from a fork arrives.
 
-## D74: cargo-mutants tests the diff of each pull request, in shards, outside `required` (amends D27; amended by D125)
+## D74: cargo-mutants tests the diff of each pull request, in shards, outside `required` (amends D27; amended by D125, D293)
 
 - **Decision:**
   - `just mutants` runs cargo-mutants on a worktree of `HEAD`, with `.cargo/mutants.toml`: nextest as the test tool (D72), every feature, every package's tests for each mutant (`test_workspace`), `e2e/**` excluded. `fuzz/` is a workspace of its own, which cargo-mutants never lists, so it needs no glob (`just mutants-stale` reports one as matching no file). `just mutants-diff` limits the run to the mutants of a diff against `origin/main`; `just mutants-stale` fails on an exclusion that matches no mutant, naming it.
@@ -646,7 +646,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** `docker build` of `build/Containerfile` without `just image` still pulls its base from Docker Hub.
 - **Revisit when:** D120 is revisited.
 
-## D125: Off Linux, `just mutants` runs in the dev image and builds in the volume (amends D57, D74, D118)
+## D125: Off Linux, `just mutants` runs in the dev image and builds in the volume (amends D57, D74, D118; amended by D293)
 
 - **Decision:**
   - Off Linux, `just mutants`, and so `just mutants-diff`, runs itself through `just dev`, and says so on stderr.
@@ -1424,3 +1424,19 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Nightly:** 65 536 cases take 175 s of tests on an M-series Mac, 167 s of it the blob cache's.
 - **Cost:** seven more crates in `Cargo.lock` and three exemptions to renew. Each model is code to keep beside the code it checks. A nightly failure reproduces only once its seed is committed.
 - **Revisit when:** a candidate above gains a mutant its examples miss, or the nightly job finds nothing in six months.
+
+## D293: Mutants build with line tables, stop at the first failure, and `mutants-diff` tries each package's own tests first (amends D74, D125)
+
+- **Decision:**
+  - cargo-mutants builds with the `mutants` profile of `Cargo.toml`, `dev` with `debug = "line-tables-only"`, and passes nextest `--max-fail=1:immediate`, which kills the running tests at the first failure (`.cargo/mutants.toml`). Both hold for `just mutants`, `just mutants-diff` and CI's shards. A hang with no failure is still killed after 2 minutes and caught (D74).
+  - `just mutants-diff` runs `just mutants` twice: each mutant against its own package's tests (`--test-workspace=false`), then, with `--iterate`, those it missed or timed out on against every package's. A first pass that misses none is the only one; otherwise the second's `mutants.out` holds the result, with the first's catches in `previously_caught.txt` and its run in `mutants.out.old`.
+  - CI's shards keep one pass over every package's tests: `--iterate` drops the caught mutants before `--shard` splits the rest, so a shard's second pass would test another shard's mutants.
+- **Because:**
+  - A mutant's build rebuilds and relinks the test binaries of every package above the mutated one, and full debuginfo doubles it.
+  - After the first failure, the mutant is caught, and nextest waited for the slowest test still running: `apps/speculaire/tests/load.rs`'s, 17 s.
+  - A test of the mutant's package is also a test of the workspace, so a mutant caught in the first pass is caught by the workspace's tests, and the second pass gives every other mutant those tests, D74's reason for `test_workspace`. The result is the workspace's, at the cost of the package's tests where they suffice, which is most mutants.
+- **Measured (2026-12-13, cargo-mutants 27.1.0, nextest 0.9.152, dev image on Docker Desktop with 10 CPUs, macOS host):**
+  - **d8a13811's diff** (`crates/mirror`, `crates/registry`): 26 mutants, 12 caught, 14 unviable, 0 missed in every run. Before: 708 s, a caught mutant's build 17–25 s and tests 18–21 s, one hang 128 s. Line tables: 552 s, builds 9–13 s. First failure: 536 s, tests 3–8 s. Package's tests only: 219 s. Line tables and first failure over every package's tests, as a shard runs: 374 s. The new `mutants-diff`: 178 s, its first pass catching all (224 s on the `mutants` profile's first build).
+  - **Two passes, without the other changes:** 8ec0b08a's diff (`crates/agent`), 6 mutants, 3 caught and 3 unviable, takes 159 s before and 28 s. 12633907's (`crates/agent`, `crates/artifacts`), 17 mutants, 16 caught and 1 unviable, takes 578 s before and 140 s: the first pass, 106 s, misses `serve.rs`'s `run -> Ok(())`, which the second, 34 s, catches through `apps/speculaire`'s tests.
+- **Cost:** a mutant missed by its package's tests is built and tested twice. A test that fails by chance on a mutant still counts it caught, now without the rest of the run.
+- **Revisit when:** cargo-mutants can shard after `--iterate`, so CI's shards can take two passes too, or most local runs need the second pass.
