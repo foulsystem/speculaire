@@ -51,7 +51,7 @@ jobs:
           just-version: "1.59.0"
       # The stable of rust-toolchain.toml: listing reads `cargo metadata`.
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }}
       # `shell: bash` adds pipefail: a listing that fails stays red through `wc`, not 0 mutants.
@@ -94,7 +94,7 @@ jobs:
           just-version: "1.59.0"
       # The stable of rust-toolchain.toml: listing reads `cargo metadata`.
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }},taplo@${{ env.TAPLO_VERSION }}
       - run: just mutants-stale
@@ -134,7 +134,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target/mutants/target
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
       # The oracle the differential tests ask (D79): without it they skip, and no mutant of a port is seen. The binary is
