@@ -1155,6 +1155,13 @@ fn a_head_gives_the_size_only_for_the_content_asked_for() {
             10,
             Err(Fetched::Error),
         ),
+        // A range that ends before it starts, which RFC 9110 makes invalid, even empty at the end.
+        (
+            partial,
+            vec![("content-length", "0"), ("content-range", "bytes 5-4/5")],
+            5,
+            Err(Fetched::Error),
+        ),
         (
             partial,
             vec![("content-length", "5"), ("content-range", "bytes 5-9/*")],
