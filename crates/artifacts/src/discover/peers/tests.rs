@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 use speculaire_mirror::fetch::{Fetcher, Holder, Lookup};
 use speculaire_mirror::listed::Listed;
 use speculaire_mirror::peer::{Uploads, serve};
-use speculaire_oci::referrers::{BUNDLE, COSIGN_ATTESTATION, EMPTY, INDEX, MANIFEST};
+use speculaire_oci::referrers::{
+    BUNDLE, COSIGN_ATTESTATION, EMPTY, INDEX, MANIFEST, SIMPLE_SIGNING,
+};
 use speculaire_pki::node::Credentials;
 use speculaire_pki::testing::Cluster;
 use speculaire_runtime::content::{self, Blob};
@@ -23,7 +25,7 @@ use tokio::sync::{mpsc, watch};
 use super::super::tests::{NAME, SETTINGS, Test};
 use super::*;
 use crate::discover::{Error, Limits, Reason};
-use crate::store::Store;
+use crate::store::{Artifact, Kind, Store};
 
 /// The node that discovers.
 const NODE: &str = "node-b";
@@ -580,6 +582,25 @@ async fn peers_list_at_most_the_referrers_cap_per_target() {
 
     assert_eq!(artifacts.len(), 1);
     assert!(held.contains(&artifacts[0]));
+}
+
+#[tokio::test]
+async fn a_referrer_of_another_type_does_not_count_against_the_referrers_cap() {
+    let nodes = Nodes::new();
+    let mut local = Held::default();
+    let root = local.put(image("app"));
+    let a = nodes.store("node-a");
+    let att = referrer(&a, COSIGN_ATTESTATION, &root, b"att", &root).await;
+    let good = bundle(&a, &root, b"good").await;
+    a.record(&root, &[att, good.clone()]).await.unwrap();
+    let holder = nodes.peer("node-a", Held::default(), a).await;
+    let limits = Limits {
+        referrers: 1,
+        ..Limits::new(1024)
+    };
+    let test = nodes.limited(limits, local, everyone(&[&holder])).await;
+
+    assert_eq!(test.discover(&root).await.unwrap(), vec![good]);
 }
 
 #[tokio::test]
