@@ -18,7 +18,7 @@ use speculaire_runtime::registries::{ClientCert, Endpoint, Tls};
 use tokio::sync::watch;
 use tracing::{debug, error, info, instrument, warn};
 
-use crate::hook::{authority, endpoint, get, reason};
+use crate::kube::{authority, endpoint, get, reason};
 use crate::{config, telemetry};
 
 /// The label of the node's zone (kubernetes v1.37.3 `staging/src/k8s.io/api/core/v1/well_known_labels.go:35-37`).
