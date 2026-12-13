@@ -2,7 +2,7 @@
 
 The NRI enforcement point. Index: `docs/decisions/README.md`.
 
-## D9: Enforcement lives in an NRI external plugin (amended by D64, D163, D166, D180, D198)
+## D9: Enforcement lives in an NRI external plugin (amended by D64, D163, D166, D180, D198, D292)
 
 - **Decision:** the agent connects to `/var/run/nri/nri.sock` as an external NRI plugin. We write our own `nri` workspace crate on `ttrpc` 0.10 plus the NRI multiplexer (8-byte header: ConnID + length).
   - Each ConnID is an in-memory `tokio::io::duplex` wrapped by `ttrpc`'s `Socket::new`: ConnID 1 feeds a `Listener::new` stream, ConnID 2 feeds `Client::new`. There is no file descriptor and no `socketpair`.
@@ -497,3 +497,18 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
   - Nothing parsed a specifier or formatted a platform outside the tests: the port and its oracle cases checked code no path ran.
   - containerd only fetches the entry it picks. An index with an entry it ignores, such as one lacking a digest or an OS, made the gate's pick `None` where containerd runs an image (`index_entries_containerd_does_not_fetch_do_not_stop_a_pick` in `crates/oci/tests/oracle.rs`).
 - **Revisit when:** D81's revisit condition holds, or a caller needs to read a platform specifier.
+
+## D292: A seccomp profile pulled from a registry is relayed and not gated (amends D9)
+
+- **Decision:**
+  - **Gate (amends D9):** a seccomp profile of `seccompProfile.type: OCI` (KEP-6061) is a documented gap: the gate neither verifies nor refuses it. `docs/security.md` § Boundaries, *Seccomp profiles pulled from registries are not gated*, and `docs/support.md` § Known limits § Gate say so.
+  - **Mirror and discovery:** its manifest and blobs go through the mirror and peers as an image's, since `manifest::children` reads any manifest with a config and layers. A `GET` of its manifest by digest is a discovery root (D152), as any manifest's: discovery and verification do not skip it.
+- **Because:**
+  - The gate decides `CreateContainer` (D9). The kubelet has the runtime pull the profile at every pod sync, by `PullSecurityProfile` (cri-api v1.38.0-rc.1 `pkg/apis/runtime/v1/api.proto:252-268`). NRI's `SecurityProfile` has no OCI type and no reference (NRI main 67ec292 `pkg/api/api.proto:614-622`): containerd casts the CRI enum, so a plugin would get type 3 with no reference (main 270807c21 `internal/cri/nri/nri_api_linux.go:995-1009`), and CRI-O fills no seccomp field (release-1.38 `internal/nri/container_linux.go:9-22`). The gate cannot verify what it cannot name.
+  - A chart admission rule refusing `type: OCI` would repeat Pod Security: `baseline` and `restricted` refuse it (kubernetes v1.38.0-rc.1 `staging/src/k8s.io/pod-security-admission/policy/check_seccompProfile_baseline.go:45`, `check_seccompProfile_restricted.go:39`). At `privileged`, a pod may run `Unconfined` already.
+  - A profile only narrows: the runtime applies it intersected with its base, `RuntimeDefault` or `Localhost`, never `Unconfined` (cri-api `api.proto:604-611`). The pod pins it by digest, and CRI-O checks it against `policy.json` (release-1.38 `internal/securityprofile/store.go:438-472`).
+  - Skipping a profile's manifest in discovery would need a media-type rule to save one lookup, and a verdict no gate asks for harms nothing.
+  - `SecurityProfileOCI` is Alpha and off in Kubernetes 1.38 (`pkg/features/kube_features.go:2138-2140`), and containerd's support is a draft (containerd/containerd#14517).
+- **Measured:** `a_seccomp_profile_is_relayed_kept_and_served_to_a_peer_as_an_image_is` in `crates/mirror/src/relay/tests.rs`: the relay serves and keeps a profile built as CRI-O's tests build one, and a second node takes its manifest from its registry and its blobs from the first node's peer API.
+- **Cost:** a profile from a registry runs ungated where Pod Security's level is `privileged`. `docs/support.md` § Known limits lists it.
+- **Revisit when:** `SecurityProfileOCI` reaches Beta, or NRI's `SecurityProfile` carries the OCI type and its reference, as an issue on containerd/nri asks.

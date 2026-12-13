@@ -61,6 +61,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **At agent start,** fetches and new images wait up to 5 s for the running containers' images to be asked. A container started and stopped between two NRI connections of the agent is never seen; the warning goes to the journal only (D175).
 - **A rebooted worker** under `required_plugins` starts its other pods about 10 s after the agent, at the kubelet's first back-off (D209).
 - **A node that pulls without a 1 s pause** for a long time discovers the images already on it only afterwards; the gate still asks for each image it waits on (D240).
+- **Seccomp profiles from registries** (KEP-6061, Alpha in Kubernetes 1.38) run ungated where Pod Security's level is `privileged`, its default: NRI carries no reference to them, and the `baseline` level refuses them (D292).
 
 ### Registries and peers
 

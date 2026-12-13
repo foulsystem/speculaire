@@ -1,6 +1,7 @@
 //! Referrers listed by real peer APIs over mutual TLS.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use speculaire_oci::referrers::{BUNDLE, EMPTY, MANIFEST};
@@ -78,7 +79,13 @@ async fn serving(nodes: &mut Nodes, node: &str, manifests: Vec<Bytes>) -> Holder
         target: target(),
     };
     nodes
-        .serving(node, Held(HashMap::new()), Listed::of(Vec::new()), about, 4)
+        .serving(
+            node,
+            Arc::new(Held(HashMap::new())),
+            Listed::of(Vec::new()),
+            about,
+            4,
+        )
         .await
         .0
 }
