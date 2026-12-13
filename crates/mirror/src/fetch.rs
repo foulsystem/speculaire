@@ -655,6 +655,7 @@ pub fn read_head(status: StatusCode, headers: &HeaderMap, offset: u64) -> Result
             match (first, last, size, length?) {
                 (Some(first), Some(last), Some(size), length)
                     if first == offset
+                        && first <= last
                         && last.checked_add(1) == Some(size)
                         && size.checked_sub(first) == Some(length) =>
                 {
