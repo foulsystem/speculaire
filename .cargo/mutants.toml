@@ -5,8 +5,13 @@
 all_features = true
 # nextest, as `just check` (D72): a test that hangs on a mutant is killed after 2 minutes and counts as caught.
 test_tool = "nextest"
+# The first failing test catches the mutant, so the running ones are killed rather than waited for (D293).
+additional_cargo_test_args = ["--max-fail=1:immediate"]
+# `[profile.mutants]` of Cargo.toml: line tables only (D293).
+profile = "mutants"
 # Every package's tests run for each mutant: `apps/speculaire/tests/agent.rs` starts the binary and is what sees
-# `crates/agent/src/serve.rs` and `systemd.rs`, which that package's own tests never reach (D74).
+# `crates/agent/src/serve.rs` and `systemd.rs`, which that package's own tests never reach (D74). `just mutants-diff`
+# tries the package's own first, then every package's on what they miss (D293).
 test_workspace = true
 # Mutants no test can observe. Matched by file, change and function, never by line, so an edit elsewhere keeps them
 # matching; a function made generic matches with or without its parameters. `just mutants-stale` lists the patterns

@@ -229,3 +229,8 @@ unwrap_used = "warn"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# cargo-mutants' builds (`.cargo/mutants.toml`): line tables only, which halve the build of a mutant (D293).
+[profile.mutants]
+inherits = "dev"
+debug = "line-tables-only"
