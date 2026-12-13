@@ -44,42 +44,15 @@ jobs:
           git -c gpg.ssh.allowedSignersFile="$RUNNER_TEMP/allowed_signers" tag -v "$TAG"
           git merge-base --is-ancestor "$TAG^{commit}" origin/main
 
-  # `just musl` at the tag on each architecture's runner, as in ci.yml (D58); the binary must be the tag's version.
+  # Once the tag verifies, `just musl` at the tag on each architecture's runner (musl.yml, D58); the binary must print
+  # the tag's version. musl.yml is read at this file's commit.
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-26.04
-            target: x86_64-unknown-linux-musl
-          - os: ubuntu-26.04-arm
-            target: aarch64-unknown-linux-musl
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    needs: signature
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: refs/tags/${{ env.TAG }}
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
-      - env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          just musl "$TARGET"
-          bin="target/musl/$TARGET/speculaire"
-          "$bin" version | grep -Fx "speculaire ${TAG#v} ${TARGET%%-*}-linux-musl"
-          sha256sum "$bin"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: speculaire-${{ matrix.target }}
-          path: target/musl/${{ matrix.target }}/speculaire
-          if-no-files-found: error
-          retention-days: 7
+    uses: ./.github/workflows/musl.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
 
   # On a tag push only: the assets, their provenance and the draft release, which the maintainer publishes with its
   # notes.

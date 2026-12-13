@@ -15,8 +15,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  musl:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/musl.yml
+
   e2e:
     name: e2e (${{ matrix.runtime }} main)
+    needs: musl
     strategy:
       fail-fast: false
       matrix:
@@ -44,7 +50,12 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
-      - run: just musl x86_64-unknown-linux-musl
+      # After rust-cache: restoring a cache replaces target/.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: speculaire-x86_64-unknown-linux-musl
+          path: target/musl/x86_64-unknown-linux-musl
+      - run: chmod +x target/musl/x86_64-unknown-linux-musl/speculaire
       # The commit under test: containerd's main builds from source, CRI-O's last bundle of main is downloaded.
       - id: main
         run: |

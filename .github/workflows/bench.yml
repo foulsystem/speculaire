@@ -17,21 +17,24 @@ on:
 permissions: {}
 
 jobs:
+  musl:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/musl.yml
+
   bench:
+    needs: musl
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-26.04
-            target: x86_64-unknown-linux-musl
-          - os: ubuntu-26.04-arm
-            target: aarch64-unknown-linux-musl
-    runs-on: ${{ matrix.os }}
-    # About 15 minutes of build and cluster, then 4.5 per round.
+        arch: [x86_64, aarch64]
+    runs-on: ubuntu-26.04${{ matrix.arch == 'aarch64' && '-arm' || '' }}
+    # About 3 minutes of cluster, then 5 per round.
     timeout-minutes: 90
     permissions:
       contents: read
     env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
       # protoc: `just e2e-up` and the bench's `histogram` build the e2e crate, whose fixtures' runtime client compiles
       # its .proto at build time (D141).
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
@@ -47,12 +50,14 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
-      - env:
-          TARGET: ${{ matrix.target }}
-        run: just musl "$TARGET"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: speculaire-${{ env.TARGET }}
+          path: target/musl/${{ env.TARGET }}
+      - run: chmod +x "target/musl/$TARGET/speculaire"
       # The bench images are amd64 only: the arm64 nodes run them through QEMU. binfmt through Docker Hub's mirrors
       # (D122).
-      - if: matrix.target == 'aarch64-unknown-linux-musl'
+      - if: matrix.arch == 'aarch64'
         run: >-
           docker run --rm --privileged
           "$(just hub-pull docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0)"
@@ -67,5 +72,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bench-${{ matrix.target }}
+          name: bench-${{ env.TARGET }}
           path: target/bench
