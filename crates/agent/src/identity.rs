@@ -135,7 +135,7 @@ pub(crate) mod tests {
     use std::os::unix::fs::symlink;
 
     use speculaire_pki::node::node_subject;
-    use speculaire_pki::testing::{Cluster, handshake};
+    use speculaire_pki::testing::{Cluster, handshake, kubelet};
 
     use super::*;
 
@@ -212,7 +212,11 @@ pub(crate) mod tests {
         let first = files.rotate(&files.cluster.kubelet("a"));
         let mut identity = files.identity();
         assert_eq!(files.presented(&identity), der(&first));
-        let second = files.rotate(&files.cluster.kubelet("a"));
+        // kubelet's next key is of `clientCertificateKeyAlgorithm`, set since the last one.
+        let second = files
+            .cluster
+            .issue_with(&kubelet("a"), &rcgen::PKCS_ML_DSA_65);
+        let second = files.rotate(&second);
         // kubelet deletes the older files.
         fs::remove_file(files.dir.path().join("kubelet-client-1.pem")).unwrap();
         assert!(identity.certificate.watch.changed().is_some());

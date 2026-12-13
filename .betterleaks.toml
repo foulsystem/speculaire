@@ -12,3 +12,7 @@ paths = ["""crates/registry-config/tests/data/test-key\\.pem"""]
 [[allowlists]]
 description = "The mirror's keys a release's `configure` made in a container for `just node-fixtures`. They protect nothing."
 paths = ["""fixtures/node/.+/(server\\.key|client\\.pem|client\\.key)"""]
+
+[[allowlists]]
+description = "kubelet's ML-DSA-65 pair, which `crates/pki/tests/fixtures/kubelet.go` made with Go for the tests. It protects nothing."
+paths = ["""crates/pki/tests/fixtures/kubelet-client\\.pem"""]

@@ -80,6 +80,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 
 - **kubeadm layouts only;** P2P stays off until the kubelet client certificate exists (D16).
 - **A kubelet certificate rotation** reaches new handshakes up to one `config.poll_interval` late. A node of another kubeadm cluster fails with `BadSignature`, since kubeadm names every cluster CA `kubernetes` (D95).
+- **An ML-DSA kubelet key** (`clientCertificateKeyAlgorithm`) makes each handshake between nodes about 10 KB larger and 0.1 ms longer with ML-DSA-65 (D291).
 - **Registry config:** a change more than four directories below a watched root is read on SIGHUP only (D91). Two writes to one file within a tick of the kernel's coarse clock look like one: the second is read at the next change or on SIGHUP (D93, D96). A credential file that does not parse hides the logins of the files after it (D92).
 - **`zone = "auto"`:** an agent whose `Node` has no zone label asks the API server for it once a minute (D223).
 - **Reflector memory:** at 10,000 agents a reflector needs a memory limit above 384 MiB (D206).

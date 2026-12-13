@@ -152,6 +152,26 @@ async fn the_node_reads_its_own_node_with_the_kubelet_certificate_trusting_the_c
 }
 
 #[tokio::test]
+async fn an_ml_dsa_kubelet_certificate_reads_the_node_over_tls_1_3() {
+    let mut files = Files::new();
+    let pem = files.cluster.issue_with(
+        &speculaire_pki::testing::kubelet("a"),
+        &rcgen::PKCS_ML_DSA_65,
+    );
+    files.rotate(&pem);
+    // The API server offers TLS 1.2 and 1.3, as Go's defaults do; ML-DSA is defined for TLS 1.3 only.
+    let (authority, seen) = server(
+        &files.cluster,
+        &files.cluster,
+        vec![(200, node(&json!({LABEL: "z"})))],
+    )
+    .await;
+    let reading = api(&files, authority).read("a").await;
+    assert!(matches!(reading, Reading::Found(_)), "{reading:?}");
+    assert_eq!(seen.lock().unwrap()[0].client, der(&pem));
+}
+
+#[tokio::test]
 async fn after_kubelet_rotates_its_certificate_the_next_read_presents_the_new_one() {
     let mut files = Files::new();
     let first = files.cluster.kubelet("a");

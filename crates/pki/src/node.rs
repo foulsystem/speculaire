@@ -529,7 +529,10 @@ impl ClientCertVerifier for Verifier {
 mod tests {
     use std::fs;
 
-    use rcgen::{CertificateParams, DnType, DnValue, ExtendedKeyUsagePurpose};
+    use rcgen::{
+        CertificateParams, DnType, DnValue, ExtendedKeyUsagePurpose, PKCS_ECDSA_P256_SHA256,
+        PKCS_ML_DSA_44, PKCS_ML_DSA_65, PKCS_ML_DSA_87, SignatureAlgorithm,
+    };
     use time::OffsetDateTime;
 
     use super::*;
@@ -567,6 +570,14 @@ mod tests {
             self.credentials.load_identity(&self.certificate())
         }
     }
+
+    /// kubelet's default key and its ML-DSA keys (`clientCertificateKeyAlgorithm`), which need TLS 1.3, as links have.
+    const KEYS: [&SignatureAlgorithm; 4] = [
+        &PKCS_ECDSA_P256_SHA256,
+        &PKCS_ML_DSA_44,
+        &PKCS_ML_DSA_65,
+        &PKCS_ML_DSA_87,
+    ];
 
     /// Where the private key starts in a PEM file of [`Cluster::issue`].
     fn key_at(pem: &str) -> usize {
@@ -788,6 +799,68 @@ mod tests {
     }
 
     #[test]
+    fn nodes_of_every_key_link_with_each_other_both_ways_under_a_p256_or_an_ml_dsa_ca() {
+        // kubeadm's `encryptionAlgorithm` makes an ML-DSA-65 CA.
+        for ca in [&PKCS_ECDSA_P256_SHA256, &PKCS_ML_DSA_65] {
+            let cluster = Cluster::with_algorithm("kubernetes", ca);
+            for (server, client) in KEYS.iter().flat_map(|a| KEYS.iter().map(move |b| (a, b))) {
+                let (a, b) = (
+                    cluster.issue_with(&kubelet("a"), server),
+                    cluster.issue_with(&kubelet("b"), client),
+                );
+                let (a_node, b_node) = (Node::new(&cluster, &a), Node::new(&cluster, &b));
+                let case = format!("CA {ca:?}, server {server:?}, client {client:?}");
+                let seen = handshake(a_node.credentials.server(), b_node.credentials.client("a"))
+                    .unwrap_or_else(|err| panic!("{case}: {err}"));
+                assert_eq!((seen.server, seen.client), (der(&a), der(&b)), "{case}");
+                handshake(a_node.credentials.server(), b_node.credentials.client_any())
+                    .unwrap_or_else(|err| panic!("{case}, any node: {err}"));
+            }
+        }
+    }
+
+    #[test]
+    fn an_ml_dsa_node_of_another_cluster_is_refused_on_both_sides() {
+        let cluster = Cluster::with_algorithm("kubernetes", &PKCS_ML_DSA_65);
+        let node = Node::new(
+            &cluster,
+            &cluster.issue_with(&kubelet("a"), &PKCS_ML_DSA_65),
+        );
+        let other = Cluster::with_algorithm("other", &PKCS_ML_DSA_65);
+        let other = other.issue_with(&kubelet("b"), &PKCS_ML_DSA_65);
+        for verdict in verdicts(&node.credentials, &other, "b") {
+            assert_eq!(verdict, Err(CertificateError::UnknownIssuer.into()));
+        }
+        // The issuer is found by name: its ML-DSA signature is checked, and fails.
+        let other = Cluster::with_algorithm("kubernetes", &PKCS_ML_DSA_65);
+        let other = other.issue_with(&kubelet("b"), &PKCS_ML_DSA_65);
+        for verdict in verdicts(&node.credentials, &other, "b") {
+            assert_eq!(verdict, Err(CertificateError::BadSignature.into()));
+        }
+    }
+
+    /// kubelet's own ML-DSA-65 pair, from Go 1.27's `crypto/x509`, under an RSA-2048 CA, kubeadm's default. Made by
+    /// `crates/pki/tests/fixtures/kubelet.go`, in that directory:
+    ///
+    /// ```sh
+    /// docker run --rm -v "$PWD:/w" -w /w "$(just hub-pull docker.io/library/golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1)" go run kubelet.go
+    /// ```
+    #[test]
+    fn a_kubelet_ml_dsa_pair_written_by_go_is_a_node_identity() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let credentials = Arc::new(Credentials::default());
+        let identity = credentials
+            .load_identity(&fixtures.join("kubelet-client.pem"))
+            .unwrap();
+        assert_eq!(identity.node(), "a");
+        credentials
+            .load_authority(&fixtures.join("ca.crt"))
+            .unwrap();
+        // The node links with itself: each side signs with Go's key and checks Go's certificate.
+        handshake(credentials.server(), credentials.client("a")).unwrap();
+    }
+
+    #[test]
     fn a_client_of_any_node_accepts_every_node_of_the_cluster_and_no_stranger() {
         let cluster = Cluster::new("kubernetes");
         let a = Node::new(&cluster, &cluster.kubelet("a"));
@@ -968,7 +1041,14 @@ mod tests {
         let a = Node::new(&cluster, &cluster.kubelet("a"));
         let verifier = a.credentials.verifier(None);
         let schemes = ServerCertVerifier::supported_verify_schemes(&verifier);
-        assert!(schemes.contains(&SignatureScheme::ECDSA_NISTP256_SHA256));
+        for scheme in [
+            SignatureScheme::ECDSA_NISTP256_SHA256,
+            SignatureScheme::ML_DSA_44,
+            SignatureScheme::ML_DSA_65,
+            SignatureScheme::ML_DSA_87,
+        ] {
+            assert!(schemes.contains(&scheme), "{scheme:?}");
+        }
         assert_eq!(
             schemes,
             ClientCertVerifier::supported_verify_schemes(&verifier)
