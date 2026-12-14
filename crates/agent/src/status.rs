@@ -3,17 +3,33 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use metrics_exporter_prometheus::PrometheusHandle;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tower::ServiceExt as _;
+use tracing::{debug, warn};
 
 use crate::config::Debugging;
 use crate::profile;
 use crate::telemetry::Sampled;
+
+/// How long a client may take to send a request's head, from its connection or the end of its previous request (D307).
+const HEAD_TIME: Duration = Duration::from_secs(10);
+
+/// The connections served at once, as probes and scrapers are few: the next waits in the kernel's backlog until one
+/// closes (D307).
+const CONNECTIONS: usize = 64;
 
 /// The content type of the protobuf exposition, as the exporter's own listener sends it
 /// (`metrics-exporter-prometheus` 0.18.3 `src/protobuf.rs:18-19`).
@@ -92,7 +108,64 @@ impl Status {
     }
 }
 
-/// The routes, served by `axum::serve`.
+/// Serves `router` on `listener` until `stop` completes, then until each connection open then has answered its request
+/// in flight. A client that sends no request's head within `HEAD_TIME` is closed, and `CONNECTIONS` are served at once
+/// (D307): `axum::serve` sets neither (axum 0.8.9 `src/serve/mod.rs:391`).
+pub async fn serve(listener: TcpListener, router: Router, stop: impl Future<Output = ()>) {
+    let connections = Arc::new(Semaphore::new(CONNECTIONS));
+    // Each connection holds a receiver: the send tells them all to close, and `closed` waits until they have.
+    let (closing, _) = watch::channel(());
+    tokio::pin!(stop);
+    loop {
+        tokio::select! {
+            () = &mut stop => break,
+            // `None` only once closed, which it never is.
+            (permit, accepted) = async {
+                (Arc::clone(&connections).acquire_owned().await.ok(), listener.accept().await)
+            } => match accepted {
+                Ok((stream, _)) => {
+                    tokio::spawn(connection(stream, router.clone(), permit, closing.subscribe()));
+                }
+                // A connection reset before it was accepted, or no file descriptor left: log and go on.
+                Err(err) => {
+                    warn!(error = %err, "could not accept a status connection");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            },
+        }
+    }
+    closing.send_replace(());
+    closing.closed().await;
+}
+
+/// Serves one connection until it ends, or until `closing` changes: then a request in flight is answered, and the
+/// connection closes.
+async fn connection(
+    stream: TcpStream,
+    router: Router,
+    _permit: Option<OwnedSemaphorePermit>,
+    mut closing: watch::Receiver<()>,
+) {
+    let service =
+        service_fn(move |request: hyper::Request<Incoming>| router.clone().oneshot(request));
+    let connection = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEAD_TIME)
+        .serve_connection(TokioIo::new(stream), service);
+    tokio::pin!(connection);
+    let served = tokio::select! {
+        served = connection.as_mut() => served,
+        _ = closing.changed() => {
+            connection.as_mut().graceful_shutdown();
+            connection.await
+        }
+    };
+    if let Err(err) = served {
+        debug!(error = %err, "a status connection ended with an error");
+    }
+}
+
+/// The routes, served by [`serve`].
 pub fn router(status: Arc<Status>) -> Router {
     Router::new()
         .route("/livez", get(|| async { StatusCode::OK }))
@@ -168,9 +241,11 @@ mod tests {
     use axum::body::Body;
     use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
     use metrics_exporter_prometheus::PrometheusBuilder;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::{TcpListener, TcpStream};
     use tower::ServiceExt as _;
 
-    use super::{Status, router, wants_protobuf};
+    use super::{CONNECTIONS, HEAD_TIME, Status, router, serve, wants_protobuf};
 
     async fn get(status: &Arc<Status>, path: &str) -> StatusCode {
         let request = Request::get(path).body(Body::empty()).unwrap();
@@ -271,5 +346,50 @@ mod tests {
             get(&status, "/readyz").await,
             StatusCode::SERVICE_UNAVAILABLE
         );
+    }
+
+    /// A new connection to `address` that has sent `request`.
+    async fn send(address: std::net::SocketAddr, request: &[u8]) -> TcpStream {
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream.write_all(request).await.unwrap();
+        stream
+    }
+
+    /// What the listener answered on `stream`, to its end.
+    async fn answer(mut stream: TcpStream) -> String {
+        let mut answer = Vec::new();
+        // A connection the listener closes may end in a reset rather than an EOF.
+        let _ = stream.read_to_end(&mut answer).await;
+        String::from_utf8_lossy(&answer).into_owned()
+    }
+
+    /// Clients that hold every connection with half a request are closed after `HEAD_TIME`, and the next client waits
+    /// for them to close, then gets its answer (D307).
+    #[tokio::test(start_paused = true)]
+    async fn half_requests_are_closed_and_hold_the_next_client_until_then() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(serve(listener, router(status(false)), async {
+            let _ = stopped.await;
+        }));
+        let start = tokio::time::Instant::now();
+        let mut halves = Vec::new();
+        for _ in 0..CONNECTIONS {
+            halves.push(send(address, b"GET /livez HTTP/1.1\r\n").await);
+        }
+        let full = send(
+            address,
+            b"GET /livez HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        let full = answer(full).await;
+        assert!(full.starts_with("HTTP/1.1 200"), "{full:?}");
+        assert!(start.elapsed() >= HEAD_TIME, "{:?}", start.elapsed());
+        for half in halves {
+            assert!(!answer(half).await.contains("200"));
+        }
+        stop.send(()).unwrap();
+        server.await.unwrap();
     }
 }

@@ -883,3 +883,22 @@ async fn once_stopped_every_request_is_a_404_and_the_mirror_ends_after_the_body_
         .unwrap();
     assert!(TcpStream::connect(server.address).await.is_err());
 }
+
+/// A connection waits to be accepted while every handshake is taken, and is accepted as soon as one ends (D307).
+#[tokio::test]
+async fn a_connection_waits_for_a_free_handshake() {
+    let listener = TcpListener::bind((IP, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let handshakes = Arc::new(Semaphore::new(1));
+    let _first = TcpStream::connect(address).await.unwrap();
+    let _second = TcpStream::connect(address).await.unwrap();
+    let (held, accepted) = next_connection(&listener, &handshakes).await;
+    accepted.unwrap();
+    let waiting = next_connection(&listener, &handshakes);
+    tokio::pin!(waiting);
+    let pending = tokio::time::timeout(std::time::Duration::from_millis(100), waiting.as_mut());
+    assert!(pending.await.is_err(), "accepted past the cap");
+    drop(held);
+    let (_, accepted) = waiting.await;
+    accepted.unwrap();
+}

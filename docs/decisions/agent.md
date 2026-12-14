@@ -76,7 +76,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - 10 s finishes a 1 GB blob at 1 Gb/s; a bigger transfer resumes elsewhere.
 - **Revisit when:** —
 
-## D42: `/metrics`, `/readyz` and `/livez` listen on `metrics.address`, plain HTTP (amended by D45, D237)
+## D42: `/metrics`, `/readyz` and `/livez` listen on `metrics.address`, plain HTTP (amended by D45, D237, D307)
 
 - **Decision:** one HTTP listener serves `/metrics`, `/readyz` and `/livez` on `metrics.address`, port 7482 (default address: D45). It is plain HTTP without authentication, and a restart key (D47).
 - **Because:**
@@ -609,3 +609,16 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - A warning, not a failure: a user may pin by tag on purpose, as with a registry of their own that does not move tags, and a failure would break their next upgrade.
 - **Cost:** a user who ignores the notes still runs an unpinned tag.
 - **Revisit when:** Helm can refuse a value combination without breaking existing releases, or the chart's values become breaking anyway.
+
+## D307: Unauthenticated clients are bounded: the status listener times request heads and serves 64 connections, and TLS listeners run 1024 handshakes at once (amends D42, D97)
+
+- **Decision:**
+  - **Status listener:** `metrics.address` is served by hyper with a timer, not `axum::serve`: a connection that sends no request's head within 10 s, from its start or from its previous request's end, is closed, and 64 connections are served at once (`speculaire_agent::status::serve`).
+  - **TLS listeners:** the peer API, the mirror and a reflector run at most 1024 handshakes at once (`speculaire_mirror::serve::HANDSHAKES`, the reflector's `Limits::handshakes`); their 10 s and 5 s handshake limits stand.
+  - **Past a cap,** the listener accepts nothing until a slot frees: the next connection waits in the kernel's backlog, and none is refused or reset. A reflector still sheds no load (D275).
+- **Because:**
+  - `axum::serve` builds hyper without a timer, so hyper's header read timeout never fires (axum 0.8.9 `src/serve/mod.rs:391`): a connection that sent half a request was answered 40 s later, and idle connections held a file descriptor each until `LimitNOFILE`, after which the agent could open no blob, store or runtime connection (security review, M3).
+  - A connection that never finishes its handshake held a task and about 14 KB for 10 s on the peer API and 5 s on a reflector, without a cap: 4000 such connections took 55 MB (security review, L1).
+  - Waiting rather than refusing keeps a burst of agents, such as a reflector's restart, from being turned away, and costs no file descriptor until accepted. Probes and scrapers are few, and Prometheus scrapes every 15 s or more: 64 connections is ample.
+- **Cost:** a client that holds every slot delays new connections, the kubelet's probes on the status listener included, by up to 10 s per round; it no longer exhausts the agent.
+- **Revisit when:** a cluster's agents need more than 1024 handshakes in flight on one reflector, or the probes time out behind held connections.

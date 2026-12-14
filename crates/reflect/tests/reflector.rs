@@ -705,6 +705,25 @@ async fn a_handshake_that_never_ends_delays_no_other_and_times_out() {
     assert!(matches!(closed, Ok(Ok(0) | Err(_))), "{closed:?}");
 }
 
+/// Past `limits.handshakes`, a connection waits until a handshake ends, here the silent one's at its timeout (D307).
+#[tokio::test]
+async fn a_connection_past_the_handshakes_in_flight_waits_for_one_to_end() {
+    let mut settings = settings();
+    settings.limits.handshake = Duration::from_secs(1);
+    settings.limits.handshakes = 1;
+    let test = Test::start(settings).await;
+    let start = Instant::now();
+    let _silent = TcpStream::connect(test.reflector.address()).await.unwrap();
+    // Accepted once the silent one is, so that it waits behind it.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    test.connection("a").await.members().await.unwrap();
+    assert!(
+        start.elapsed() >= Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_connection_silent_for_forty_seconds_is_closed() {
     let test = Test::start(settings()).await;

@@ -2689,6 +2689,8 @@ dependencies = [
  "flate2",
  "http",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "jiff",
  "metrics",
  "metrics-exporter-prometheus",

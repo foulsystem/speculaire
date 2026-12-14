@@ -188,14 +188,14 @@ async fn serve(
         .local_addr()
         .context("reading the status listener's address")?;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(
-        axum::serve(listener, status::router(Arc::clone(&status)))
-            .with_graceful_shutdown(async {
-                // An error means the sender is gone, which also means stop.
-                let _ = stopped.await;
-            })
-            .into_future(),
-    );
+    let server = tokio::spawn(status::serve(
+        listener,
+        status::router(Arc::clone(&status)),
+        async {
+            // An error means the sender is gone, which also means stop.
+            let _ = stopped.await;
+        },
+    ));
     tokio::spawn(async move {
         let mut upkeep = tokio::time::interval(telemetry::UPKEEP_PERIOD);
         loop {
@@ -358,10 +358,7 @@ async fn serve(
     gate.stop().await;
     // An error means the server already ended; its result says why.
     let _ = stop.send(());
-    server
-        .await
-        .context("the status listener panicked")?
-        .context("serving the status listener")
+    server.await.context("the status listener panicked")
 }
 
 /// D39, steps 2 to 4: the peer API answers 503 and the mirror 404 from now on, and both drain; a stopping reflector
