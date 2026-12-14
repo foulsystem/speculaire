@@ -880,6 +880,43 @@ async fn the_root_the_namespace_and_the_headers_of_an_endpoint_shape_the_request
     assert!(matches!(err, Error::Request { .. }), "{err}");
 }
 
+/// A registry over HTTPS whose realm is plain HTTP gets a token asked anonymously: the login is never sent in clear
+/// (D309).
+#[tokio::test]
+async fn a_realm_in_clear_of_an_https_registry_gets_no_login() {
+    let realm = serve(
+        None,
+        Box::new(|_| respond(200, &[], r#"{"token":"anon","expires_in":300}"#)),
+    )
+    .await;
+    let realm_url = format!("http://{}/token", realm.authority());
+    let pki = pki(false, &[&rustls::version::TLS13]);
+    let fake = serve(
+        Some(Arc::clone(&pki.server)),
+        Box::new(move |seen| {
+            if seen.authorization.as_deref() == Some("Bearer anon") {
+                return respond(200, &[], "manifest");
+            }
+            let challenge = format!(r#"Bearer realm="{realm_url}",service="registry.test""#);
+            respond(401, &[(WWW_AUTHENTICATE.as_str(), &challenge)], "")
+        }),
+    )
+    .await;
+    let endpoint = tls_endpoint(
+        &fake,
+        Tls {
+            roots: vec![pki.ca_pem.clone().into()],
+            ..Tls::default()
+        },
+    );
+    let response = Client::new()
+        .send(&endpoint, &alice(), &get("/app/web/manifests/1", "app/web"))
+        .await
+        .unwrap();
+    assert_eq!(text(response).await, "manifest");
+    assert_eq!(realm.last().authorization, None, "the login went in clear");
+}
+
 fn tls_endpoint(fake: &Fake, tls: Tls) -> Endpoint {
     Endpoint {
         tls,

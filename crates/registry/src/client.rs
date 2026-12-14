@@ -222,6 +222,13 @@ impl Client {
         if scheme != "https" && scheme != "http" {
             return Err(failed(format!("the realm has the scheme {scheme}")));
         }
+        // A login goes to a realm in clear only for an endpoint in clear (D309).
+        let anonymous = Credentials::Anonymous;
+        let credentials = if endpoint.https && scheme == "http" {
+            &anonymous
+        } else {
+            credentials
+        };
         let service = challenge.param("service").unwrap_or_default();
         let scope = challenge.param("scope").unwrap_or(&key.scope);
         let query = token::query(service, scope);
@@ -409,9 +416,10 @@ async fn follow(
     .await
 }
 
-/// One request, and the redirects it gets. The `Authorization` goes to the endpoint's own authority only. A `301`,
-/// `302` or `303` to a request other than `GET` or `HEAD` is followed as a `GET` without its body and headers, as Go's
-/// client does (go1.27.4 `src/net/http/client.go:514-527,830-835`), so a token endpoint's form goes nowhere else.
+/// One request, and the redirects it gets. The `Authorization` goes to the endpoint's own host only, as [`owned`] says.
+/// A `301`, `302` or `303` to a request other than `GET` or `HEAD` is followed as a `GET` without its body and headers,
+/// as Go's client does (go1.27.4 `src/net/http/client.go:514-527,830-835`), so a token endpoint's form goes nowhere
+/// else.
 async fn follow_uri(
     client: &HyperClient,
     endpoint: &Endpoint,
@@ -434,9 +442,7 @@ async fn follow_uri(
         for (name, value) in headers {
             builder = builder.header(name, value);
         }
-        let own =
-            uri.authority().map(http::uri::Authority::as_str) == Some(endpoint.authority.as_str());
-        if own {
+        if owned(endpoint, &uri) {
             if let Some(authorization) = authorization {
                 builder = builder.header(AUTHORIZATION, authorization);
             }
@@ -496,6 +502,14 @@ fn chain(error: &dyn std::error::Error) -> String {
     text
 }
 
+/// Whether `uri` is the endpoint's own, to which its `Authorization` and headers go: its authority, and plain HTTP
+/// only when the endpoint is, so that a redirect from HTTPS to HTTP sends them nowhere in clear (D309).
+fn owned(endpoint: &Endpoint, uri: &Uri) -> bool {
+    let https = uri.scheme() == Some(&http::uri::Scheme::HTTPS);
+    uri.authority().map(http::uri::Authority::as_str) == Some(endpoint.authority.as_str())
+        && (https || !endpoint.https)
+}
+
 /// The URL a `Location` names, from the URL that was asked: absolute, or a path on the same host.
 fn resolve(base: &Uri, location: &str) -> Option<Uri> {
     let target: Uri = location.parse().ok()?;
@@ -550,6 +564,19 @@ mod tests {
         );
         assert!(resolve(&base, "relative/path").is_none());
         assert!(resolve(&base, "http://[bad").is_none());
+    }
+
+    #[test]
+    fn the_endpoints_own_host_is_its_authority_never_downgraded_to_plain_http() {
+        let uri = |s: &str| s.parse::<Uri>().unwrap();
+        let https = Endpoint::new(true, "registry.example");
+        assert!(owned(&https, &uri("https://registry.example/v2/x")));
+        assert!(!owned(&https, &uri("http://registry.example/v2/x")));
+        assert!(!owned(&https, &uri("https://cdn.example/v2/x")));
+        assert!(!owned(&https, &uri("https://registry.example:5000/v2/x")));
+        let http = Endpoint::new(false, "registry.example");
+        assert!(owned(&http, &uri("http://registry.example/v2/x")));
+        assert!(owned(&http, &uri("https://registry.example/v2/x")));
     }
 
     #[test]
