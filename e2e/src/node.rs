@@ -28,7 +28,7 @@ pub const POLICY: &str = "/etc/speculaire/policy.yaml";
 pub const TRUSTED_ROOT: &str = "/etc/speculaire/trusted_root.json";
 /// The image of the latest release, whose agent [`Cluster::previous`] runs; Renovate moves it once spnngl/images has
 /// pushed the release's image (D197, D228, D239, D256).
-pub const PREVIOUS: &str = "ghcr.io/spnngl/images/speculaire:0.2.1@sha256:c4572b135633f9314d2e99d7e81b89e4c3c44c751f6b71abed2f7e7ad0aa06b9";
+pub const PREVIOUS: &str = "ghcr.io/spnngl/images/speculaire:0.2.1@sha256:0021ff19adcf753e335cde7cfbd1571a8cb69116f43eed2b4bbedc0d1ca62a9e";
 /// The table [`Cluster::previous`] adds to the node's config: no release knows it, so [`PREVIOUS`]'s agent warns about
 /// it and runs on the rest, as with a setting newer than itself (D241).
 pub const NEWER_TABLE: &str = "e2e_newer";
