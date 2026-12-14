@@ -1,6 +1,6 @@
 # Policy
 
-The policy file says which signers each image needs before the gate lets a container of it start. Its path is [`verify.policy`](../packaging/config.toml); [`packaging/policy.yaml`](../packaging/policy.yaml) is an example, which no package installs (D26). `speculaire check-config` checks it, and the agent reads it again when it changes (`docs/operations.md`, "Changing the config and the policy").
+The policy file says which signers each image needs before the gate lets a container of it start. Its path is [`verify.policy`](../packaging/config.toml); [`packaging/policy.yaml`](../packaging/policy.yaml) is an example (D26). `speculaire check-config` checks it, and the agent reads it again when it changes ([`operations.md` § Changing the config and the policy](operations.md#changing-the-config-and-the-policy)).
 
 Without the file, no policy matches any image, and `gate.unmatched` decides (D23, D142). The agent and `speculaire verify` read the same file (D156).
 
@@ -11,7 +11,7 @@ The file holds YAML documents separated by `---`. Each is a sigstore policy-cont
 | Field | Meaning |
 |---|---|
 | `metadata.name` | The policy's name, unique in the file. The audit events and `speculaire verify` name the policy by it. |
-| `spec.images[].glob` | The images the policy covers, as a glob on the repository name ("Globs"). At least one. |
+| `spec.images[].glob` | The images the policy covers, as a glob on the repository name ([Globs](#globs)). At least one. |
 | `spec.authorities[]` | The ways to pass the policy: one authority passing is enough. At least one. |
 | `spec.authorities[].name` | The authority's name, optional. |
 | `spec.authorities[].keyless.identities[]` | A Fulcio certificate whose OIDC issuer and subject match one entry: `issuer` or `issuerRegExp`, and `subject` or `subjectRegExp`. At least one entry. |

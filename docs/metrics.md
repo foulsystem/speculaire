@@ -1,6 +1,6 @@
 # Metrics
 
-Every metric speculaire exports; a new one is listed in the change that builds it (D229). `Runtime` names the runtime whose agents emit it: `both`, `containerd` or `CRI-O`. Tests fail when the rows and the metrics the code describes disagree, when `/metrics` holds a metric missing here or not for its runtime, and when the end-to-end suites of a leg never emit a row for its runtime (D34, D109, D182). Every histogram is native, so it appears only in the protobuf exposition. Labels hold only the values listed here. Alerts: `docs/operations.md`.
+Every metric speculaire exports; a new one is listed in the change that builds it (D229). `Runtime` names the runtime whose agents emit it: `both`, `containerd` or `CRI-O`. Tests fail when the rows and the metrics the code describes disagree, when `/metrics` holds a metric missing here or not for its runtime, and when the end-to-end suites of a leg never emit a row for its runtime (D34, D109, D182). Every histogram is native, so it appears only in the protobuf exposition. Labels hold only the values listed here. Alerts: [`operations.md` § Metrics to alert on](operations.md#metrics-to-alert-on).
 
 ## Mirror
 

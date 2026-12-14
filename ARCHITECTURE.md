@@ -11,9 +11,8 @@ Spéculaire is one Rust binary for Linux Kubernetes nodes that run containerd or
 **Scope:**
 - containerd from 2.3 (D15) and CRI-O at the minors [`docs/support.md`](docs/support.md) lists, and how they move (D63, D266);
 - kubeadm clusters (D16);
-- Linux x86_64 and aarch64, on nodes that run a kubelet.
-
-Deployment is a systemd service first, then a Kubernetes DaemonSet.
+- Linux x86_64 and aarch64, on nodes that run a kubelet;
+- deployed as a systemd unit or by the Helm chart's DaemonSets (D53, D213).
 
 ## Vocabulary
 
@@ -107,8 +106,6 @@ The verifier works asynchronously, so the gate never waits on the network.
 
 ## Layout
 
-A row marked (planned) has no path yet; drop the mark when it lands.
-
 | Path | Role |
 |---|---|
 | `apps/speculaire` | The binary: `version`, `check-config`, `configure`, `unconfigure`, `verify` and `agent` (D62, D156), and the chart uninstall hook's hidden `sleep` and `wait-daemonset` (D212) |
@@ -119,22 +116,22 @@ A row marked (planned) has no path yet; drop the mark when it lands.
 | `crates/mirror` | The local mirror: the pull half of the distribution API over TLS 1.3 with a client certificate, from the runtime's `Content`, or the relay and the *blob cache* where the runtime keeps none (D5, D66, D67, D85, D88, D90); the peer API, which serves the same, and the artifact store with its referrers, to other nodes (D100, D124) |
 | `crates/registry` | The upstream client the relay and discovery fetch with: HTTP/1.1 and TLS 1.2 or 1.3 on hyper, the Bearer challenge, Basic, identity token, redirects (D88); it takes its endpoints and credentials from the runtime's `Registries` (D89) |
 | `crates/oci` | Image references as containerd parses them and the platform manifest it picks (D81, D284), the children of a manifest or index (D88), hashing against a digest (D7), referrers, BuildKit attestation manifests and the referrer tags (D43, D49, D121), an image's chain ID (D15) |
-| `crates/runtime` | containerd and CRI-O behind four traits a `Node` hands out (D90): `Wiring` (certificates, `hosts.toml`, CRI-O's drop-in; D82, D83), `Settings` (required plugins, preflight; D84, D86), `Registries` (the registry config the relay fetches with, held as a snapshot that a reload swaps, D88, D89, D91), `Content` (containerd's directory + gRPC), a fifth, `Inventory` (what peers can fetch, D99), a sixth, `Images` (the image list, then its changes, D121), and a seventh, `Pull` (`PullImage`, the image filesystem's usage, D188, and containerd's pins, D191); which one runs on the node (D64), the CRI calls; `unconfigure`, the preflight and the node half of `check-config` on top of the traits (D86, D286); containerd's image store copy and snapshot base, from prepare events or a `Stat`, for the gate on 2.3 (D15, D167, D189) |
+| `crates/runtime` | containerd and CRI-O behind four traits a `Node` hands out (D90): `Wiring` (certificates, `hosts.toml`, CRI-O's drop-in; D82, D83), `Settings` (required plugins, preflight; D84, D86), `Registries` (the registry config the relay fetches with, held as a snapshot that a reload swaps, D88, D89, D91), `Content` (containerd's directory, then its content service), a fifth, `Inventory` (what peers can fetch, D99), a sixth, `Images` (the image list, then its changes, D121), and a seventh, `Pull` (`PullImage`, the image filesystem's usage, D188, and containerd's pins, D191); which one runs on the node (D64), the CRI calls; `unconfigure`, the preflight and the node half of `check-config` on top of the traits (D86, D286); containerd's image store copy and snapshot base, from prepare events or a `Stat`, for the gate on 2.3 (D15, D167, D189) |
 | `crates/fake-runtime` | Test support: a fake containerd on a socket, answering the CRI `Version`, `ListImages`, `PullImage` and `ImageFsInfo` (D188) and introspection `Plugins` (D87), images and their `Update` (D191), snapshots and events driven by the test (D167), CRI-O's `GET /config` (D89, D90), and on a socket of its own NRI's runtime side, which registers the gate (D168) |
-| `crates/pki` | the mirror's local CA and certificates (D14, D82); later kubelet certificate loading and rotation, rustls verifiers (D16) |
+| `crates/pki` | The mirror's local CA and certificates (D14, D82); the node identity: the kubelet client certificate and the cluster CA, loaded again when their files change, and the peers' verifier (D16, D95) |
 | `crates/time` | Durations as the config writes them, in seconds (D138), and RFC 3339 timestamps (D135) |
 | `crates/load` | The load scenario `speculaire-loadgen` runs: simulated agents on `crates/reflect`'s client, the reflectors' targets measured from `/proc` and `/metrics`, a prewarm wave read from the `Prewarm`s the agents get, and each lookup's zone order (D33, D104, D193, D224) |
 | `crates/reflect` | Protobuf frames over TLS (D105), the reflector's server and index (D97), and the agent's client: `Members`, one `Announce` stream per member carrying its numbered `Lookup`s, hedged (D2, D98) |
 | `crates/artifacts` | Discovery of each listed or fetched image's artifacts from the *artifact store*, then peers through the mirror's fetcher, then upstream through the runtime's `Registries`, into the store, which the peer API serves and which keeps only what listed images name, and fetched ones for a grace (D17, D43, D121, D124, D126, D131, D152, D153) |
-| `crates/verify` | Sigstore glue, policy, SBOM checks and verdict cache, over `crates/artifacts`; the policy file and its globs, the trust root, the signature, attestation and SBOM checks, the verdict engine with its in-memory verdicts so far, and the report of each check that `verify` prints (D156) |
+| `crates/verify` | Sigstore glue, policy, SBOM checks and verdict cache, over `crates/artifacts`; the policy file and its globs, the trust root, the signature, attestation and SBOM checks, the verdict engine and its cache, saved across restarts in `cache.bin` (D31, D165), and the report of each check that `verify` prints (D156) |
 | `crates/nri` | NRI plugin protocol without a runtime: multiplexer, ttrpc unary calls, `Handler`, `CreateContainerRequest` read in place, NRI version inference (D9, D163, D166, D189); publishable on its own |
 | `fuzz/` | cargo-fuzz targets of the parsers of outside data, a workspace of its own, run by `just fuzz <target>` and nightly; `just check` replays their seeds on stable (D27). `config` takes raw bytes and `config_values` a config file written from the keys (D75) |
-| `fixtures/` | `sigstore/`: Sigstore fixtures recorded from public-good by `fixtures.yml`, one OCI layout per case with its trusted root, read by the crates' tests through `crates/artifacts`' `testing` feature and pushed to e2e's upstreams (D139, D141) |
-| `oracle/` | Go module, test-only: `speculaire-oracle`, upstream's own code for differential tests, `version`, `hosts`, `config`, `registries`, `certs`, `auth`, `reference`, `platform`, `nri-version` and the fake NRI runtime `nri-runtime` today, run by `just oracle` with the Rust differential tests (D29, D70, D79, D162) |
+| `fixtures/` | `node/`: the registry files of each release's `configure` per runtime, before and after (D262); `sigstore/`: Sigstore fixtures recorded from public-good by `fixtures.yml`, one OCI layout per case with its trusted root, read by the crates' tests through `crates/artifacts`' `testing` feature and pushed to e2e's upstreams (D139, D141) |
+| `oracle/` | Go module, test-only: `speculaire-oracle`, upstream's own code for differential tests, one subcommand per ported parser, and the fake NRI runtime `nri-runtime`, run by `just oracle` with the Rust differential tests (D29, D70, D79, D162) |
 | `packaging/` | `config.toml`, the reference of every setting (D30, D47); `speculaire.service`, the systemd unit (D53, D69); `Containerfile`, the unsigned development image (D157, D194) |
-| `e2e/` | kind node image per runtime (`node/containerd/`, `node/crio/`), cluster config (`kind.yaml`), the chart's values in DaemonSet mode (`chart/`), the harness (`src/`: the cluster, its upstream registry, its reflectors'' balancer, Docker Hub's mirrors, the node helpers, and `histogram`, the bench's percentile of a native histogram) and the suites (`tests/`, one binary per area): a Rust test crate run by `just e2e <runtime> <version> [<kubernetes minor>]` (D59, D63, D69, D94, D112, D120, D208) |
+| `e2e/` | kind node image per runtime (`node/containerd/`, `node/crio/`), cluster config (`kind.yaml`), the chart's values in DaemonSet mode (`chart/`), the harness (`src/`: the cluster, its upstream registry, its reflectors' balancer, Docker Hub's mirrors, the node helpers, and `histogram`, the bench's percentile of a native histogram) and the suites (`tests/`, one binary per area): a Rust test crate run by `just e2e <runtime> <version> [<kubernetes minor>]` (D59, D63, D69, D94, D112, D120, D208) |
 | `conformance/` | `just conformance`: the distribution-spec suite against the mirror in a container, its seed content, and the list of expected failures (D85) |
-| `bench/` | Benchmarks against Spegel, run by `just bench <kubeconfig>`: `bench.sh`, the node-access pod (`node.yaml`), the admission policies that hold it to `BENCH_NODE_SELECTOR` (`node-selector.yaml`) and the scripts it runs on each node (`node/`), the policy of the speculaire run (`policy.yaml`) (D35, D106, D178, D236); the real-cluster results (planned) |
+| `bench/` | Benchmarks against Spegel, run by `just bench <kubeconfig>`: `bench.sh`, the node-access pod (`node.yaml`), the admission policies that hold it to `BENCH_NODE_SELECTOR` (`node-selector.yaml`) and the scripts it runs on each node (`node/`), the policy of the speculaire run (`policy.yaml`) (D35, D106, D178, D236) |
 | `justfile` | The only entry point, for humans and CI (D27); `just dev <recipe>` runs a recipe in the build image (D57) |
 | `build/Containerfile` | The build image: the musl build and, on macOS, every recipe (D57) |
 | `supply-chain/` | cargo-vet's store: imported audit sets, trusted publishers, exemptions; `just vet` (D71) |
@@ -143,17 +140,9 @@ A row marked (planned) has no path yet; drop the mark when it lands.
 
 ## Documents
 
+[`README.md`](README.md#documentation) lists the user documents. Beside them:
+
 - [`docs/decisions/`](docs/decisions/README.md): every design choice and its reason (`Dn`), one file per topic, plus an index.
 - [`docs/TODECIDE.md`](docs/TODECIDE.md): open questions, each with a proposed default.
-- [`docs/proposals/`](docs/proposals/): designs for unscheduled work, settled with the user but not yet decisions: [federation of swarms](docs/proposals/federation.md).
-- [`docs/security.md`](docs/security.md): trust boundaries and accepted risks.
-- [`docs/metrics.md`](docs/metrics.md): every exported metric, with its labels (D34).
-- [`docs/configuration.md`](docs/configuration.md): the settings by task, with three complete configs; `packaging/config.toml` stays the reference (D248).
-- [`docs/policy.md`](docs/policy.md): the policy file's format, an example per kind of authority, and `check-config`'s errors.
-- [`docs/quickstart.md`](docs/quickstart.md): the chart on kind, from nothing to an unsigned image refused; e2e runs it as written (D269).
-- [`docs/install.md`](docs/install.md): the chart and the systemd unit per runtime, upgrade and removal.
-- [`docs/operations.md`](docs/operations.md): turning on `enforce`, break glass, rejection reasons, alerts.
-- [`docs/compatibility.md`](docs/compatibility.md): each public surface, its source of truth, what a minor may add or break, and deprecation (D259).
+- [`docs/proposals/`](docs/proposals/): designs for unscheduled work, settled with the user but not yet decisions.
 - [`REFERENCES.md`](REFERENCES.md): specs, upstream source and the research notes in `docs/research/`.
-- [`docs/support.md`](docs/support.md): which releases get fixes and upgrade to which, the supported runtime and Kubernetes minors, and the known limits (D266).
-- [`README.md`](README.md) and [`SECURITY.md`](SECURITY.md): for humans; vulnerability reporting.
