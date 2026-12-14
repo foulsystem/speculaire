@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use speculaire_pki::node::{Credentials, node_subject};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
@@ -95,6 +95,8 @@ pub(crate) const fn accepted(version: u32) -> RangeInclusive<u32> {
 pub struct Limits {
     /// The time a TLS handshake may take.
     pub handshake: Duration,
+    /// The TLS handshakes run at once: the next connection waits in the kernel's backlog until one ends (D307).
+    pub handshakes: usize,
     /// The size of a message.
     pub message: usize,
     /// The digests one node may announce.
@@ -102,10 +104,11 @@ pub struct Limits {
 }
 
 impl Default for Limits {
-    /// 5 s, 4 MiB and 100,000 digests (D97).
+    /// 5 s, 1024 handshakes, 4 MiB and 100,000 digests (D97, D307).
     fn default() -> Self {
         Self {
             handshake: Duration::from_secs(5),
+            handshakes: 1024,
             message: frame::LIMIT,
             digests: 100_000,
         }
@@ -239,13 +242,18 @@ struct Api {
     held: mpsc::Sender<()>,
 }
 
-/// Accepts connections, each handshaking and served in its own task, so that a slow one delays no other.
+/// Accepts connections, each handshaking and served in its own task, so that a slow one delays no other, while fewer
+/// than `limits.handshakes` handshake.
 async fn accept(listener: TcpListener, acceptor: TlsAcceptor, api: Arc<Api>) {
+    let handshakes = Arc::new(Semaphore::new(api.settings.limits.handshakes));
     loop {
-        let (tcp, address) = tokio::select! {
+        let ((tcp, address), handshake) = tokio::select! {
             () = api.stop.cancelled() => return,
-            accepted = listener.accept() => match accepted {
-                Ok(accepted) => accepted,
+            // `None` only once closed, which it never is.
+            (handshake, accepted) = async {
+                (Arc::clone(&handshakes).acquire_owned().await.ok(), listener.accept().await)
+            } => match accepted {
+                Ok(accepted) => (accepted, handshake),
                 Err(err) => {
                     // Out of file descriptors, most likely: let some close.
                     warn!(error = %err, "reflector accept failed");
@@ -258,7 +266,15 @@ async fn accept(listener: TcpListener, acceptor: TlsAcceptor, api: Arc<Api>) {
         // The node is known once the handshake is done.
         let span = debug_span!("reflector connection", peer = %address, node = field::Empty);
         tokio::spawn(
-            serve(acceptor.clone(), tcp, address, accepted, Arc::clone(&api)).instrument(span),
+            serve(
+                acceptor.clone(),
+                tcp,
+                address,
+                accepted,
+                handshake,
+                Arc::clone(&api),
+            )
+            .instrument(span),
         );
     }
 }
@@ -272,9 +288,12 @@ async fn serve(
     tcp: TcpStream,
     address: SocketAddr,
     accepted: Instant,
+    handshake: Option<OwnedSemaphorePermit>,
     api: Arc<Api>,
 ) {
-    let Some((mut tls, node)) = open(&acceptor, tcp, address, &api).await else {
+    let opened = open(&acceptor, tcp, address, &api).await;
+    drop(handshake);
+    let Some((mut tls, node)) = opened else {
         return;
     };
     Span::current().record("node", &*node);

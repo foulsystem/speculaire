@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,7 +29,7 @@ use speculaire_oci::manifest;
 use speculaire_oci::reference::Digest;
 use speculaire_runtime::content::{Blob, Error};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_rustls::TlsAcceptor;
 use tracing::{Instrument as _, debug, debug_span, field, warn};
 
@@ -39,6 +40,10 @@ use crate::tls::Tls;
 
 /// How long a client may take to finish the TLS handshake, and to send a request's headers.
 const CLIENT_TIME: Duration = Duration::from_secs(10);
+
+/// The TLS handshakes a listener runs at once: the next connection waits in the kernel's backlog until one ends, so
+/// that clients without a key hold at most this many tasks and file descriptors (D307).
+const HANDSHAKES: usize = 1024;
 
 /// A manifest the runtime fetched through the mirror, which starts its verification (D152).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,6 +189,7 @@ pub(crate) async fn listen<A: Api>(
     // accepted once stopped hold one of `late`, which is never sent.
     let (closing, _) = watch::channel(());
     let (late, _) = watch::channel(());
+    let handshakes = Arc::new(Semaphore::new(HANDSHAKES));
     let mut stopped = false;
     tokio::pin!(stop);
     loop {
@@ -196,12 +202,12 @@ pub(crate) async fn listen<A: Api>(
             Ok(()) = reloads.changed(), if !stopped => {
                 closing.send_replace(());
             }
-            accepted = listener.accept() => match accepted {
+            (handshake, accepted) = next_connection(&listener, &handshakes) => match accepted {
                 Ok((stream, _)) => {
                     let acceptor = TlsAcceptor::from(tls());
                     let api = Arc::clone(&api);
                     let closing = if stopped { &late } else { &closing }.subscribe();
-                    tokio::spawn(connection(stream, acceptor, api, closing));
+                    tokio::spawn(connection(stream, handshake, acceptor, api, closing));
                 }
                 // A connection that was reset before it was accepted, or no file descriptor left: log and go on.
                 Err(err) => {
@@ -217,10 +223,24 @@ pub(crate) async fn listen<A: Api>(
     }
 }
 
+/// The next connection, once a handshake of `handshakes` is free; the permit is released with the handshake.
+async fn next_connection(
+    listener: &TcpListener,
+    handshakes: &Arc<Semaphore>,
+) -> (
+    Option<OwnedSemaphorePermit>,
+    io::Result<(TcpStream, SocketAddr)>,
+) {
+    // `None` only once closed, which it never is.
+    let handshake = Arc::clone(handshakes).acquire_owned().await.ok();
+    (handshake, listener.accept().await)
+}
+
 /// Serves one connection until it ends, or until `closing` changes or goes: then a request in flight is answered,
 /// and the connection closes.
 async fn connection<A: Api>(
     stream: TcpStream,
+    permit: Option<OwnedSemaphorePermit>,
     acceptor: TlsAcceptor,
     api: Arc<A>,
     mut closing: watch::Receiver<()>,
@@ -236,6 +256,7 @@ async fn connection<A: Api>(
         // A client that has sent no request yet loses nothing.
         _ = closing.changed() => return,
     };
+    drop(permit);
     let Ok(accepted) = accepted else {
         debug!("a client did not finish the TLS handshake in time");
         return;
