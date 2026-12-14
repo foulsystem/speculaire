@@ -3,7 +3,8 @@
 //! A manifest by tag is resolved by the peers that hold the tag, else at upstream (D123); a manifest by digest and the
 //! blobs below a manifest the relay served come from the *blob cache*, else from peers, else, once, from upstream,
 //! streamed to CRI-O and to a temporary file while they are hashed, with the last chunk held back until the digest
-//! matches (D7, D67, D102).
+//! matches (D7, D67, D102). A blob is no longer than the size the manifest gives it, and peers are asked only for a
+//! blob whose size a manifest gave (D306).
 //!
 //! When no source serves, CRI-O gets upstream's refusal: a 429 with its `Retry-After`, or a 502 when upstream failed. A
 //! 404 means upstream has no such content, or denies it to the node, and CRI-O pulls it itself (D129).
@@ -21,7 +22,7 @@ use http_body_util::{BodyExt as _, Limited, StreamBody};
 use hyper::Response;
 use hyper::body::{Frame, Incoming};
 use speculaire_oci::hash::{self, Hash};
-use speculaire_oci::manifest::{self, Children};
+use speculaire_oci::manifest::{self, Descriptor};
 use speculaire_oci::reference::Digest;
 use speculaire_registry::{Client, Request, Response as Upstreamed};
 use speculaire_runtime::content::{Content as _, Error};
@@ -40,11 +41,19 @@ use crate::serve::{insert_blob, manifest_response, media_type};
 /// How many digests the relay remembers having served below a manifest.
 const KNOWN_LIMIT: usize = 200_000;
 
-/// The names under which each digest was served: a blob or a manifest is served only for a name that a manifest
-/// served earlier pointed it out for (D66). `speculaire_relay_known_digests` counts the digests (D273).
+/// The names under which each digest was served, and its size: a blob or a manifest is served only for a name that a
+/// manifest served earlier pointed it out for (D66), and is no longer than the size that manifest gave (D306).
+/// `speculaire_relay_known_digests` counts the digests (D273).
 struct Known {
-    names: Mutex<HashMap<Digest, HashSet<String>>>,
+    names: Mutex<HashMap<Digest, Entry>>,
     digests: ::metrics::Gauge,
+}
+
+#[derive(Default)]
+struct Entry {
+    names: HashSet<String>,
+    /// The size the last manifest that gave one gave.
+    size: Option<u64>,
 }
 
 impl Known {
@@ -55,7 +64,7 @@ impl Known {
         }
     }
 
-    fn insert(&self, digest: &Digest, name: &str) {
+    fn insert(&self, digest: &Digest, size: Option<u64>, name: &str) {
         let mut names = self
             .names
             .lock()
@@ -65,9 +74,10 @@ impl Known {
             names.clear();
         }
         let held = names.entry(digest.clone()).or_default();
-        if !held.contains(name) {
-            held.insert(name.to_owned());
+        if !held.names.contains(name) {
+            held.names.insert(name.to_owned());
         }
+        held.size = size.or(held.size);
         self.digests
             .set(u32::try_from(names.len()).unwrap_or(u32::MAX));
     }
@@ -77,7 +87,16 @@ impl Known {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(digest)
-            .is_some_and(|names| names.contains(name))
+            .is_some_and(|held| held.names.contains(name))
+    }
+
+    /// The size a manifest gave `digest`, when one did.
+    fn size(&self, digest: &Digest) -> Option<u64> {
+        self.names
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(digest)
+            .and_then(|held| held.size)
     }
 }
 
@@ -173,8 +192,8 @@ impl Relay {
             let Ok(bytes) = blob.read_all(manifest::MAX_SIZE).await else {
                 continue;
             };
-            if let Ok(children) = manifest::children(&bytes) {
-                pending.extend(children.digests().cloned());
+            if let Ok(children) = manifest::descriptors(&bytes) {
+                pending.extend(children.into_iter().map(|child| child.digest));
             }
         }
         protected
@@ -204,7 +223,7 @@ impl Relay {
             if let Ok(Some(blob)) = self.cache.open(digest).await
                 && let Ok(bytes) = blob.read_all(manifest::MAX_SIZE).await
                 && let Some(media_type) = media_type(&bytes)
-                && let Ok(children) = manifest::children(&bytes)
+                && let Ok(children) = manifest::descriptors(&bytes)
             {
                 self.learn(pull.name, digest, &children);
                 return Answer::Served(
@@ -290,7 +309,7 @@ impl Relay {
             }
         };
         // A kind the relay does not read is CRI-O's to pull itself.
-        let children = manifest::children(&bytes)
+        let children = manifest::descriptors(&bytes)
             .map_err(|err| debug!(error = %err, name = pull.name, "the manifest is of a kind the relay does not read"))
             .map_err(|()| Miss::Absent)?;
         let media_type = content_type
@@ -316,7 +335,7 @@ impl Relay {
         bytes: &Bytes,
         media_type: HeaderValue,
     ) -> Option<Answer> {
-        let children = manifest::children(bytes)
+        let children = manifest::descriptors(bytes)
             .map_err(|err| debug!(error = %err, name = pull.name, "a peer's manifest is of a kind the relay does not read"))
             .ok()?;
         self.hold(pull.name, digest, bytes, &children).await;
@@ -327,23 +346,23 @@ impl Relay {
     }
 
     /// Learns what is below a manifest served for `name`, and keeps it in the cache.
-    async fn hold(&self, name: &str, digest: &Digest, bytes: &[u8], children: &Children) {
+    async fn hold(&self, name: &str, digest: &Digest, bytes: &[u8], children: &[Descriptor]) {
         self.learn(name, digest, children);
         if let Err(err) = self.keep(digest, bytes).await {
             warn!(error = %err, digest = %digest, "the blob cache could not keep a manifest");
         }
     }
 
-    /// Remembers that `digest` and what is below it may be served for `name`.
-    fn learn(&self, name: &str, digest: &Digest, children: &Children) {
-        self.known.insert(digest, name);
-        for child in children.digests() {
-            self.known.insert(child, name);
+    /// Remembers that `digest` and what is below it may be served for `name`, and the sizes of what is below.
+    fn learn(&self, name: &str, digest: &Digest, children: &[Descriptor]) {
+        self.known.insert(digest, None, name);
+        for child in children {
+            self.known.insert(&child.digest, child.size, name);
         }
     }
 
     async fn keep(&self, digest: &Digest, bytes: &[u8]) -> io::Result<()> {
-        let mut writer = self.cache.writer().await?;
+        let mut writer = self.cache.writer(Some(bytes.len() as u64)).await?;
         writer.write(bytes).await?;
         writer.commit(&self.cache, digest).await
     }
@@ -355,16 +374,20 @@ impl Relay {
         if self.cache.contains(digest) {
             return from_content(&*self.cache, Kind::Blob, digest, pull.head, pull.range).await;
         }
-        // A whole blob comes from a peer that holds it before upstream (D67); a head or a range does not.
+        // A whole blob comes from a peer that holds it before upstream (D67), when a manifest gave its size, which the
+        // peer must say (D306); a head or a range does not.
+        let size = self.known.size(digest);
         if !pull.head
             && pull.range.is_none()
-            && let Some(download) = self.fetcher.download(Kind::Blob, digest).await
+            && size.is_some()
+            && let Some(download) = self.fetcher.download(Kind::Blob, digest, size).await
         {
             let length = download.size();
             return self
                 .relay_blob(
                     Feed::Peers(Box::new(download)),
                     Some(length.into()),
+                    size,
                     digest,
                     pull.name,
                 )
@@ -416,8 +439,14 @@ impl Relay {
                 .ok_or_else(|| failed(host, pull.name, text, "a head without a length")),
             (StatusCode::OK, false, None) => {
                 let length = response.headers.get(CONTENT_LENGTH).cloned();
+                // The manifest's size bounds the blob, else upstream's length (D306).
+                let size = self.known.size(digest).or_else(|| {
+                    length
+                        .as_ref()
+                        .and_then(|value| value.to_str().ok()?.parse().ok())
+                });
                 let feed = Feed::Upstream(response.body);
-                Ok(self.relay_blob(feed, length, digest, pull.name).await)
+                Ok(self.relay_blob(feed, length, size, digest, pull.name).await)
             }
             // A range, answered as upstream answers it: unhashed, not kept (D7's limit).
             (
@@ -433,17 +462,18 @@ impl Relay {
     }
 
     /// A blob whole, of `length`: hashed as it streams, kept when the digest matches, and never sent to its end when it
-    /// does not.
+    /// does not, or when it runs past `size` (D306).
     async fn relay_blob(
         &self,
         feed: Feed,
         length: Option<HeaderValue>,
+        size: Option<u64>,
         digest: &Digest,
         name: &str,
     ) -> Answer {
         let writer = self
             .cache
-            .writer()
+            .writer(size)
             .await
             .map_err(|err| warn!(error = %err, "the blob cache cannot write: this blob is relayed without being kept"))
             .ok();
@@ -454,6 +484,8 @@ impl Relay {
         let relaying = Relaying {
             feed: Some(feed),
             hash: Hash::new(digest),
+            size,
+            received: 0,
             writer,
             cache: Arc::clone(&self.cache),
             held: None,
@@ -646,6 +678,9 @@ struct Relaying {
     /// Where the blob comes from, until it ends.
     feed: Option<Feed>,
     hash: Hash,
+    /// The most it may run to, when known.
+    size: Option<u64>,
+    received: u64,
     writer: Option<Writer>,
     cache: Arc<Cache>,
     held: Option<Bytes>,
@@ -668,6 +703,13 @@ impl Relaying {
             let Some(data) = feed.next(&self.name).await? else {
                 return self.finish().await;
             };
+            self.received = self.received.saturating_add(data.len() as u64);
+            if let Some(size) = self.size
+                && self.received > size
+            {
+                warn!(expected = %self.hash.expected(), name = %self.name, size, "a blob runs past its size: nothing is kept, and the rest is not sent");
+                return Err(io::Error::other("the blob runs past its size"));
+            }
             self.hash.update(&data);
             if let Some(writer) = &mut self.writer
                 && let Err(err) = writer.write(&data).await

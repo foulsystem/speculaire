@@ -447,7 +447,7 @@ pub enum Fetched {
     DigestMismatch,
     /// It answered 503.
     Busy,
-    /// It sent nothing for `peer.stall_timeout`.
+    /// It sent nothing for `peer.stall_timeout`, or less than [`crate::fetch::FLOOR`] in one (D306).
     Timeout,
     /// Anything else: no connection, a refused certificate, a 404, a head that is not the one asked for, a body that
     /// broke off.

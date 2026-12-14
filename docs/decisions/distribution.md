@@ -199,7 +199,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** up to `blob_cache.max_size` of disk on each CRI-O node, on top of CRI-O's own storage, and 10 to 18 ms of agent CPU per MB proxied.
 - **Revisit when:** CRI-O or go.podman.io/storage keeps compressed blobs.
 
-## D73: A stalled peer fetch moves to the next peer (amends D7; amended by D102)
+## D73: A stalled peer fetch moves to the next peer (amends D7; amended by D102, D306)
 
 - **Decision:**
   - A peer fetch that receives no bytes for `peer.stall_timeout` (default `5`, live) is aborted and counts `speculaire_peer_fetches_total{result="timeout"}`. The timer restarts with every chunk received, and covers the wait for the response's headers.
@@ -466,7 +466,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - `unconfigure` deletes the certificates before CRI-O's 200 ms debounce ends. A pull in that window fails its handshake with the mirror, and CRI-O takes its next source, as with a stopped mirror (D66).
 - **Revisit when:** CRI-O turns `auto_reload_registries` on by default, or drops the watcher.
 
-## D205: On containerd, a peer blob's head goes out at once and its body once checked; blobs in flight count against `blob_cache.max_size` (amends D67, D102; amended by D244)
+## D205: On containerd, a peer blob's head goes out at once and its body once checked; blobs in flight count against `blob_cache.max_size` (amends D67, D102; amended by D244, D306)
 
 - **Decision:**
   - **Head first (containerd):** a `GET` without `Range` of a blob the node lacks is answered `200`, with the size the first peer gave as `Content-Length`, as soon as a peer answers and the space below holds that size. The body waits until the blob is whole in `staging/` and matches its digest, as in D102, then streams from the staging file. When no peer sends it right, D102's 3 rounds over, the body fails before its first byte: hyper resets the connection.
@@ -557,3 +557,17 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - D207 made every failure an `info` line, so a host the agent never resolved stayed out of the journal at the default filter (D37) while every `Unverifiable` verdict pointed elsewhere. A blip warns once per host, an outage once an hour.
 - **Cost:** a pod keeps the file it started with when the node replaces `/etc/resolv.conf` by a rename, as DHCP clients do; a restart reads the new one (`docs/support.md` § Known limits).
 - **Revisit when:** the kubelet gives host-network pods the node's own `/etc/resolv.conf`, or the agent pulls through cluster DNS.
+
+
+## D306: A peer's body brings 64 KiB per `peer.stall_timeout`, and on CRI-O a blob is no longer than its manifest says (amends D73, D205)
+
+- **Decision:**
+  - **Floor:** a peer's body that brings less than 64 KiB in a `peer.stall_timeout` of waiting on it has stalled, as a silent one has in D73: it counts `speculaire_peer_fetches_total{result="timeout"}`, resumes from the next peer with `Range` or falls through, and the peer is not denied. The time counted is the time the fetcher waits on the body, not the time its reader takes (`speculaire_mirror::fetch::FLOOR`).
+  - **Size (CRI-O):** the relay keeps the size each descriptor of a manifest it served gives, beside the names of D66. A blob is asked of peers only when a manifest gave its size; a peer whose head says another size is denied for `peer.deny_ttl` as in D52, with the warning `a peer gave a size other than its manifest's`, and the next peer is asked. A peer whose body runs past that size is denied too.
+  - **Bound:** a relayed blob that runs past the manifest's size, else upstream's `Content-Length`, fails before its excess reaches CRI-O, and is not kept. A cache write past the blob's size is refused (`Writer::write`), which ends D205's "never refused" for that case; within the size, writes still count and evict as in D205.
+- **Because:**
+  - D73 timed silence alone: a peer sending a byte every 200 ms under a 300 ms timeout held a pull for as long as it liked (security review, `fetch/tests.rs` `a_body_slower_than_the_floor_resumes_from_the_next_peer`). 64 KiB per 5 s, 13 KB/s, is far under any node that is busy rather than bad.
+  - The relay took the first peer's `Content-Length` as the size and the digest check came only at the end: a peer could stream 64 MiB for a 300 kB layer to CRI-O, which copies to its own temporary file until EOF, and to the cache's `tmp/` past `blob_cache.max_size`. The manifest the relay already read says the size, and a peer that contradicts it is lying, as one that sends a wrong digest is.
+  - A peer is not asked without a manifest's size: OCI and Docker v2 require one, so the case is a malformed manifest, and upstream's bound is then its own `Content-Length`.
+- **Cost:** a peer slower than 13 KB/s is dropped for the next peer or upstream; on CRI-O, a blob whose descriptor gives no size comes from upstream only.
+- **Revisit when:** a node that is busy rather than bad brings less than 64 KiB per `peer.stall_timeout`, or containerd's path learns manifest sizes.

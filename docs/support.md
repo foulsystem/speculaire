@@ -72,6 +72,8 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **containerd:** a peer's wrong blob fails each pull of it on the node until containerd's next garbage collection, about a second; the kubelet's retry, 10 s later, goes upstream or to other peers (D244, D267).
 - **CRI-O:** the agent relays every pull from a mirrored registry; while it is down, CRI-O pulls from upstream (D66).
 - **CRI-O:** the blob cache takes up to `blob_cache.max_size` of disk beside CRI-O's storage, and 10 to 18 ms of CPU per MB relayed (D67).
+- **A peer slower than 64 KiB per `peer.stall_timeout`,** 13 KB/s by default, is left for the next peer or upstream (D306).
+- **CRI-O:** a blob whose manifest gives no size comes from upstream only (D306).
 - **CRI-O:** it watches `registries.conf.d` only if the directory existed when it started, else reads `configure`'s drop-in at its next restart. A pull within 200 ms of `unconfigure` fails over to its next source (D201).
 - **Registries learn the agent's version** from its `User-Agent` (D111).
 - **The chart's agent** keeps the node's `/etc/resolv.conf` as it started: a node that replaces the file by a rename, as DHCP clients do, reaches the agent at its next restart (D277).

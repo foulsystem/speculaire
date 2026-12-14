@@ -158,7 +158,7 @@ impl Refetch {
         match &self.destination {
             Destination::Store(store) => {
                 // containerd commits the blob only once its digest matches; a peer's wrong bytes fail the write (D244).
-                if let Some(download) = store.fetcher.download(Kind::Blob, layer).await {
+                if let Some(download) = store.fetcher.download(Kind::Blob, layer, None).await {
                     let chunks = Box::pin(download.checked::<content::Error>());
                     return Ok(store.containerd.write(layer, chunks).await?);
                 }
