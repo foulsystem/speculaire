@@ -109,11 +109,13 @@ prefer = "federation"
   - An ingress that terminates TLS cannot carry the client certificate, and is not supported.
 - Every gateway keeps one link to each remote swarm with an `address` (settled 10). A swarm without an address dials us, and its links land on any of our gateways through the ingress.
 - A link opens with `Hello{protocol_version, swarm}`. A gateway accepts its own version and the previous one, and protobuf changes are additive only, so swarms upgrade one at a time, as D2 does for reflectors.
+  - Conflicts with D263: reflectors now accept every version from a floor, not only the previous one.
 - The side that dials opens every gRPC stream, so a swarm behind NAT only needs outbound access:
   - `Index`: a bidi stream carrying each side's share index, as a snapshot and then deltas, like `Announce` (D2);
   - `Fetch(digest, offset)`: the dialer asks the remote side for a blob or an artifact; the offset resumes a stalled transfer, as `Range` does inside a swarm (D73);
   - `Referrers(subject)`: the dialer asks for the referrers of a subject digest (§ 6);
   - `Serve`: when the remote side wants a blob from the dialer, it asks on `Index`, and the dialer opens a `Serve` stream that uploads it.
+  - Conflicts with D105: `Announce` is no longer gRPC but length-prefixed protobuf over TLS, and tonic stays only for `containerd-client`.
 - A link that drops degrades to *fall through*, as a reflector outage does (D1).
 
 ### 4. What a swarm shares
@@ -146,6 +148,7 @@ The local steps of ARCHITECTURE.md § Pull stay first. Federation comes in at st
    - The gateway node's agent, which also hashes, denies the remote swarm that sent it.
    - A stall moves on after `peer.stall_timeout`, and the transfer resumes at its offset from another gateway if one can reach a holder.
 5. On a miss, a link down, or no first byte within `federation.timeout` [`2s`, live], the agent falls through to upstream.
+   - Conflicts with D138: durations are numbers of seconds, so `2`, not `2s`.
 
 On CRI-O, the mirror falls through only on the manifest: once it serves one, CRI-O takes every blob of that image from it (D66). A blob no remote swarm serves is then fetched upstream by the agent itself, as D66 does for a blob no peer holds, and kept in the blob cache (D67).
 
@@ -233,7 +236,7 @@ No database (settled 16). Every federation structure is soft state: it lives in 
 - **Keyed hashing.** A remote swarm chooses the digests it announces, so it can choose colliding ones. Every map keyed by a digest uses std's randomly keyed `RandomState` or another randomly seeded hasher, never the digest's own bytes as the hash, as dedens keys its cache shards with SipHash (dedens D22).
 - **Memory.** A digest set costs about 40 to 70 bytes per entry, so `gateway.max_index_total` bounds the gateway at about 128 MiB, and the reflectors' remote entries at about as much. The reflector load test (D33) gains remote entries at the total cap, and reports the RSS against the 1 GiB target.
 - **The one saved cache.** The public-check cache is saved like the verdicts, in `/run/speculaire` with a format version and a checksum, and discarded on any mismatch (D31). A restart then does not send thousands of anonymous `HEAD`s upstream at once. It is cleared at reboot, when the checks are cheap to redo.
-- **Standard nodes need no new state.** `Lookup` stays one hedged LAN round trip to a reflector (D2: p99 under 500 µs on the server side), and "do I hold it?" a set lookup well within M2's 5 ms for a 404.
+- **Standard nodes need no new state.** `Lookup` stays one hedged LAN round trip to a reflector (D33: p99 under 500 µs on the server side), and "do I hold it?" a set lookup well within M2's 5 ms for a 404.
 
 ## Trust boundaries (for `docs/security.md`)
 

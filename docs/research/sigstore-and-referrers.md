@@ -52,9 +52,11 @@ Facts below come from the cloned repos. Commit dates are as recorded by git in t
   3. Legacy `.sig` / `.att` support. Either reject them, or convert the annotations into a v0.1 bundle: cert plus signature plus the SET from `dev.sigstore.cosign/bundle`. Legacy artifacts carry **no inclusion proof, only an SET**. The caller must also check that the SimpleSigning payload's `critical.image.docker-manifest-digest` equals the image digest. An `.att` logged as a Rekor `intoto` v0.0.1 entry (older cosign) cannot be verified by sigstore-rust 0.16: it accepts `hashedrekord` 0.0.1/0.0.2, `dsse` 0.0.1 and `intoto` 0.0.2 only (`crates/sigstore-verify/src/verify_impl/rekor.rs:29-66`).
   4. Checking predicateType and predicate content.
 
+Superseded by D43: `.att` tags are not supported; `.sig` stays, verified as a v0.1 bundle (D147).
+
 ---
 
-## 2. How cosign stores signatures, attestations and SBOMs (cosign v3.1.3, HEAD `e2d25b54`)
+## 2. How cosign stores signatures, attestations and SBOMs (cosign v3.1.3-60, HEAD `e2d25b54`)
 
 **Legacy tag scheme**
 - Tag format: `<alg>-<hex>.<suffix>`.
@@ -105,7 +107,7 @@ Facts below come from the cloned repos. Commit dates are as recorded by git in t
   - **Manifest annotations are copied into the descriptors** (`:635`).
   - No matches gives an empty `manifests` list (`:636`).
   - A registry that supports the API MUST NOT return 404 (`:626`).
-- Pagination: `Link: <...>; rel="next"` (`:666-668`).
+- Pagination: `Link: <...>; rel="next"` (`:675-677`).
 - Filtering is a SHOULD (`:679`). It is applied only if the response header is `OCI-Filters-Applied: artifactType` (`:681`). **If that header is missing, the client must filter itself.**
 - Fallback: if the API returns 404, the client MUST pull the tag `<alg>-<hex>` (e.g. `sha256-aaaa…`, with no suffix, so it does not collide with cosign's `.sig`) and expect an image index of the same shape (`:712-714,786-805`). If the tag is not a valid index, assume no referrers.
 - Pushers without the API do read-modify-write on that tag (race-prone, `:552-561,809`).
@@ -150,6 +152,7 @@ Facts below come from the cloned repos. Commit dates are as recorded by git in t
    - Caveat: offline mode enforces TUF expiry at validation time. With long partitions, either:
      - refresh from a peer that has fetched fresh signed TUF metadata (TUF metadata is self-authenticating, so P2P distribution is safe), or
      - pin a `trusted_root.json` delivered by your control plane via `TrustedRoot::from_json`.
+   - Superseded by D143: a pinned local file (D26), or sigstore-tuf fetching the TUF repository every 6 h; nothing from peers or reflectors.
 6. Rekor checkpoints: not needed separately (they are embedded in the bundle). Cache the latest verified checkpoints only if you add split-view or consistency checks later.
 7. Verification verdict cache keyed by `(subject digest, bundle digest, policy hash, trusted_root hash)`.
 
@@ -201,3 +204,5 @@ Map an authority onto `sigstore-verify` as follows:
 - keyless → `VerificationPolicy::any_identity()` + `verify()`, then your regex on `result.identity()` / `result.issuer()` (`verify.rs:392-396`). Or use `IdentityMatcher::Uri` for exact matches.
 - key → `PublicKeyVerificationPolicy::new(key)`.
 - attestations → parse the DSSE statement from the bundle, check `predicateType`, evaluate the predicate. sigstore-rust has already enforced that the subject digest equals the image digest (`artifact.rs:39-66`).
+
+Superseded by D142: the policy file holds `ClusterImagePolicy` documents of a subset, every matching one must pass (D11); attestations match on predicate type only, no conditions (D149).

@@ -82,6 +82,8 @@ The reflectors hold the full content-to-peer map, so the DHT's only job (finding
 - **Degraded mode:** if reflectors are unreachable, the agent returns 404 or "not found" fast, and containerd's mirror fallback goes to upstream. Add foca only if peer-to-peer fallback without reflectors is wanted, or for membership among the reflectors themselves.
 - **Index source:** containerd events plus a startup walk (see §3). Send content digests and resolved image refs. Tag resolution is a security choice; Spegel gates it with resolve-tags.
 
+Superseded by D105: length-prefixed protobuf over TLS instead of tonic gRPC, liveness by `Ping` every 30 s.
+
 ---
 
 ## 3. Talking to containerd
@@ -151,6 +153,9 @@ Path: `<root>/blobs/sha256/<hex>`. Spegel discovers `root` through `Introspectio
   - `cross`: Docker images, more hermetic, and easier to install `protoc` into.
   - Either way, install `protoc`, or pre-generate and commit the prost code with `tonic-prost-build`, or use the pure-Rust `protox` compiler ⚠.
   - Build an amd64+arm64 multi-arch image (`docker buildx` with prebuilt binaries copied in per `TARGETARCH`).
+
+Superseded by D13: native builds per architecture in Alpine, no `cross` or `cargo-zigbuild`; D194, D252: users run `ghcr.io/spnngl/images/speculaire`, built by spnngl/images.
+
 - **DaemonSet needs:** hostPath `/run/containerd/containerd.sock`, the content root (ro), and `/etc/containerd/certs.d` (rw, to write `hosts.toml` mirror entries, as Spegel does). Plus hostPort or hostNetwork so containerd can reach `localhost:<port>`.
 
 ---
@@ -193,6 +198,12 @@ Path: `<root>/blobs/sha256/<hex>`. Spegel discovers `root` through `Introspectio
 | Metrics | prometheus-client 0.25.2 |
 | Zero-copy (later, feature-gated) | rustix 1.1 for sendfile |
 | Avoid | libp2p, iroh, monoio, glommio, tokio-uring, native-tls |
+
+Superseded by D13: metrics through the `metrics` facade and `metrics-exporter-prometheus`, not prometheus-client.
+
+Superseded by D88: the upstream client is our own on hyper, not oci-client.
+
+Superseded by D284: `oci-spec` left the workspace; the platform type is our own.
 
 Open uncertainties (⚠ above):
 - Exact Docker and containerd versions that dropped io_uring from seccomp. Current main is confirmed to block it.
