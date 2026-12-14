@@ -66,8 +66,9 @@
             "schedule": ["before 6am on monday"],
         },
         {
-            "description": "`PREVIOUS` runs only on main's e2e pass (D239), which a pull request's checks do not cover: a person merges it.",
+            "description": "`PREVIOUS` runs only on main's e2e pass (D239), which a pull request's checks do not cover: a person merges a new release in it. A new digest of the same tag, spnngl/images' weekly rebuild of the same binary, merges itself (D265).",
             "matchDepNames": ["ghcr.io/spnngl/images/speculaire"],
+            "matchUpdateTypes": ["major", "minor", "patch"],
             "automerge": false,
         },
         {
