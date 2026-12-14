@@ -57,7 +57,7 @@ On the pulling node, `speculaire_mirror_bytes_total{source="peer"}` stays flat w
 | `speculaire_reflector_connected` is 0 for every `member`; the warning `no stream to the reflector` | The agent reaches no reflector, so every lookup is `no_reflector` (D103). It waits at most 10 s between attempts, plus up to 5 s for a dial, so a stream comes back within about 15 s of its reflector (D275) | Check `reflector.url` and `reflector.members` ([`configuration.md` § Reflectors](configuration.md#reflectors)) and the reflectors' port; on the reflector, its `/readyz` |
 | `speculaire_reflector_announce_rejected_total{reason}` rises on a reflector; its warning `announce stream refused` names the node | The reflector refuses the agent's stream: `identity`, `version`, `address`, `size`, `digests` or `malformed` | [`operations.md` § Reflector refusals](operations.md#reflector-refusals) |
 | `speculaire_lookup_seconds{result="miss"}` rises while the streams are up | The reflectors know no holder: the image is new to the cluster, or its holders do not announce it | Pull it once more on another node; check the holders' `speculaire_p2p_enabled` |
-| `speculaire_peer_fetches_total{result="error"}` rises; the error log `cannot listen on the peer address; this node serves no peers` on the holder | The holders refuse or cannot serve: a certificate refused, a blob gone (`404`), or no peer API | Fix `peer.address` on the holder, or its port in the firewall ([`configuration.md` § P2P and zones](configuration.md#p2p-and-zones)) |
+| `speculaire_peer_fetches_total{result="error"}` rises; the error log `cannot listen on the peer address; trying again` on the holder, whose `/readyz` answers 503 | The holders refuse or cannot serve: a certificate refused, a blob gone (`404`), or no peer API | Fix `peer.address` on the holder, or its port in the firewall ([`configuration.md` § P2P and zones](configuration.md#p2p-and-zones)) |
 | `speculaire_peer_fetches_total{result="digest_mismatch"}` rises; the warning `a peer sent content that is not its digest` | A peer sent wrong bytes and is denied for `peer.deny_ttl` (D52) | [`operations.md` § Metrics to alert on](operations.md#metrics-to-alert-on) |
 | A pull by tag goes upstream | `mirror.resolve_tags = false`, or the node's `hosts.toml` lacks `resolve` from an earlier release (D82, D123) | [`operations.md` § Tags from peers](operations.md#tags-from-peers) |
 | The warning `no peer sent the blob right after its head was sent: the pull goes upstream` | The peers of that blob failed mid-body; the mirror sends it upstream for 60 s (D244) | [`operations.md` § Blobs from peers on containerd](operations.md#blobs-from-peers-on-containerd) |
@@ -93,13 +93,14 @@ The unit fails, or the pod restarts. `speculaire check-config` prints one line p
 
 ## The agent is not ready
 
-The agent runs, and `/readyz` on port 7482 answers 503, which keeps the pod unready. It waits for the mirror, for the gate's registration with NRI and, on a reflector, for the reflector API (D45, D168).
+The agent runs, and `/readyz` on port 7482 answers 503, which keeps the pod unready. It waits for the mirror, for the gate's registration with NRI, on a reflector for the reflector API and, once the peer address is fixed, for the peer API (D45, D168, D297).
 
 | Check | Cause | Fix |
 |---|---|---|
 | The warning `cannot connect to NRI: trying again every second`; `speculaire_nri_connected` is 0 | NRI's socket is not where `nri.socket` says, or NRI is restarting with the runtime | Set `nri.socket`, or wait for the runtime's restart; the gate registers again by itself |
 | The error `NRI's Configure names a runtime that is not the node's` | The socket belongs to another runtime than the one the agent checked | Fix `nri.socket` or `[runtime]`, then restart the agent |
 | On a reflector, the error `cannot listen on reflector.listen; trying again at the next poll` | Another process holds the port | Free it or change `reflector.listen` |
+| The error `cannot listen on the peer address; trying again` | Another process holds the port, or `peer.address` is not an address of the node | Free the port, or fix `peer.address` ([`configuration.md` § P2P and zones](configuration.md#p2p-and-zones)); the agent tries again every 10 s |
 | On a reflector, `speculaire_p2p_enabled` is 0 | The kubelet certificate does not exist yet: the reflector API waits for it (D16) | Wait for kubelet's bootstrap; fix `identity.certificate` |
 | `/readyz` answered 200 before, and the agent is stopping | `/readyz` answers 503 from the start of a stop (D39) | None ([`operations.md` § Stopping](operations.md#stopping)) |
 

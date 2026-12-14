@@ -84,7 +84,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - The catalog holds no secret and no per-pod or per-image label (D34), so the endpoints reveal only counts.
 - **Revisit when:** a user needs the endpoints behind TLS; then serve them with the peer API's certificate and verifier (D16).
 
-## D45: The health and metrics listener binds `[::]:7482` from startup (amends D42; amended by D161, D168)
+## D45: The health and metrics listener binds `[::]:7482` from startup (amends D42; amended by D161, D168, D297)
 
 - **Decision:** `metrics.address` defaults to `"[::]:7482"`. The listener opens before NRI registration and before any reflector connection. `/livez` answers 200 once it listens. `/readyz` answers 200 once every component the agent has started is ready: the config is loaded, the mirror listens, the artifact store is open (D121), the gate is registered with NRI (D41), and on a reflector the reflector API listens, which waits for the node identity (D16). It answers 503 while stopping (D39). A component that a build doesn't have yet adds no condition.
 - **Because:**
@@ -580,3 +580,20 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Decision:** `speculaire-configure` is gone. `speculaire_runtime::Node` has `unconfigure` (the `--force` refusal, on `speculaire_nri::NAME`), `preflight` and `check_all`. The runtime's tests run them on the node fixture.
 - **Because:** the crate held 50 lines over the `Node`'s traits, and the fixture in `speculaire-runtime`, upstream of it, copied two of them. Its tests needed fakes of the traits that the fixture already gives for real.
 - **Revisit when:** the code shared by the two runtimes grows past what fits beside `Node`.
+
+
+## D296: A panic is logged at error and counted in `speculaire_panics_total`
+
+- **Decision:** once its logs are set up, the agent installs a panic hook. It counts the panic in `speculaire_panics_total`, which has no label and exists at 0 from startup, logs `a thread panicked: the task it ran is gone` at error with the `thread`, the `location` and the `panic` message, then runs the default hook, which prints the panic and the backtrace `RUST_BACKTRACE` asks for. The process does not abort: the task that panicked ends alone, as tokio catches its panic. `increase(speculaire_panics_total[10m]) > 0` is an alert of `docs/operations.md`.
+- **Because:**
+  - The agent joins its long-lived tasks, such as the mirror, the peer API and the gate, only at stop: a panic in one ended it with the default hook's line on stderr, outside the JSON or journald log, while `/readyz` stayed 200.
+  - `panic = "abort"` would turn a bug in one request into a restart of the node's mirror and gate, and lose D39's drain.
+- **Revisit when:** a task's death must turn `/readyz` to 503 or restart the agent, which needs the tasks supervised.
+
+## D297: Once the peer address is fixed, `/readyz` waits for the peer API, which tries the address again every 10 s (amends D45, D100)
+
+- **Decision:** once the client fixes the peer address (D36), `/readyz` answers 503 until the peer API listens on it. An address the agent cannot listen on is logged at error, `cannot listen on the peer address; trying again`, and tried again every 10 s until it listens or the agent stops. Only a failure turns `/readyz` to 503: a ready agent whose first stream fixes the address, and which listens at once, never blinks. Before the address is fixed, the peer API adds no condition: without `peer.address` the address waits for the first reflector stream, which readiness does not (D45).
+- **Because:**
+  - Each stream's `Hello` announces the address whether the peer API listens or not: the reflectors sent fetchers to a port nobody listened on, while the node stayed ready and one log line said so.
+  - A port another process holds for a while frees itself; trying again takes it then, as the reflector does with `reflector.listen`.
+- **Revisit when:** the client holds the node's announcements back until the peer API listens.

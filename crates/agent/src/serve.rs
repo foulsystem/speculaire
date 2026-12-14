@@ -49,7 +49,7 @@ use crate::pulls::Prewarm;
 use crate::refetch::Refetch;
 use crate::state::State;
 use crate::status::{self, Status};
-use crate::{listen, open_files, systemd, telemetry, trust, zone};
+use crate::{listen, open_files, panics, systemd, telemetry, trust, zone};
 
 /// Runs the agent with the config at `path`.
 ///
@@ -73,6 +73,7 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
         let _entered = runtime.enter();
         log::install(&config)?
     };
+    panics::install();
     warn_unknown(&unknown);
     open_files::raise();
     let policy = Followed::read("the policy file", config.verify.policy.get(), read_policy)?;
@@ -227,6 +228,7 @@ async fn serve(
     let links = Links {
         up: config.reflector.url.get().get().is_some().then_some(up),
         zone: known,
+        status: Arc::clone(&status),
     };
     let (store, verifier, saver) = start_discovery(
         &config,
@@ -494,13 +496,15 @@ impl Mirror {
         self.fetcher.set(fetch_settings(config));
     }
 
-    /// Opens the peer API on the address `fixed` gives, serving what [`Self::inventory`] and `store` announce.
+    /// Opens the peer API on the address `fixed` gives, serving what [`Self::inventory`] and `store` announce; `status`
+    /// waits for it (D297).
     fn open_peers(
         &self,
         node: &RuntimeNode,
         store: Arc<Store>,
         fixed: impl Future<Output = Option<SocketAddr>> + Send + 'static,
         credentials: Arc<Credentials>,
+        status: Arc<Status>,
     ) -> Peers {
         let content = match &self.relay {
             Some(relay) => Served::Cache(Arc::clone(relay.cache())),
@@ -513,6 +517,7 @@ impl Mirror {
             fixed,
             credentials,
             Arc::clone(&self.uploads),
+            status,
         )
     }
 
@@ -850,7 +855,7 @@ struct Peers {
 impl Peers {
     /// Serves `content`, the tags `listed` and the artifacts of `store` to other nodes on the peer address once `fixed`
     /// gives it, with the node identity of `credentials` (D14, D16, D36, D124); `fixed` gives `None` when the client
-    /// stops first. An address that cannot be listened on is logged: peers fall through to other nodes.
+    /// stops first. `status` waits for the listener from then on (D297).
     fn open(
         content: Served,
         listed: Listed,
@@ -858,6 +863,7 @@ impl Peers {
         fixed: impl Future<Output = Option<SocketAddr>> + Send + 'static,
         credentials: Arc<Credentials>,
         uploads: Arc<Uploads>,
+        status: Arc<Status>,
     ) -> Self {
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let task = tokio::spawn(async move {
@@ -872,12 +878,8 @@ impl Peers {
             let Some(address) = address else {
                 return;
             };
-            let listener = match tokio::net::TcpListener::bind(address).await {
-                Ok(listener) => listener,
-                Err(err) => {
-                    error!(%address, error = %err, "cannot listen on the peer address; this node serves no peers");
-                    return;
-                }
+            let Some(listener) = listen_peers(address, &status, stopped.as_mut()).await else {
+                return;
             };
             // The bound address: port 0 takes a port the kernel picks, as the tests do.
             let address = listener.local_addr().unwrap_or(address);
@@ -901,6 +903,41 @@ impl Peers {
         let _ = self.stop.send(());
         if let Err(err) = self.task.await {
             error!(error = %err, "the peer API panicked");
+        }
+    }
+}
+
+/// How long the agent waits before it tries again a peer address it could not listen on (D297).
+const PEER_RETRY: Duration = Duration::from_secs(10);
+
+/// Listens on the peer `address`, trying again every [`PEER_RETRY`] until it can or `stopped` ends; `/readyz` answers
+/// 503 meanwhile, since the reflectors already tell peers to fetch from the address (D297).
+async fn listen_peers(
+    address: SocketAddr,
+    status: &Status,
+    stopped: impl Future<Output = ()>,
+) -> Option<tokio::net::TcpListener> {
+    let mut stopped = std::pin::pin!(stopped);
+    loop {
+        match tokio::net::TcpListener::bind(address).await {
+            Ok(listener) => {
+                status.peers_listening(true);
+                return Some(listener);
+            }
+            // Only a failure turns `/readyz` to 503: a ready agent that listens at once never blinks.
+            Err(err) => {
+                status.peers_listening(false);
+                error!(
+                    %address,
+                    error = %err,
+                    retry = ?PEER_RETRY,
+                    "cannot listen on the peer address; trying again"
+                );
+            }
+        }
+        tokio::select! {
+            () = tokio::time::sleep(PEER_RETRY) => {}
+            () = &mut stopped => return None,
         }
     }
 }
@@ -999,6 +1036,8 @@ struct Links {
     up: Option<watch::Sender<Option<tokio::time::Instant>>>,
     /// The node's zone, as the zone task keeps it (D219, D223).
     zone: watch::Receiver<Option<Zone>>,
+    /// What `/readyz` answers, which waits for the peer API once its address is fixed (D297).
+    status: Arc<Status>,
 }
 
 /// Where the zone comes from: `peer.zone`, or with `"auto"` the label of the node the identity names (D223).
@@ -1078,6 +1117,7 @@ fn open_sharing(
             Arc::clone(store),
             client.fixed_peer_address(),
             credentials,
+            Arc::clone(&links.status),
         );
         *sharing = Some(Sharing {
             client,
@@ -1130,6 +1170,39 @@ mod tests {
         let start = std::time::Instant::now();
         linked_or_after(receiver, Duration::from_secs(60)).await;
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn readyz_waits_for_a_peer_address_taken_until_it_is_freed() {
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let status = Status::new(recorder.handle(), false);
+        status.mirror_listening();
+        status.nri_registered(true);
+        assert!(status.ready());
+        let taken = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = taken.local_addr().unwrap();
+        let mut listening = std::pin::pin!(listen_peers(address, &status, std::future::pending()));
+        let waited = tokio::time::timeout(PEER_RETRY * 3, listening.as_mut()).await;
+        assert!(waited.is_err(), "listened on a taken address");
+        assert!(!status.ready());
+        drop(taken);
+        let listener = listening.await.unwrap();
+        assert_eq!(listener.local_addr().unwrap(), address);
+        assert!(status.ready());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_peer_address_taken_is_tried_until_the_stop() {
+        let status = Status::new(
+            metrics_exporter_prometheus::PrometheusBuilder::new()
+                .build_recorder()
+                .handle(),
+            false,
+        );
+        let taken = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let stopped = tokio::time::sleep(PEER_RETRY * 3);
+        let listened = listen_peers(taken.local_addr().unwrap(), &status, stopped).await;
+        assert!(listened.is_none());
     }
 
     #[test]

@@ -25,6 +25,7 @@ pub struct Status {
     stopping: AtomicBool,
     mirror: AtomicBool,
     reflector: AtomicBool,
+    peers: AtomicBool,
     nri: AtomicBool,
     pprof: AtomicBool,
     metrics: PrometheusHandle,
@@ -40,6 +41,7 @@ impl Status {
             stopping: AtomicBool::new(false),
             mirror: AtomicBool::new(false),
             reflector: AtomicBool::new(!reflector),
+            peers: AtomicBool::new(true),
             nri: AtomicBool::new(false),
             pprof: AtomicBool::new(false),
             metrics,
@@ -57,6 +59,12 @@ impl Status {
         self.reflector.store(true, Ordering::Relaxed);
     }
 
+    /// The peer API listens (`true`), or tries to listen on the peer address the client fixed (`false`): `/readyz` waits
+    /// for it from then on, not before, since the address may wait for a reflector stream (D297).
+    pub fn peers_listening(&self, listening: bool) {
+        self.peers.store(listening, Ordering::Relaxed);
+    }
+
     /// The gate is registered with the runtime's NRI, its `Configure` answered, or no longer is: `/readyz` waits for
     /// it (D41, D45, D168).
     pub fn nri_registered(&self, registered: bool) {
@@ -69,6 +77,7 @@ impl Status {
         !self.stopping.load(Ordering::Relaxed)
             && self.mirror.load(Ordering::Relaxed)
             && self.reflector.load(Ordering::Relaxed)
+            && self.peers.load(Ordering::Relaxed)
             && self.nri.load(Ordering::Relaxed)
     }
 

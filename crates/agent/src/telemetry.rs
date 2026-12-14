@@ -20,6 +20,8 @@ pub const GATE_TOTAL: &str = "speculaire_gate_total";
 pub const GATE_SECONDS: &str = "speculaire_gate_seconds";
 /// `speculaire_config_reload_failures_total`: reloads rejected while the previous config stays in use (D30).
 pub const CONFIG_RELOAD_FAILURES: &str = "speculaire_config_reload_failures_total";
+/// `speculaire_panics_total`: panics in any thread of the agent, each a task gone (D296).
+pub const PANICS: &str = "speculaire_panics_total";
 /// `speculaire_cache_loads_total`: loads of `cache.bin` at startup, by `result` (D31, D176).
 pub const CACHE_LOADS: &str = "speculaire_cache_loads_total";
 /// `speculaire_prewarm_pulls_total`: images members pushed, by what became of them (D188).
@@ -94,6 +96,7 @@ pub fn install() -> anyhow::Result<PrometheusHandle> {
     describe();
     gauge!(NRI_CONNECTED).set(0);
     counter!(CONFIG_RELOAD_FAILURES).absolute(0);
+    counter!(PANICS).absolute(0);
     for result in ["loaded", "discarded"] {
         counter!(CACHE_LOADS, "result" => result).absolute(0);
         counter!(speculaire_artifacts::metrics::STORE_LOADS, "result" => result).absolute(0);
@@ -155,6 +158,10 @@ fn describe() {
     describe_counter!(
         CONFIG_RELOAD_FAILURES,
         "Reloads rejected; the previous config is still in use"
+    );
+    describe_counter!(
+        PANICS,
+        "Panics in any thread of the agent; the task each ran is gone"
     );
     describe_counter!(
         CACHE_LOADS,

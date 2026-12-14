@@ -13,6 +13,7 @@ mod listen;
 pub mod log;
 pub mod node;
 mod open_files;
+mod panics;
 mod prewarm;
 pub mod profile;
 mod pulls;

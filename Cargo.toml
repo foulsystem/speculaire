@@ -164,7 +164,7 @@ toml_parser = "1.1.5"
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
 tracing = "0.1.44"
 tracing-journald = "0.3.2"
-# D233: spans exported over OTLP/gRPC, on the tonic of `containerd-client`.
+# D233: spans exported over OTLP/gRPC, on the tonic of `containerd-client`; D295: their export errors and drops logged.
 opentelemetry = { version = "0.33.1", default-features = false, features = [
   "trace",
 ] }
@@ -173,6 +173,7 @@ opentelemetry_sdk = { version = "0.33.1", default-features = false, features = [
 ] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = [
   "grpc-tonic",
+  "internal-logs",
   "trace",
 ] }
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
