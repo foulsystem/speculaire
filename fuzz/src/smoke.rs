@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::{TARGETS, values};
+use crate::{Entry, TARGETS, values};
 
 /// The seeds of `target` that libFuzzer reads: the files of `seeds/<target>/`, and those `just fuzz-seeds` derives
 /// into `target/seeds/<target>/`.
@@ -41,15 +41,13 @@ fn variants(seed: &[u8]) -> impl Iterator<Item = Vec<u8>> {
     prefixes.chain(flips)
 }
 
-#[test]
-fn every_target_survives_its_seeds_and_their_variants() {
-    for (name, entry) in TARGETS {
-        let seeds = seeds(name);
-        assert!(!seeds.is_empty(), "{name} has no seed");
-        for seed in seeds {
-            entry(&seed);
-            variants(&seed).for_each(|variant| entry(&variant));
-        }
+/// Runs `entry` on every seed of `target` and every variant of each: the smoke test `survives::<target>`.
+pub(crate) fn survives(target: &str, entry: Entry) {
+    let seeds = seeds(target);
+    assert!(!seeds.is_empty(), "{target} has no seed");
+    for seed in seeds {
+        entry(&seed);
+        variants(&seed).for_each(|variant| entry(&variant));
     }
 }
 

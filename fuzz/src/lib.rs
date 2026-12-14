@@ -1,7 +1,7 @@
 //! Fuzz entry points: one function per parser of outside data, each fed arbitrary bytes and required never to panic.
 //!
 //! `cargo-fuzz` (nightly) reaches them through the shims in `fuzz_targets/`; `cargo test --lib` (stable,
-//! `just fuzz-smoke`) replays the seeds plus mutated variants through [`TARGETS`].
+//! `just fuzz-smoke`) replays the seeds plus mutated variants, one test per target of [`TARGETS`].
 
 #![forbid(unsafe_code)]
 #![expect(
@@ -33,47 +33,66 @@ use tokio::time::Instant;
 /// A fuzz entry point.
 pub type Entry = fn(&[u8]);
 
-/// Every target by name; `fuzz_targets/<name>.rs` and this list stay in step (checked by the smoke test).
-pub const TARGETS: &[(&str, Entry)] = &[
-    ("config", config),
-    ("config_values", config_values),
-    ("containerd_config", containerd_config),
-    ("hosts_toml", hosts_toml),
-    ("hosts_edit", hosts_edit),
-    ("registries_conf", registries_conf),
-    ("auth_json", auth_json),
-    ("crio_inspect", crio_inspect),
-    ("runtime_version", runtime_version),
-    ("kube_status", kube_status),
-    ("kubeconfig", kubeconfig),
-    ("node_zone", node_zone),
-    ("www_authenticate", www_authenticate),
-    ("token_answer", token_answer),
-    ("manifest", manifest),
-    ("image_config", image_config),
-    ("mirror_request", mirror_request),
-    ("peer_response", peer_response),
-    ("reference", reference),
-    ("node_subject", node_subject),
-    ("reflect", reflect),
-    ("reflect_frame", reflect_frame),
-    ("nri_mux", nri_mux),
-    ("nri_request", nri_request),
-    ("nri_create", nri_create),
-    ("containerd_event", containerd_event),
-    ("referrers", referrers),
-    ("link", link),
-    ("retry_after", retry_after),
-    ("duration", duration),
-    ("profile_query", profile_query),
-    ("policy", policy),
-    ("trusted_root", trusted_root),
-    ("bundle", bundle),
-    ("simplesigning", simplesigning),
-    ("statement", statement),
-    ("sbom", sbom),
-    ("cache_bin", cache_bin),
-];
+/// Lists the targets once, as [`TARGETS`] and as one smoke test each, `survives::<name>`, which the test harness runs
+/// in parallel (D294).
+macro_rules! targets {
+    ($($name:ident),+ $(,)?) => {
+        /// Every target by name; `fuzz_targets/<name>.rs` and this list stay in step (checked by the smoke test).
+        pub const TARGETS: &[(&str, Entry)] = &[$((stringify!($name), $name)),+];
+
+        /// Each target on its seeds and their variants.
+        #[cfg(test)]
+        mod survives {
+            $(
+                #[test]
+                fn $name() {
+                    crate::smoke::survives(stringify!($name), crate::$name);
+                }
+            )+
+        }
+    };
+}
+
+targets!(
+    config,
+    config_values,
+    containerd_config,
+    hosts_toml,
+    hosts_edit,
+    registries_conf,
+    auth_json,
+    crio_inspect,
+    runtime_version,
+    kube_status,
+    kubeconfig,
+    node_zone,
+    www_authenticate,
+    token_answer,
+    manifest,
+    image_config,
+    mirror_request,
+    peer_response,
+    reference,
+    node_subject,
+    reflect,
+    reflect_frame,
+    nri_mux,
+    nri_request,
+    nri_create,
+    containerd_event,
+    referrers,
+    link,
+    retry_after,
+    duration,
+    profile_query,
+    policy,
+    trusted_root,
+    bundle,
+    simplesigning,
+    statement,
+    sbom,
+    cache_bin,
+);
 
 /// The agent's config file, as `check-config` and the agent read it (D30, D60).
 ///
