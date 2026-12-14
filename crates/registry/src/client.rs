@@ -185,8 +185,7 @@ impl Client {
         if let Some(challenge) = challenges.iter().find(|c| c.scheme == "bearer") {
             return self
                 .fetch_token(client, endpoint, credentials, challenge, key)
-                .await
-                .map(Some);
+                .await;
         }
         if challenges.iter().any(|c| c.scheme == "basic")
             && let Credentials::Login {
@@ -198,6 +197,8 @@ impl Client {
         Ok(None)
     }
 
+    /// The token the challenge's realm gives; `None` when the realm denies the credentials, a 401 or a 403, as
+    /// `docker_auth` does where Docker Hub gives a token that grants nothing (D298).
     async fn fetch_token(
         &self,
         client: &HyperClient,
@@ -205,7 +206,7 @@ impl Client {
         credentials: &Credentials,
         challenge: &Challenge,
         key: &Key,
-    ) -> Result<HeaderValue, Error> {
+    ) -> Result<Option<HeaderValue>, Error> {
         let failed = |message: String| Error::Token {
             authority: endpoint.authority.clone(),
             message,
@@ -238,10 +239,6 @@ impl Client {
                 identity_token: Some(identity),
                 ..
             } => {
-                let form = |text: &str| {
-                    percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC)
-                        .to_string()
-                };
                 let body = format!(
                     "grant_type=refresh_token&service={}&scope={}&client_id={CLIENT_ID}&refresh_token={}",
                     form(service),
@@ -296,6 +293,10 @@ impl Client {
             .await
             .map_err(|e| failed(format!("reading the token: {e}")))?
             .to_bytes();
+        if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+            debug!(%status, "the token endpoint denies the credentials");
+            return Ok(None);
+        }
         if status != StatusCode::OK {
             return Err(failed(format!("the token endpoint answered {status}")));
         }
@@ -304,7 +305,7 @@ impl Client {
         let authorization = bearer(&token);
         self.tokens
             .put(key.clone(), token, lifetime, Instant::now());
-        Ok(authorization)
+        Ok(Some(authorization))
     }
 
     /// The hyper client for the trust and dial timeout of `endpoint`, made on first use.
@@ -358,6 +359,11 @@ fn challenges_of(headers: &HeaderMap) -> Vec<Challenge> {
         .collect::<Vec<_>>()
         .join(", ");
     challenge::parse(&joined)
+}
+
+/// `text` as a field of an `application/x-www-form-urlencoded` body.
+fn form(text: &str) -> String {
+    percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
 /// An `Authorization: Bearer` value, marked sensitive so that no debug output of it prints.

@@ -470,16 +470,14 @@ fn an_image_whose_artifacts_no_source_serves_is_unverifiable_until_a_peer_discov
     let b = Holder::pull(&worker, &case, &reference);
     let since = cluster.clock(&worker.name).unwrap();
     let unverifiable = {
-        // B starts without upstreams: it discovers nothing. A pulls from B once a reflector names B.
+        // B starts without upstreams: it discovers nothing. A pulls from upstream while its agent is stopped, as a
+        // node gets from peers no manifest upstream has not given it (D298), then starts without upstreams.
         let _b_alone = cluster.reject_upstreams(&b.name).unwrap();
         cluster.start_agent(&b.name).unwrap();
+        cluster.stop_agent(&worker.name).unwrap();
+        worker.sh(&format!("crictl pull {reference}"));
         let _a_alone = cluster.reject_upstreams(&worker.name).unwrap();
-        let pull = ["crictl", "pull", reference.as_str()];
-        until(
-            WITHIN,
-            || format!("{} never pulled from {}", worker.name, b.name),
-            || cluster.exec_output(&worker.name, &pull).unwrap().success,
-        );
+        cluster.start_agent(&worker.name).unwrap();
         let line = format!("verdict of {root} under fixtures: unverifiable: artifacts unreachable");
         let unverifiable = logged(&worker, since, &line);
         let metrics = cluster.metrics(&worker.name).unwrap();

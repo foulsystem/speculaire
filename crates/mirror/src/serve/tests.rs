@@ -75,14 +75,22 @@ fn write_files(dir: &Path, mirror: &Mirror) {
     }
 }
 
-async fn start<C: Content>(content: C) -> Server {
-    // Unlinked, the fetcher fetches nothing: these tests are of what the node holds.
-    let fetcher = crate::fetch::Fetcher::new(crate::fetch::Settings {
+/// Unlinked, the fetcher fetches nothing: these tests are of what the node holds.
+fn unlinked() -> crate::fetch::Fetcher {
+    crate::fetch::Fetcher::new(crate::fetch::Settings {
         stall_timeout: std::time::Duration::from_secs(5),
         deny_ttl: std::time::Duration::from_secs(600),
         resolve_tags: true,
-    });
-    start_pulls(Local::new(content, fetcher)).await
+    })
+}
+
+async fn start<C: Content>(content: C) -> Server {
+    start_pulls(Local::new(
+        content,
+        unlinked(),
+        crate::clearance::tests::open().await,
+    ))
+    .await
 }
 
 async fn start_pulls<P: Pulls>(pulls: P) -> Server {
@@ -378,6 +386,38 @@ async fn a_manifest_is_served_with_the_media_type_it_names_or_its_shape_implies(
         let answer = get(&mut sender, &manifest_path(&digest_of(seed))).await;
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{seed}");
     }
+}
+
+#[tokio::test]
+async fn a_manifest_the_node_holds_is_a_404_when_the_node_could_not_pull_it_itself_and_its_blobs_are_served()
+ {
+    let (manifest, blob) = (digest_of(1), digest_of(2));
+    let held = HashMap::from([
+        (manifest.clone(), Bytes::from_static(br#"{"layers":[]}"#)),
+        (blob.clone(), pattern(10)),
+    ]);
+    let server = start_pulls(Local::new(
+        Fake(held),
+        unlinked(),
+        crate::clearance::tests::closed(),
+    ))
+    .await;
+    let mut sender = client(&server).await;
+    for method in [Method::GET, Method::HEAD] {
+        let answer = ask(&mut sender, method.clone(), &manifest_path(&manifest), None).await;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{method}");
+    }
+    assert_eq!(
+        get(&mut sender, &blob_path(&blob)).await.status,
+        StatusCode::OK
+    );
+    // Without `ns`, no runtime asks: served.
+    let answer = get(
+        &mut sender,
+        &format!("/v2/library/busybox/manifests/{manifest}"),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK);
 }
 
 #[tokio::test]

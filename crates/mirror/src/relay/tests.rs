@@ -305,6 +305,10 @@ impl Node {
             fetcher,
             Arc::clone(&self.config) as Arc<dyn Registries>,
             Arc::new(images),
+            Clearance::new(
+                Arc::clone(&self.config) as Arc<dyn Registries>,
+                String::new(),
+            ),
         )
     }
 }
@@ -983,6 +987,32 @@ async fn a_tag_and_the_manifests_below_it_come_from_peers_before_upstream() {
         (&layer, &image.layers[0]),
     ];
     let (a, _) = nodes.listing("node-a", &held, listed, 4).await;
+    // A node that could not pull the tag itself asks upstream for it (D298), whose 401 is a 404.
+    let tag_path = "/v2/app/web/manifests/1.0";
+    node.registry.put(
+        tag_path,
+        Reply {
+            requires: Some("Basic none"),
+            ..Reply::ok(index.clone())
+        },
+    );
+    let denied = node.relay_from(
+        1 << 30,
+        Listed(Vec::new()),
+        nodes.fetcher(vec![a.clone()], SETTINGS),
+    );
+    assert!(is_missing(
+        &denied
+            .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
+            .await
+    ));
+    assert_eq!(
+        node.registry.requests(),
+        [format!("HEAD {tag_path}"), format!("GET {tag_path}")]
+    );
+    // A node that could: one head upstream, the rest from the peer.
+    node.registry.put(tag_path, Reply::ok(index.clone()));
+    node.registry.log.lock().unwrap().clear();
     let relay = node.relay_from(
         1 << 30,
         Listed(Vec::new()),
@@ -1013,11 +1043,7 @@ async fn a_tag_and_the_manifests_below_it_come_from_peers_before_upstream() {
         .await
         .unwrap();
     assert_eq!(got.source, metrics::Source::Peer);
-    assert!(
-        node.registry.requests().is_empty(),
-        "{:?}",
-        node.registry.requests()
-    );
+    assert_eq!(node.registry.requests(), [format!("HEAD {tag_path}")]);
 }
 
 /// A seccomp profile from a registry (KEP-6061) is a manifest by digest whose config is the profile's media type and

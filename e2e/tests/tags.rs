@@ -1,7 +1,7 @@
 //! A pull by tag resolves from the peers whose runtime lists the tag, else upstream (D123).
 //!
-//! A, the first worker, holds [`SIGNED`]; B, the second worker, which runs no reflector, pulls it with upstream
-//! unreachable and restarts after; C, the control plane, pulls it with `mirror.resolve_tags` off. The upstream's access
+//! A, the first worker, holds [`SIGNED`]; B, the second worker, which runs no reflector, pulls it, then again with
+//! upstream unreachable, and restarts after; C, the control plane, pulls it with `mirror.resolve_tags` off. The upstream's access
 //! log, read by client, is the oracle: another node's discovery asks upstream for the image's artifacts whenever its
 //! image list changes (D121). The tests remove the image from every node, so they run one at a time.
 #![expect(
@@ -184,6 +184,10 @@ impl Drop for Off<'_> {
 fn a_tag_pulled_on_a_resolves_on_b_from_a_while_b_cannot_reach_upstream() {
     let nodes = Nodes::new();
     let reference = nodes.only_a_holds_signed();
+    // B serves only what upstream gave it within 5 minutes, and keeps it during an outage (D298): it pulls once first.
+    nodes.pulled(&nodes.b, &reference);
+    nodes.sh(&nodes.b, &format!("crictl rmi {reference}"));
+    nodes.wait_holders(&reference, &[&nodes.a]);
     let (pulls, peer) = (
         nodes.upstream_pulls(&nodes.b, SIGNED),
         nodes.metric(&nodes.b, PEER),

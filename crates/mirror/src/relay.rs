@@ -31,6 +31,7 @@ use speculaire_runtime::registries::{self, Registries, Source};
 use tracing::{debug, warn};
 
 use crate::cache::{Cache, Writer};
+use crate::clearance::Clearance;
 use crate::fetch::{Download, Fetcher};
 use crate::listed::Listed;
 use crate::metrics;
@@ -106,6 +107,7 @@ pub struct Relay {
     fetcher: Fetcher,
     client: Client,
     registries: Arc<dyn Registries>,
+    clearance: Clearance,
     known: Known,
     /// The runtime's image list, whose blobs the cache evicts last (D67); `None` until it is first read.
     listed: Listed,
@@ -113,19 +115,22 @@ pub struct Relay {
 
 impl Relay {
     /// A relay that keeps what it serves in `cache`, and fetches a blob from peers with `fetcher`, else where
-    /// `registries` say. It follows `images` on a task of its own, which ends with the relay.
+    /// `registries` say. It follows `images` on a task of its own, which ends with the relay. It serves a tag peers
+    /// resolve only when `clearance` finds it open (D298).
     #[must_use]
     pub fn new(
         cache: Cache,
         fetcher: Fetcher,
         registries: Arc<dyn Registries>,
         images: Arc<dyn Images>,
+        clearance: Clearance,
     ) -> Self {
         Self {
             cache: Arc::new(cache),
             fetcher,
             client: Client::new(),
             registries,
+            clearance,
             known: Known::new(),
             listed: Listed::follow(images),
         }
@@ -238,8 +243,11 @@ impl Relay {
                 return answer;
             }
         }
+        // A tag peers resolve is served when the node could pull it itself, else upstream checks the pod's credentials
+        // (D298). A manifest by digest is known only from upstream, or below a tag so served.
         if let Some(tagged) = pull.tagged()
             && let Some(resolved) = self.fetcher.tag(&tagged).await
+            && self.clearance.open(pull.name, asked).await
             && let Some(answer) = self
                 .peer_manifest(pull, &resolved.digest, &resolved.bytes, resolved.media_type)
                 .await

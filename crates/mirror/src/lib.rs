@@ -10,6 +10,7 @@
 #[cfg(feature = "bench")]
 pub mod bench;
 pub mod cache;
+pub mod clearance;
 pub mod fetch;
 pub mod listed;
 pub mod metrics;

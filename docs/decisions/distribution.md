@@ -228,7 +228,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Measured (M2 step 03, arm64, Docker):** on CRI-O 1.37.2 `speculaire configure` wrote the drop-in and the three certificate files, the journal logged `Applied new registry configuration`, and `crictl pull docker.io/library/busybox:1.36.1` sent `GET /v2/` to a TLS server on `127.0.0.1:7480` with the client certificate; with that server killed the pull went on to Docker Hub and succeeded. `unconfigure` kept an admin's `50-admin.conf` with an edit made after `configure`, and a pull after it succeeded; the same on the three CRI-O legs of each architecture in CI run 43182634661.
 - **Revisit when:** CRI-O gains a per-blob fallback across sources (D66), or a node's CRI-O sets `registries_conf` (D80).
 
-## D85: The mirror is hyper over TLS 1.3, finds a held blob by its digest in the content directory, and is checked by the distribution-spec suite (amends D5, D14, D55, D82; amended by D102, D108, D110, D123, D129)
+## D85: The mirror is hyper over TLS 1.3, finds a held blob by its digest in the content directory, and is checked by the distribution-spec suite (amends D5, D14, D55, D82; amended by D102, D108, D110, D123, D129, D298)
 
 - **Decision:**
   - **Stack:** crate `speculaire-mirror`. `hyper` 1 (HTTP/1 only) serves each connection that `tokio-rustls` accepts, with rustls on aws-lc-rs and no `tls12` feature, so TLS 1.3 is the only version the binary has. `WebPkiClientVerifier` requires a client certificate that the local CA signed (D14). A client has 10 s for the handshake and for its request headers. The router is a `match` on the path, not axum's: a name has any number of segments, which axum's routes cannot match before `/blobs/<digest>`.
@@ -248,7 +248,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - `crictl pull docker.io/library/busybox:1.36.0` sent the mirror a manifest request that counted as `fall_through`, and the pull succeeded, on containerd 2.4 and CRI-O 1.37; a client without the certificate, and one that did not trust the CA, were refused.
 - **Revisit when:** a node needs a mirror on TLS 1.2, or the suite's `results.yaml` panic is fixed upstream: then `check` reads `junit.xml`.
 
-## D88: The upstream client is our own on hyper; the relay on CRI-O keeps a blob cache and tokens per host and scope (amends D17, D53, D67, D83; amended by D111, D119, D123, D129, D218, D308, D309)
+## D88: The upstream client is our own on hyper; the relay on CRI-O keeps a blob cache and tokens per host and scope (amends D17, D53, D67, D83; amended by D111, D119, D123, D129, D218, D298, D308, D309)
 
 - **Decision:**
   - **Client:** crate `speculaire-registry`, our own on `hyper` 1 and `tokio-rustls`, not `oci-client`. It asks an *endpoint* (D89) for one `GET` or `HEAD` and returns the status, the headers and the body still to be read, so the relay streams a blob to CRI-O and to a temporary file while hashing it (D7, D67). TLS is built per endpoint from its own trust (the CA files, a client certificate, `insecure`), on the system's roots (`rustls-native-certs`) and aws-lc-rs; one connection pool per distinct trust. TLS 1.2 is enabled for the upstream client only: registries that a runtime reaches may speak nothing newer, and the mirror's server config still names 1.3 alone (D85).
@@ -300,7 +300,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Measured (M3 step 04):** `just e2e containerd 2.4` and `just e2e crio 1.37` pass `e2e/tests/peer.rs` in 1.1 s and 0.8 s: the second worker's peer API serves a pulled 1 MiB layer whole (SHA-256 checked) and its first 100 bytes as a `206` to the first worker's kubelet certificate, and refuses a client without a certificate and one with kube-apiserver's `apiserver-kubelet-client` certificate, of the cluster CA but not a node's. In `crates/mirror/src/peer/tests.rs`, with `peer.max_uploads = 1`, a second `GET` of a body while a 64 MiB one is in flight answers `503` at once, and once stopping a new request answers `503` while the 64 MiB body in flight completes. The agent's own drain is D110's test.
 - **Revisit when:** peers need a request the mirror's parser does not route, or a node must serve on several addresses.
 
-## D102: The fetcher races and hedges the holders, resumes with `Range`, and on containerd serves nothing it has not checked (amends D7, D24, D52, D66, D67, D73, D85, D98; amended by D103, D123, D126, D196, D205, D222, D244)
+## D102: The fetcher races and hedges the holders, resumes with `Range`, and on containerd serves nothing it has not checked (amends D7, D24, D52, D66, D67, D73, D85, D98; amended by D103, D123, D126, D196, D205, D222, D244, D298)
 
 - **Decision:**
   - **Where:** `speculaire_mirror::fetch::Fetcher`, linked once P2P starts to a `Lookup` (the agent's adapter over the reflector client) and the node identity. Before that, or when the lookup fails, names no holder or only denied ones, the pull falls through (D66).
@@ -377,7 +377,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - The client sees endpoints, not reloads: an unused pool is the sign of a replaced trust. Kept, each rotation of a client certificate added a pool and its rustls config for the agent's life.
 - **Revisit when:** containerd applies `dial_timeout` beyond the TCP connect, or hosts with many distinct timeouts make the pools per key costly.
 
-## D123: Peers that hold a tag resolve it, unless `mirror.resolve_tags` is off (amends D6, D66, D82, D85, D88, D99, D100, D102; amended by D127)
+## D123: Peers that hold a tag resolve it, unless `mirror.resolve_tags` is off (amends D6, D66, D82, D85, D88, D99, D100, D102; amended by D127, D298)
 
 - **Decision:**
   - **Announcement:** each agent announces every tag the runtime lists (CRI `ListImages` `repoTags`, followed as D121 follows the image list), under the key `sha256("speculaire tag\0" + "<registry>/<repository>:<tag>")`, the name normalised as containerd names it (`speculaire_oci::tagged::Tagged`, D81): `busybox` is `docker.io/library/busybox`, and a name without a tag is no tag. The key sits beside the blob digests in the same holdings, on the same wire and index (D97, D99); a digest never collides with it, since no blob hashes to a domain-separated string.
@@ -428,13 +428,13 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Measured (locally on Docker Desktop arm64, kind, containerd 2.3.7, Kubernetes 1.37):** right after every reflector listed the first worker for `e2e/signed:1`, the second worker asked the first's peer API for the tag. Before, 5 of 300 rounds answered 404, still 404 3 s later, all while a build loaded the host. After, 300 of 300 answered 200 under a constant load. An agent logging each read saw, in 16 of 272 pulls, the last read at a hint list the tag without the digest; the read 1 s later listed it. `e2e/tests/tags.rs` passed 10 times in a row.
 - **Revisit when:** containerd lists a reference before it publishes its event, or the peer API resolves a tag without a repository digest.
 
-## D129: The CRI-O relay passes upstream's refusal on: a 429 with its `Retry-After`, a 502 when upstream failed (amends D85, D88)
+## D129: The CRI-O relay passes upstream's refusal on: a 429 with its `Retry-After`, a 502 when upstream failed (amends D85, D88; amended by D298)
 
 - **Decision:**
   - **Statuses:** when no source serves a relayed manifest or blob, CRI-O gets the worst of the sources' answers: a `429` with upstream's `Retry-After`, as upstream wrote it, when one refused (D128's refusal: a `429`, or a `503` with `Retry-After`); else a `502` when one failed: no connection, a `5xx` or another unexpected status, a body that broke off, a manifest that is not the digest asked for, a `HEAD` without `Content-Length`; else a `404`. A `404`, `401` or `403` from upstream is a `404`: upstream has no such content, or denies it to the node, and CRI-O pulls it itself with the pod's secret (D66, D88). So is a manifest the relay does not read, of an unknown media type.
   - **Log:** each `429` or `502` is one `warn` line with the host, the status or the failure, the name and the reference (the digest, or the tag); a `404` stays at `debug`.
   - **Metrics:** `speculaire_mirror_requests_total{result="refused"}` counts them; a refusal's first byte counts under `speculaire_mirror_first_byte_seconds{source="fall_through"}`.
-  - **Scope:** only the relay. containerd's mirror sends no upstream request, and the mirror's other misses stay `404` (D85).
+  - **Scope:** only the relay. containerd's mirror sends upstream only the checks of D298, and the mirror's other misses stay `404` (D85).
 - **Because:**
   - CRI-O asks for the platform manifest only from the source that gave it the index, with no fallback (container-libs common/v0.70.0-87 `image/docker/docker_image_src.go:286-291`). A `404` there fails the pull for good: run 43761469786's CRI-O 1.36 leg failed after the relay turned Docker Hub's `429` into one.
   - containers/image retries a `429` up to 5 times, waiting `Retry-After`, at most 60 s, or a backoff from 2 s (`image/docker/docker_client.go:59-61,541-623`): passed on, the limit delays the pull rather than failing it. For the first manifest, CRI-O moves to its next source after a `502` as after a `404` (`docker_image_src.go:115-140`), and kubelet retries a pull that failed.
@@ -558,6 +558,25 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** a pod keeps the file it started with when the node replaces `/etc/resolv.conf` by a rename, as DHCP clients do; a restart reads the new one (`docs/support.md` § Known limits).
 - **Revisit when:** the kubelet gives host-network pods the node's own `/etc/resolv.conf`, or the agent pulls through cluster DNS.
 
+## D298: The mirror serves a manifest from the node or from peers only when upstream gives it to the node (amends D85, D88, D102, D123, D129)
+
+- **Decision:**
+  - **Check:** before the mirror answers a manifest, by tag or by digest, with what the node holds or a peer sent, it sends upstream a `HEAD` of that reference with the node's own registry config and credentials (D17, D89), as it would fetch it, skipping its own mirror endpoint. A `200` from any endpoint opens it; else a `401` or `403` closes it; else a `404` closes it for this request only. An endpoint that does not answer counts only when none answers: CRI-O tries an insecure registry on HTTPS before HTTP. A closed manifest is a fall through: `404`, and the runtime asks upstream with the pod's pull secret, if any.
+  - **Below:** on containerd, a manifest found open whose bytes the mirror serves, a tag from peers or a digest a peer sent, opens its digest and, when it is an index, the manifests it lists, under the same name for 5 minutes: the credentials that pull a manifest pull what it lists. A pull by tag sends one check.
+  - **Cache:** a verdict holds 5 minutes, per name and reference, at most 4096 of them, all expired ones dropped when full. When upstream does not answer, or answers another status, a reference whose last verdict was open stays open for 5 more minutes; any other stays closed.
+  - **Scope:** on containerd, every manifest the mirror would serve from containerd's content or from peers, for a request that names its registry (`ns`, which containerd always sends: v2.4.3 `core/remotes/docker/resolver.go:645-652`). On CRI-O, the tags peers resolve (D123): the relay's other manifests come from upstream with the node's credentials, or sit below one it served (D88). Blobs are unchanged: a blob is fetched only by its digest, which only a manifest names.
+  - **Token:** a token endpoint that refuses the node's credentials (`401`, `403`) leaves the registry's `401` as the answer: a closed check, and on CRI-O a `404` (D129), not a `502`.
+  - **Metrics:** `speculaire_mirror_clearances_total{result="open|closed|absent|failed"}`, one per check sent.
+- **Because:**
+  - A pod in any namespace, without a pull secret, ran a private image another pod had pulled with one: by tag from peers (D123), or by digest on the node that held it, even with `mirror.resolve_tags` off. Kubernetes 1.35 turns `KubeletEnsureSecretPulledImages` on: the kubelet pulls again to check a pod's credentials, the mirror answered that pull from containerd's content, and the kubelet recorded the image as pulled without credentials for every later pod.
+  - The runtime sends the mirror nothing that tells one pod's credentials from another's. containerd sends a pull's credentials to every host of the pull, mirrors included, since the kubelet sets no server address (v2.4.3 `internal/cri/server/images/image_pull.go:105-114`, `:358-394`; Kubernetes v1.36.6 `pkg/credentialprovider/keyring.go:118`): a mirror that challenged with `401` would collect every pod's secret. CRI-O keeps the pod's secret and pulls with it only after the relay's `404` (D66, D129). So the mirror checks what a pod without a secret gets on this node: the node's own credentials, which containerd and CRI-O use for such a pod anyway.
+  - A manifest `HEAD` costs one round trip and, on Docker Hub, no pull of the rate limit. Tags from peers keep their gain for every image the node could pull itself.
+  - Serving every manifest while upstream is down would reopen the hole for as long as the outage; keeping what was open lets a running agent keep pulling from peers.
+- **Cost:**
+  - One `HEAD` upstream per tag, or per digest pulled alone, per node every 5 minutes. A pull by tag from peers waits for it, about what resolving the tag upstream costs: the first pull of a tag on a node keeps its layers from peers but loses the gain of the tag (D123).
+  - While upstream is down, a node gets from peers only manifests it found open before; a restarted agent, none. An image made private upstream stays served for up to 5 minutes, or until upstream answers again. A manifest upstream no longer has, or that only nodes hold, is not shared (`docs/support.md` § Known limits).
+- **Measured:** the kind `bench` workflow, 4 rounds, from `1cacfbd` against main at `764be01`, on 2026-12-14: one check per pull by tag from peers (`speculaire_mirror_clearances_total{result="open"}`). Update p50 0.60 / 0.86 / 0.88 / 0.83 s against 0.06 / 0.27 / 0.39 / 0.34 on amd64, 0.78 / 0.59 / 1.48 / 0.86 against 0.14 / 0.16 / 0.89 / 0.78 on arm64, for 10MB-1 / 10MB-4 / 100MB-1 / 100MB-4; create unchanged within the noise. ghcr.io answers a manifest `HEAD` in about 0.25 s, 0.75 s with the token and the connection first. Before the index opened what it lists, two checks per pull: update p50 0.53–1.23 s on amd64.
+- **Revisit when:** a registry API tells whether a manifest is public without a round trip, or peers can share verdicts they can prove.
 
 ## D306: A peer's body brings 64 KiB per `peer.stall_timeout`, and on CRI-O a blob is no longer than its manifest says (amends D73, D205)
 

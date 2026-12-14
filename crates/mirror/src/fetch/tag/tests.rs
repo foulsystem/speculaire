@@ -65,7 +65,11 @@ async fn a_tag_resolves_from_a_holder_that_answers_after_one_that_does_not() {
     );
 
     // containerd names the registry apart, and asks for the head.
-    let local = Local::new(Held(HashMap::new()), fetcher);
+    let local = Local::new(
+        Held(HashMap::new()),
+        fetcher.clone(),
+        crate::clearance::tests::open().await,
+    );
     let reference = Reference::Tag("1.37");
     let pull = Pull {
         kind: Kind::Manifest,
@@ -76,9 +80,16 @@ async fn a_tag_resolves_from_a_holder_that_answers_after_one_that_does_not() {
         range: None,
         accept: None,
     };
-    let Answer::Served(source, response) = local.pull(pull).await else {
+    let Answer::Served(source, response) = local.pull(pull.clone()).await else {
         panic!("a tag a peer holds is served");
     };
+    // Unless the node could not pull it itself (D298).
+    let closed = Local::new(
+        Held(HashMap::new()),
+        fetcher,
+        crate::clearance::tests::closed(),
+    );
+    assert!(matches!(closed.pull(pull).await, Answer::Missing));
     assert_eq!(source, crate::metrics::Source::Peer);
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -160,4 +171,38 @@ async fn a_tag_no_holder_answers_with_a_manifest_is_a_miss_and_resolve_tags_off_
             r#"speculaire_tag_lookups_total{result="peer"} 0"#,
         ],
     );
+}
+
+#[tokio::test]
+async fn a_tag_served_from_peers_opens_its_manifest_by_digest_with_no_check_of_its_own() {
+    let mut nodes = Nodes::new();
+    let manifest = index(1);
+    let digest = sha(&manifest);
+    let holding = holder(&mut nodes, "node-b", &manifest, true).await;
+    let fetcher = nodes.fetcher(vec![holding], SETTINGS);
+    // Upstream serves the tag to the node, and nothing else.
+    let local = Local::new(
+        Held(HashMap::from([(digest.clone(), manifest)])),
+        fetcher,
+        crate::clearance::tests::open_only("/v2/app/web/manifests/1.37").await,
+    );
+    let (tag, by_digest) = (Reference::Tag("1.37"), Reference::Digest(digest.clone()));
+    let pull = |reference| Pull {
+        kind: Kind::Manifest,
+        name: "library/busybox",
+        namespace: Some("docker.io"),
+        reference: Some(reference),
+        head: false,
+        range: None,
+        accept: None,
+    };
+    assert!(matches!(
+        local.pull(pull(&by_digest)).await,
+        Answer::Missing
+    ));
+    assert!(matches!(local.pull(pull(&tag)).await, Answer::Served(..)));
+    assert!(matches!(
+        local.pull(pull(&by_digest)).await,
+        Answer::Served(..)
+    ));
 }

@@ -11,6 +11,7 @@ use anyhow::Context as _;
 use speculaire_artifacts::follow::Fetching;
 use speculaire_artifacts::{Discovery, Limits, Store};
 use speculaire_mirror::cache::Cache;
+use speculaire_mirror::clearance::Clearance;
 use speculaire_mirror::fetch::{self, Fetcher, Holder};
 use speculaire_mirror::listed::Listed;
 use speculaire_mirror::peer::Uploads;
@@ -582,6 +583,7 @@ async fn start_mirror(
     speculaire_mirror::metrics::describe_fetch();
     let (tell, asked) = tokio::sync::mpsc::unbounded_channel();
     let (serve, serving) = watch::channel(Serving::default());
+    let clearance = Clearance::new(Arc::clone(&registries), configured.to_string());
     let (task, relay, listed, refetch) = match node.fallback() {
         Fallback::PerBlob => {
             let NodeContent::Containerd(containerd) = node.content() else {
@@ -597,7 +599,7 @@ async fn start_mirror(
                 tokio::spawn(speculaire_mirror::serve(
                     listener,
                     tls,
-                    Arc::new(Local::new(node.content(), fetcher.clone())),
+                    Arc::new(Local::new(node.content(), fetcher.clone(), clearance)),
                     tell,
                     serve,
                     stopped,
@@ -616,6 +618,7 @@ async fn start_mirror(
                 fetcher.clone(),
                 registries,
                 node.images(),
+                clearance,
             ));
             speculaire_mirror::metrics::describe_relay();
             tokio::spawn({
@@ -1251,6 +1254,10 @@ mod tests {
                     dir.path().join("crio.sock"),
                     "systemctl",
                 )),
+                Clearance::new(
+                    Arc::new(ContainerdRegistries::new(dir.path().join("config.toml"))),
+                    String::new(),
+                ),
             ));
             let (stop, _stopped) = tokio::sync::oneshot::channel();
             let mirror = Mirror {

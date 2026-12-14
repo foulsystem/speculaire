@@ -473,7 +473,11 @@ async fn on_containerd_a_whole_get_of_a_digest_the_node_lacks_is_served_from_a_p
     let blob = pattern(1000, 0);
     let digest = sha(&blob);
     let (a, _) = nodes.peer("node-a", &[(&digest, &blob)], 4).await;
-    let local = Local::new(Held(HashMap::new()), nodes.fetcher(vec![a], SETTINGS));
+    let local = Local::new(
+        Held(HashMap::new()),
+        nodes.fetcher(vec![a], SETTINGS),
+        crate::clearance::tests::closed(),
+    );
     let reference = Reference::Digest(digest.clone());
     let pull = |head, range| Pull {
         kind: Kind::Blob,
@@ -506,6 +510,45 @@ async fn on_containerd_a_whole_get_of_a_digest_the_node_lacks_is_served_from_a_p
         local.pull(pull(false, Some("bytes=0-9"))).await,
         Answer::Missing
     ));
+}
+
+#[tokio::test]
+async fn on_containerd_a_manifest_a_peer_holds_is_served_only_when_the_node_could_pull_it_itself() {
+    use crate::pulls::{Answer, Local, Pull, Pulls as _};
+    use crate::request::Reference;
+    let mut nodes = Nodes::new();
+    let manifest = Bytes::from_static(br#"{"schemaVersion":2,"manifests":[]}"#);
+    let digest = sha(&manifest);
+    let (a, _) = nodes.peer("node-a", &[(&digest, &manifest)], 4).await;
+    let reference = Reference::Digest(digest.clone());
+    let pull = Pull {
+        kind: Kind::Manifest,
+        name: "library/busybox",
+        namespace: Some("docker.io"),
+        reference: Some(&reference),
+        head: false,
+        range: None,
+        accept: None,
+    };
+    let open = Local::new(
+        Held(HashMap::new()),
+        nodes.fetcher(vec![a.clone()], SETTINGS),
+        crate::clearance::tests::open().await,
+    );
+    let Answer::Served(source, response) = open.pull(pull.clone()).await else {
+        panic!("a manifest a peer holds is served");
+    };
+    assert_eq!(source, crate::metrics::Source::Peer);
+    assert_eq!(
+        response.into_body().collect().await.unwrap().to_bytes(),
+        manifest
+    );
+    let closed = Local::new(
+        Held(HashMap::new()),
+        nodes.fetcher(vec![a], SETTINGS),
+        crate::clearance::tests::closed(),
+    );
+    assert!(matches!(closed.pull(pull).await, Answer::Missing));
 }
 
 /// A whole `GET` of `reference`'s blob, as containerd sends it.
@@ -549,7 +592,11 @@ async fn on_containerd_a_blob_streams_from_a_peer_and_a_peer_that_stalls_fails_i
         stall_timeout: Duration::from_millis(300),
         ..SETTINGS
     };
-    let local = Local::new(Held(HashMap::new()), nodes.fetcher(vec![stalled], settings));
+    let local = Local::new(
+        Held(HashMap::new()),
+        nodes.fetcher(vec![stalled], settings),
+        crate::clearance::tests::closed(),
+    );
     let reference = crate::request::Reference::Digest(digest.clone());
     let Answer::Served(_, response) = local.pull(get_blob(&reference)).await else {
         panic!("a blob a peer answers for has its head served");
@@ -584,7 +631,11 @@ async fn on_containerd_a_wrong_blob_never_ends_and_its_peer_is_denied() {
     let (a, _) = nodes
         .peer("node-a", &[(&digest, &pattern(SIZE, 1))], 4)
         .await;
-    let local = Local::new(Held(HashMap::new()), nodes.fetcher(vec![a], SETTINGS));
+    let local = Local::new(
+        Held(HashMap::new()),
+        nodes.fetcher(vec![a], SETTINGS),
+        crate::clearance::tests::closed(),
+    );
     let reference = crate::request::Reference::Digest(digest.clone());
     let Answer::Served(_, response) = local.pull(get_blob(&reference)).await else {
         panic!("a blob a peer answers for has its head served");
@@ -616,7 +667,11 @@ async fn a_whole_blob_comes_from_a_later_round_whatever_size_the_first_said() {
     let got = fetcher.whole_up_to(Kind::Blob, &digest, u64::MAX).await;
     assert_eq!(got, Some(blob));
     // A stream has no later round: its head went out with A's size.
-    let local = Local::new(Held(HashMap::new()), nodes.fetcher(vec![a, b], SETTINGS));
+    let local = Local::new(
+        Held(HashMap::new()),
+        nodes.fetcher(vec![a, b], SETTINGS),
+        crate::clearance::tests::closed(),
+    );
     let reference = crate::request::Reference::Digest(digest.clone());
     let Answer::Served(_, response) = local.pull(get_blob(&reference)).await else {
         panic!("a blob a peer answers for has its head served");
