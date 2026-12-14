@@ -14,7 +14,7 @@ use speculaire_verify::Glob;
 pub use value::{
     Absolute, ByteSize, CollectorUrl, Interval, InvalidValue, LogFilter, Loopback, MaxUploads,
     NodeName, PeerAddress, PeerZone, Percent, PrewarmImages, ReflectorUrl, RegistryName, Span,
-    TrustedRoot, TufUrl,
+    StatePath, TrustedRoot, TufUrl,
 };
 
 /// Where the agent reads its settings when `--config` names no other file (D30).
@@ -468,13 +468,13 @@ pub struct Verify {
     /// The TUF repository the trust root comes from when none is pinned (D143).
     pub tuf_url: Restart<TufUrl>,
     /// Where the TUF metadata is kept, to serve when the repository cannot be reached (D143).
-    pub tuf_cache: Restart<Absolute>,
+    pub tuf_cache: Restart<StatePath>,
     /// How often the TUF metadata is refreshed (D143).
     pub tuf_refresh: Restart<Interval>,
     /// How long a stale verdict keeps serving during re-verification (D21).
     pub stale_max: Span,
     /// Where the verdicts and the signature results are saved across a restart (D31, D176).
-    pub cache: Restart<Absolute>,
+    pub cache: Restart<StatePath>,
 }
 
 impl Default for Verify {
@@ -483,10 +483,10 @@ impl Default for Verify {
             policy: Absolute::new("/etc/speculaire/policy.yaml"),
             trusted_root: Restart(TrustedRoot::PublicGood),
             tuf_url: Restart(TufUrl::default()),
-            tuf_cache: Restart(Absolute::new("/var/lib/speculaire/tuf")),
+            tuf_cache: Restart(StatePath::new("/var/lib/speculaire/tuf")),
             tuf_refresh: Restart(Interval::from_secs(21_600)),
             stale_max: Span::from_secs(3600),
-            cache: Restart(Absolute::new("/run/speculaire/cache.bin")),
+            cache: Restart(StatePath::new("/run/speculaire/cache.bin")),
         }
     }
 }
@@ -512,7 +512,7 @@ impl Default for Sbom {
 #[serde(default)]
 pub struct Artifacts {
     /// Where the *artifact store* keeps what discovery fetched (D121).
-    pub directory: Restart<Absolute>,
+    pub directory: Restart<StatePath>,
     /// How long the store keeps what a manifest fetched through the mirror names, when no listed image does (D153).
     pub grace: Restart<Span>,
 }
@@ -520,7 +520,7 @@ pub struct Artifacts {
 impl Default for Artifacts {
     fn default() -> Self {
         Self {
-            directory: Restart(Absolute::new("/var/lib/speculaire/artifacts")),
+            directory: Restart(StatePath::new("/var/lib/speculaire/artifacts")),
             grace: Restart(Span::from_secs(600)),
         }
     }
@@ -533,14 +533,14 @@ pub struct BlobCache {
     /// The bound of the blobs kept and in flight, above which the least recently served are evicted (D67, D205).
     pub max_size: ByteSize,
     /// Where the cache keeps its blobs (D67, D88).
-    pub directory: Restart<Absolute>,
+    pub directory: Restart<StatePath>,
 }
 
 impl Default for BlobCache {
     fn default() -> Self {
         Self {
             max_size: ByteSize::mebibytes(20 << 10),
-            directory: Restart(Absolute::new("/var/lib/speculaire/blobs")),
+            directory: Restart(StatePath::new("/var/lib/speculaire/blobs")),
         }
     }
 }

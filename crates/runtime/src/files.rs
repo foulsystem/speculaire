@@ -1,7 +1,7 @@
 //! Files written whole, by temporary file and rename (D55), each change synced with its directory.
 
 use std::io::{self, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// What a write or removal did to a file.
@@ -91,6 +91,20 @@ pub fn write_keeping_mode(
     write(path, contents, mode)
 }
 
+/// Makes `dir` and its missing parents with mode 0700, and sets `dir` to 0700 when it existed: a store of what
+/// private images hold, which no other user of the node may read (D308).
+///
+/// # Errors
+///
+/// When a directory cannot be made or set.
+pub fn make_private(dir: &Path) -> io::Result<()> {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
 /// Makes `dir` and its missing parents, with mode 0755 whatever the umask says.
 fn make_dir(dir: &Path) -> io::Result<()> {
     let missing: Vec<&Path> = dir
@@ -170,6 +184,20 @@ mod tests {
 
     fn mode(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().mode() & 0o7777
+    }
+
+    #[test]
+    fn a_private_directory_is_made_or_narrowed_to_0700() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = dir.path().join("a/b");
+        make_private(&new).unwrap();
+        assert_eq!(mode(&new), 0o700);
+        assert_eq!(mode(&dir.path().join("a")), 0o700);
+        let old = dir.path().join("c");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+        make_private(&old).unwrap();
+        assert_eq!(mode(&old), 0o700);
     }
 
     #[test]

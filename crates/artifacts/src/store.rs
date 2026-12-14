@@ -196,15 +196,16 @@ impl Drop for Collecting<'_> {
 }
 
 impl Store {
-    /// Opens the store below `directory`, creating it, deletes what an earlier run left half written, and reads the
-    /// records; one that is no record is logged and left out, and discovery writes it again. A store of a format this
-    /// version does not know, which only a later version writes, is emptied (D262).
+    /// Opens the store below `directory`, made private to its owner (D308), deletes what an earlier run left half
+    /// written, and reads the records; one that is no record is logged and left out, and discovery writes it again. A
+    /// store of a format this version does not know, which only a later version writes, is emptied (D262).
     ///
     /// # Errors
     ///
     /// When a directory cannot be created, read or emptied, or the format cannot be read or written.
     pub fn open(directory: impl Into<PathBuf>) -> Result<Self, Error> {
         let directory = directory.into();
+        speculaire_runtime::files::make_private(&directory).map_err(|e| io_error(&directory, e))?;
         let tmp = directory.join("tmp");
         // Best effort: a part left behind only takes room, and creating `tmp` below reports a directory it cannot use.
         let _ = std::fs::remove_dir_all(&tmp);

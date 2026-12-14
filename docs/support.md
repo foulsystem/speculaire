@@ -93,5 +93,6 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **Native histograms** appear only in the protobuf exposition: a scraper that asks for text, or a backend without native histograms, sees counters and gauges only (D34).
 - **The heap has no allocator hardening:** plain mimalloc, without secure mode (D217).
 - **A renamed metric** is exported under both names, doubling its series, until the old name goes two minors later (D251).
+- **Cache paths:** `verify.tuf_cache`, `verify.cache`, `artifacts.directory` and `blob_cache.directory` lie two directories below `/` at least, three below `/etc`, `/usr` and `/var`, since `unconfigure` removes them (D308).
 - **Removal** leaves the empty directories `/var/lib/speculaire` and `/run/speculaire` on each node; the agent deletes what it kept in them (D276).
 - **The chart** runs the image its version pins: a release reaches chart users once spnngl/images and spnngl/charts have each merged its bump (D213, D228).

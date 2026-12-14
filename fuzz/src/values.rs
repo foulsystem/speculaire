@@ -46,9 +46,11 @@ const SIZES: &[&str] = &[
     r#""""#,
 ];
 
-/// Absolute paths, and what is not one.
+/// Absolute paths, and what is not one; state paths refuse the shallow ones (D308).
 const PATHS: &[&str] = &[
     r#""/etc/speculaire/policy.yaml""#,
+    r#""/var/lib/speculaire/blobs""#,
+    r#""/var/lib""#,
     r#""/""#,
     r#""/a/../b""#,
     r#""/ünï""#,
