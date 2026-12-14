@@ -4,6 +4,8 @@ Read from code: containerd `f00f5261b` (main, v2.4.0-242), NRI `d817e4e` (main, 
 
 **Short answer:** use both. NRI at container creation is the enforceable gate; the pull-time verifier is an optional early filter.
 
+Superseded by D10: no bindir image verifier in v1; the NRI gate alone enforces.
+
 ## 1. NRI
 
 ## 1.1 Hooks a plugin can subscribe to
@@ -30,7 +32,7 @@ Read from code: containerd `f00f5261b` (main, v2.4.0-242), NRI `d817e4e` (main, 
 - Validators, by contrast, run in parallel (`adaptation.go:538-549`).
 
 ## 1.3 Image info available in hooks
-`Container.image` (`api.proto:467, 470-481`), added in NRI v0.12.2 and populated by **containerd ≥ v2.4.0** (commit 203578e2e, which vendors nri v0.12.3):
+`Container.image` (`api.proto:467, 470-481`), added in NRI v0.12.2 and populated by **containerd ≥ v2.4.0** (commit 203578e2e; v2.4.0 vendors nri v0.12.3):
 - Fields: `name` (image reference), `digest` (index or manifest digest, i.e. the image's target), `config_digest` (the image ID).
 - Populated in `internal/cri/nri/nri_api_linux.go:973-988` from metadata set at `internal/cri/server/container_create.go:344-346`:
   ```go
@@ -94,6 +96,7 @@ Requested enforcement config:
   - There is no Rust code in the nri repo, and I found no local crate. A community "nri" crate may exist on crates.io; I haven't verified it.
   - Plan: use `ttrpc-rust` (github.com/containerd/ttrpc-rust) plus `ttrpc-codegen` on `pkg/api/api.proto`, and write the mux yourself (about 150 lines).
   - Practical approach: demultiplex the trunk in a tokio task and bridge each ConnID to a local `socketpair`, then hand those fds to ttrpc-rust's server and client.
+  - Superseded by D166: `speculaire-nri` implements ttrpc's unary calls itself, no `ttrpc` crate, and its `Mux` (D163) bridges in memory, no `socketpair`.
 
 ## 2. containerd image verifier plugins
 
@@ -149,6 +152,8 @@ Requested enforcement config:
 - **Platform subtlety:** `digest` is the **index** digest for multi-arch images. Signatures are usually on the index (cosign), but some attestations and SBOMs are per-platform manifest. To get the platform manifest, resolve it through the containerd content API (index → manifest whose config matches `config_digest`).
 - **Recommendation:**
   - NRI plugin as the **enforcement point**: containerd ≥ 2.4 for `Container.image`, ≥ 2.2 for `required_plugins` fail-closed.
+  - Superseded by D15: containerd 2.3 is gated too, by the image-name annotation plus a snapshot chain-ID check (D170).
+  - Superseded by D198: in `enforce` the agent also answers `fail_request = true` once a pinned runtime ships NRI v0.12.4+.
   - Optional bindir verifier as **early rejection and bandwidth saving**. It can be the same Rust binary in a CLI mode querying the daemon's cache.
   - Prefetch and verify asynchronously, e.g. watch containerd `/images/create|update` events, so NRI hooks only do cache lookups.
 
@@ -157,3 +162,4 @@ Requested enforcement config:
 - `ContainerAdjustment` covers annotations, mounts, env, OCI hooks, rlimits, CDI devices, args, and Linux devices/resources/cgroups path/oom/ioprio/seccomp/namespaces/sysctl/net devices/scheduler/RDT/memory policy (`api.proto:689-714`).
 - Validators and the default validator can forbid some adjustments (`reject_oci_hook_adjustment` etc.).
 - For this agent the possible use is `evict` of containers already running that break the policy, from a `CreateContainer` or `UpdateContainer` response; `Synchronize` and `UpdateContainers` cannot evict.
+- Superseded by D175: the gate evicts nothing; it warns of each running container whose verdict is not `Allow`.

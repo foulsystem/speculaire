@@ -55,3 +55,5 @@ Crates already in use (tokio, axum, hyper, http, tonic, prost, serde, toml, clap
 | rustix | trigger: the first raw socket call | Peer credentials on the NRI socket, if a decision asks for them. |
 | jiff | skip | `speculaire-time` covers durations and RFC 3339 timestamps (D135); no calendar arithmetic. |
 | cross, cargo-zigbuild | skip | Native per-arch builds in the build image (D57). |
+
+Superseded by D228, D252 (release-plz, cargo-release): a release is a signed `v` tag, whose `release.yml` attaches the binaries; dedens' release recipes are dropped.

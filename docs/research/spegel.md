@@ -30,7 +30,7 @@ Paths are relative to `spegel/` or `website/content/docs/`. I verified the claim
      - The registry comes from the `?ns=` query parameter, which is required for tags.
      - A parse failure returns 404 (`191`).
   4. Registry filters (whitelist + regex); a match returns 404 (`198-201`).
-  5. If the `X-Spegel-Mirrored` header (`registry.go:32`) is not `"true"`, it checks the local store first: `Resolve` for tags, `Descriptor` for digests. On a miss it goes to `mirrorHandler`; otherwise it serves locally (`204-216`).
+  5. If the `X-Spegel-Mirrored` header (`registry.go:31`) is not `"true"`, it checks the local store first: `Resolve` for tags, `Descriptor` for digests. On a miss it goes to `mirrorHandler`; otherwise it serves locally (`204-216`).
   6. Requests from peers carry `X-Spegel-Mirrored: true` and are always served locally only. This is the loop prevention.
 - `mirrorHandler` (`233-329`):
   - It records hit/miss metrics (`239-247`).
@@ -254,6 +254,7 @@ Paths are relative to `spegel/` or `website/content/docs/`. I verified the claim
 
 ## Takeaways for the Rust rewrite
 - Keep: the 404 miss semantics, the `X-Spegel-Mirrored` loop guard, digest keys not tied to a repo, the hedged race, resuming a failed copy via `Range`, and direct filesystem reads with sendfile.
+  - Superseded by D4: the peer path is TLS, so no sendfile.
 - Fix:
   - Advertise each peer's registry port instead of assuming it matches the local one.
   - Make the config-path validation actually check something.

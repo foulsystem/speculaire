@@ -124,6 +124,12 @@ Roots: `dedens/` = `/Users/ldelannoy/src/github.com/spnngl/dedens`. `shared/` = 
 | fuzz.yml (per-target matrix, cached corpus, cmin), stable fuzz-smoke in `just check` | Targets: OCI manifest/index parsing, registry HTTP requests/headers/Range, `hosts.toml`/config parsing, P2P wire messages, NRI message decoding |
 | mutants.yml (diff-sharded), deep.yml `careful` | Generic |
 
+Superseded by D250: CodeQL is GitHub's default setup; no `codeql.yml`.
+
+Superseded by D194: users run `ghcr.io/spnngl/images/speculaire`, built by spnngl/images; this repository's image is for development only.
+
+Superseded by D252: a signed `v` tag attaches the musl binaries, the unit and `SHA256SUMS`; no double build, nfpm packages, tarballs or release image.
+
 ### Drop (DNS- or dedens-specific)
 
 - `bench`, `bench-unbound`, `bench-dnsperf`, `profile` (DNS codecs, dnsperf) (`justfile:79-139`)
@@ -134,6 +140,10 @@ Roots: `dedens/` = `/Users/ldelannoy/src/github.com/spnngl/dedens`. `shared/` = 
 - The macOS `check` leg (`ci.yml:30`), if NRI/containerd code is Linux-only; keep it only for platform-independent crates
 - loom, RAPx: add them only when there is hand-written concurrency or `unsafe` (D16)
 - mimalloc secure allocator (D154), unless the same allocator evaluation is redone
+
+Superseded by D77: RAPx runs on each pull request that changes Rust, and weekly.
+
+Superseded by D46, D217: musl binaries use mimalloc, plain since D217.
 
 ### Add
 
@@ -146,6 +156,12 @@ Roots: `dedens/` = `/Users/ldelannoy/src/github.com/spnngl/dedens`. `shared/` = 
 | Image scan | Call `shared/.github/workflows/image-scan.yml` on a schedule for the ghcr image |
 | SBOM (if required) | Not a dedens convention. Options: `syft` or `cargo cyclonedx` over the musl binary, plus `actions/attest-sbom`; or keep cargo-auditable only, as dedens does |
 | Helm/k8s manifests | If a DaemonSet or chart ships: `kubeconform`/`helm lint` recipe in `just check` |
+
+Superseded by D63, D113, D190, D208: e2e covers containerd and CRI-O on 14 legs, unit and DaemonSet installs; pull requests run a subset.
+
+Superseded by D252: the dependency list `cargo auditable` embeds is the binary's SBOM; none ships beside it.
+
+Superseded by D213: the chart lives in spnngl/charts.
 
 ### Open questions
 
