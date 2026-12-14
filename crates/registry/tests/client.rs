@@ -568,6 +568,36 @@ async fn a_token_endpoint_that_fails_or_a_realm_that_is_no_url_is_an_error() {
 }
 
 #[tokio::test]
+async fn a_token_endpoint_that_denies_the_credentials_leaves_the_401_as_the_answer() {
+    for status in [401, 403] {
+        let fake = serve(
+            None,
+            Box::new(move |seen| {
+                if seen.path.starts_with("/token") {
+                    respond(status, &[], "")
+                } else {
+                    let host = seen.headers["host"].clone();
+                    respond(
+                        401,
+                        &[(
+                            "www-authenticate",
+                            &format!(r#"Bearer realm="http://{host}/token""#),
+                        )],
+                        "",
+                    )
+                }
+            }),
+        )
+        .await;
+        let response = Client::new()
+            .send(&endpoint(&fake), &alice(), &get("/a/manifests/1", "a"))
+            .await
+            .unwrap();
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{status}");
+    }
+}
+
+#[tokio::test]
 async fn redirects_are_followed_and_the_password_stays_with_the_registry() {
     // The CDN a blob redirects to, on another port: it must not see the registry's token.
     let cdn = serve(None, Box::new(|_| respond(200, &[], "from the cdn"))).await;

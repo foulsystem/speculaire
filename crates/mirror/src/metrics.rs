@@ -31,6 +31,9 @@ pub const BYTES: &str = "speculaire_mirror_bytes_total";
 pub const FIRST_BYTE: &str = "speculaire_mirror_first_byte_seconds";
 /// `speculaire_mirror_body_seconds`: from the request to the last byte of a body, by `kind` and `source`.
 pub const BODY: &str = "speculaire_mirror_body_seconds";
+/// `speculaire_mirror_clearances_total`: checks that upstream serves a manifest to the node's own credentials, by
+/// `result` (D298).
+pub const CLEARANCES: &str = "speculaire_mirror_clearances_total";
 
 /// `speculaire_blob_cache_bytes`: the size of the blob cache (D67).
 pub const CACHE_BYTES: &str = "speculaire_blob_cache_bytes";
@@ -130,6 +133,10 @@ pub fn describe() {
         "Time from request to first byte, or to the 404 of a fall through"
     );
     describe_histogram!(BODY, "Time from request to the last byte of a body");
+    describe_counter!(
+        CLEARANCES,
+        "Checks that upstream serves a manifest to the node's own credentials, before the mirror serves it"
+    );
 }
 
 /// One value for each kind of request.
