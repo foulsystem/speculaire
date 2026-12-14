@@ -34,7 +34,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D24 [distribution](distribution.md): the peer API caps concurrent uploads and answers `503` beyond the cap (amended by D100, D102)
 - D25 [build](build.md): the license is Apache-2.0; ported code names its upstream file, and `NOTICE` keeps upstream copyrights
 - D26 [verification](verification.md): the policy and trust root are local files; the reflector pushes only the prewarm list (amended by D210)
-- D27 [build](build.md): CI and release copy dedens' conventions, plus a kind e2e matrix (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290)
+- D27 [build](build.md): CI and release copy dedens' conventions, plus a kind e2e matrix (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294)
 - D28 [build](build.md): release images carry provenance and an SBOM, and e2e checks them with the gate (amended by D157, D194, D199, D252)
 - D29 [build](build.md): Go is a test oracle, never shipped: a fake NRI runtime, and upstream's own code to check our hosts, config, reference, platform and NRI-version ports (amended by D48, D70, D79, D162, D246)
 - D30 [agent](agent.md): one strict config file, reloaded on SIGHUP and when a poll finds a watched file changed; a bad reload keeps the old config (amended by D37, D47, D93, D154, D210, D241, D248, D259)
@@ -82,7 +82,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D72 [build](build.md): the `coverage` job uploads line coverage for the ruleset's `code_coverage` rule and `required` needs it; cargo-nextest runs the tests of `just check` and `just cov`, killing hung tests (amends D27, D48; amended by D289)
 - D73 [distribution](distribution.md): a peer fetch silent for `peer.stall_timeout` moves to the next peer or falls through, without denying the peer (amends D7; amended by D102)
 - D74 [build](build.md): cargo-mutants tests the diff of each pull request in up to 4 shards, outside `required`; every package's tests run for each mutant, a hang killed by nextest counts as caught, one change is excluded (amends D27; amended by D125, D293)
-- D75 [build](build.md): a second fuzz target, `config_values`, writes config files from the keys with literals each parser accepts or refuses, so the round trip reaches the values raw bytes seldom spell (amends D27)
+- D75 [build](build.md): a second fuzz target, `config_values`, writes config files from the keys with literals each parser accepts or refuses, so the round trip reaches the values raw bytes seldom spell (amends D27; amended by D294)
 - D76 [build](build.md): cargo-careful runs the workspace's tests under AddressSanitizer on each pull request, in one job on glibc Linux, outside `required` (amends D27; amended by D97, D140)
 - D77 [build](build.md): RAPx analyses the workspace on each pull request that changes Rust and every week, outside `required`; the dev image gains no RAPx (amends D27; amended by D140)
 - D78 [distribution](distribution.md): one `registry-config` crate holds both runtimes' parsers and reads what containerd reads: versions 1 to 4, any key case, credentials per host as secrets, ignored keys ignored (amends D17; amended by D115, D119, D158, D216)
@@ -294,3 +294,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D291 [identity](identity.md): a node identity's key, or the cluster CA's, may be ML-DSA, as kubelet 1.38's `clientCertificateKeyAlgorithm` and kubeadm's `encryptionAlgorithm` make; links are TLS 1.3 and the zone read takes it; an ML-DSA-65 handshake is about 10 KB larger (amends D16, D215, D223)
 - D292 [gate](gate.md): a seccomp profile pulled from a registry (KEP-6061) is relayed and discovered as any manifest, and not gated: NRI carries no reference to it, it only narrows its base, and Pod Security's `baseline` refuses it; revisit at Beta or when NRI carries it (amends D9)
 - D293 [build](build.md): mutants build with line tables only and stop at the first failing test; `just mutants-diff` tests each mutant against its package's tests, then the missed ones against every package's; CI's shards keep one pass (amends D74, D125)
+- D294 [build](build.md): the fuzz smoke test is one test per target, run in parallel and built at `opt-level = 1`, on the same seeds, prefixes and bit flips (amends D27, D75)

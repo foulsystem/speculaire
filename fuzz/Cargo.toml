@@ -147,6 +147,12 @@ bench = false
 
 [workspace]
 
+# The smoke tests (`just fuzz-smoke`, D294) run the parsers about 4 times faster than at `opt-level = 0`, with debug
+# assertions and overflow checks still on. Only this workspace's `cargo test` uses this profile: cargo-fuzz builds
+# `release`, and no shipped binary comes from here.
+[profile.test]
+opt-level = 1
+
 # The workspace's lint tables, copied: this crate is a workspace of its own.
 [lints.rust]
 rust_2018_idioms = { level = "warn", priority = -1 }

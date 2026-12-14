@@ -73,7 +73,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - We port parts of containerd and NRI (D9, D17, D29), and Apache-2.0 §4 requires keeping their notices.
 - **Revisit when:** —
 
-## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290)
+## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294)
 
 - **Decision:**
   - **Workflow:**
@@ -392,7 +392,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - PR #24 on CI: `plan`, `stale`, one shard (3 mutants: 2 caught, 1 unviable, 40 s of tests in a 66 s job) and `summary` green. A throwaway PR (#25) planted two faults: a pattern matching nothing turned `stale` red, naming it (`exclude_re matches no mutant: 'nowhere\.rs...'`); a removed test of `audit_filter` turned `shard (0)` red with `MISSED log.rs:86:39: replace && with || in audit_filter` and `log.rs:86:23: replace == with != in audit_filter` (run 43104969323), both in the `missed.txt` that `summary` prints. A throwaway docs-only PR (#26) started `ci`, `betterleaks` and `conventional-commits`, and no `mutants` run. The throwaways are closed.
 - **Revisit when:** a shard nears its 350 minutes, the missed mutants pile up unread (then put `mutants` in `required`), or a hung test counts as caught too easily.
 
-## D75: A second fuzz target writes config files from the keys (amends D27)
+## D75: A second fuzz target writes config files from the keys (amends D27; amended by D294)
 
 - **Decision:**
   - `config_values` fuzzes `config::parse` with a TOML document that `fuzz/src/values.rs` writes from the fuzzer's bytes. `KEYS` lists every key of `packaging/config.toml`, each with literals its parser accepts, first, and literals it refuses. A draw takes about one key in eight, as a dotted key of the root table, with a literal or a string of raw bytes. The document goes through the round trip of `config`, now `round_trip`, shared by both targets.
@@ -1440,3 +1440,20 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Two passes, without the other changes:** 8ec0b08a's diff (`crates/agent`), 6 mutants, 3 caught and 3 unviable, takes 159 s before and 28 s. 12633907's (`crates/agent`, `crates/artifacts`), 17 mutants, 16 caught and 1 unviable, takes 578 s before and 140 s: the first pass, 106 s, misses `serve.rs`'s `run -> Ok(())`, which the second, 34 s, catches through `apps/speculaire`'s tests.
 - **Cost:** a mutant missed by its package's tests is built and tested twice. A test that fails by chance on a mutant still counts it caught, now without the rest of the run.
 - **Revisit when:** cargo-mutants can shard after `--iterate`, so CI's shards can take two passes too, or most local runs need the second pass.
+
+## D294: The fuzz smoke test is one test per target, built at `opt-level = 1` (amends D27, D75)
+
+- **Decision:**
+  - `just fuzz-smoke`, part of `just check`, runs one test per target, `survives::<target>`: the target on each of its seeds, every prefix of the seed and every single-bit flip of its first 256 bytes, as the one serial test before it did. libtest runs them on parallel threads.
+  - `fuzz/src/lib.rs`'s `targets!` lists the targets once and writes both `TARGETS` and the tests, so a target cannot lack its test; `targets_match_the_shims` still holds the list to `fuzz_targets/`.
+  - `fuzz/Cargo.toml`'s `test` profile builds at `opt-level = 1`, debug assertions and overflow checks kept. Only that workspace's `cargo test` uses it: cargo-fuzz builds `release`, and no shipped binary comes from `fuzz/`, so D57's builds and their SHA-256 are untouched.
+  - The load test (`a_small_load_in_zones_gets_its_answers_in_zone_order`, 17 s) stays as it is.
+- **Because:**
+  - The serial test was the largest step of a warm `just check`, about 60 s on a Mac and 111 s of CI's `check`, while the other cores idled.
+  - Each variant runs a whole parser, mostly in dependencies built without optimization; `opt-level = 1` cuts the parallel run 4-fold.
+  - Fewer bit flips (the other option) would have run fewer inputs; this runs the same ones.
+- **Measured (2026-12-14; locally an M-series Mac with 10 cores under other agents' builds, warm `just check` after touching `crates/mirror/src/fetch/tests.rs`, median of 3):**
+  - **Local:** 100.3 s before (99.2–101.7), 52.1 s after (48.6–70.8). `just fuzz-smoke` alone: 61 s before, 8–9 s after. The tests alone: 60 s serial; 21.4 s split at `opt-level = 0`; 5.2 s split at `opt-level = 1`, the slowest `survives::containerd_config` (a temporary file per variant).
+  - **CI's `check` job:** 343 s before (main bd1f2e5a), the smoke test 111.4 s after a 20.1 s build. On this change's pull request, with no cache yet for `opt-level = 1`: 453 s, the smoke test 6.4 s after a 217 s build of all of `fuzz/`'s dependencies.
+- **Cost:** a CI run that misses rust-cache for `fuzz/`, such as the first after a change to `fuzz/Cargo.toml`, builds its dependencies at `opt-level = 1`, 217 s.
+- **Revisit when:** one target's test sets the run's time, or the cold build of `fuzz/` costs more than its tests save.
