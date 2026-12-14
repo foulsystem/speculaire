@@ -12,10 +12,12 @@ Before either install, on every node:
 
 ## Helm chart
 
-spnngl/charts publishes the chart, which runs the agents and, on the nodes labelled `node-role.kubernetes.io/control-plane`, the reflectors, as two DaemonSets (D213). Install it into `kube-system`, whose Pod Security level allows the host network and host directories the pods need:
+spnngl/charts publishes the chart, which runs the agents and, on the nodes labelled `node-role.kubernetes.io/control-plane`, the reflectors, as two DaemonSets (D213). Install it into a namespace of its own, whose Pod Security level allows the host network and host directories the pods need. Whoever may create pods, add ephemeral containers, `exec` or `attach`, or change the DaemonSets or the ConfigMap there controls every node ([`security.md` § Actors](security.md#actors)): keep those rights to the cluster's admins. `kube-system` works too, but shares them with every other node component (D303).
 
 ```sh
-helm install speculaire oci://ghcr.io/spnngl/charts/speculaire --version <chart version> --namespace kube-system \
+kubectl create namespace speculaire
+kubectl label namespace speculaire pod-security.kubernetes.io/enforce=privileged
+helm install speculaire oci://ghcr.io/spnngl/charts/speculaire --version <chart version> --namespace speculaire \
   --set runtime=<containerd|cri-o> --set-file config.toml=config.toml --set-file config.policy=policy.yaml
 ```
 
@@ -24,7 +26,7 @@ A chart minor follows a speculaire minor, and its `appVersion` names the specula
 - **`runtime`:** `containerd` or `cri-o`, which picks the node directories the pods mount. A release serves one runtime: on a cluster that runs both, install one release per runtime, split with `nodeSelector`.
 - **`config.toml`:** the agent's config, as TOML. Set `reflector.url` and `reflector.members` to the reflectors, or each node pulls from upstream alone; [`examples/quickstart-values.yaml`](examples/quickstart-values.yaml) does it for one control-plane node, and [`configuration.md`](configuration.md) has each setting by task.
 - **`config.policy`:** the policy file, [`policy.md`](policy.md).
-- **`gate.tolerateAnnotation`:** the annotation key the runtime's NRI validator tolerates, which the chart puts on its own pods; set it in the runtime before it requires `speculaire` (§ Before turning on `enforce`, step 3).
+- **`gate.tolerateAnnotation`:** the annotation key the runtime's NRI validator tolerates, which the chart puts on its own pods; a prefixed key, `<domain>/<name>`. Set it in the runtime before it requires `speculaire` ([`operations.md` § Before turning on `enforce`](operations.md#before-turning-on-enforce), step 3; D302).
 - **Identity:** the pods mount kubeadm's `/etc/kubernetes/pki/ca.crt` and `/var/lib/kubelet/pki`. On another layout, point `identity.ca` and `identity.certificate` at paths that `extraVolumes` mounts.
 
 The chart's [README](https://github.com/spnngl/charts/tree/main/charts/speculaire#install) names every value. A live key, the policy included, reaches the agents without a restart, a restart key with `kubectl rollout restart` of both DaemonSets ([`operations.md` § Changing the config and the policy](operations.md#changing-the-config-and-the-policy)).
@@ -60,7 +62,7 @@ What differs from containerd, under either install:
 
 Releases may skip minors, from 0.1.3 on ([`support.md`](support.md)). Upgrade the reflectors (control-plane nodes) first, then the other nodes. A reflector accepts the protocol of every earlier release (D263), and verdicts survive the restart in `/run/speculaire` (D31), so nodes can upgrade one at a time. A setting the new release adds can go in the config before the upgrade: an agent warns about a key it does not know and ignores it (D241).
 
-- **Chart:** it does not order its two DaemonSets, each rolling one node at a time. An upgrade that changes the peer protocol takes two commands: `helm upgrade --reuse-values --wait --set reflector.image.tag=<new>` rolls the reflectors alone, then `helm upgrade --reuse-values --wait --set image.tag=<new> --set reflector.image.tag=null` rolls the agents (D212).
+- **Chart:** it does not order its two DaemonSets, each rolling one node at a time. An upgrade that changes the peer protocol takes two commands: `helm upgrade --reuse-values --wait --set reflector.image.tag=<new> --set reflector.image.digest=<digest>` rolls the reflectors alone, then `helm upgrade --reuse-values --wait --set image.tag=<new> --set image.digest=<digest> --set reflector.image.tag=null --set reflector.image.digest=null` rolls the agents (D212). `<digest>` is the image index's, which the chart README's § Upgrade shows how to read: a tag without it runs whatever the tag names when a node pulls, and the install notes warn of it (D304).
 - **Unit:** install the new binary as in step 1, then `systemctl restart speculaire`.
 
 ## Removal

@@ -464,7 +464,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - The kubelet sends a hung process `SIGTERM` and waits the pod's grace before `SIGKILL`: the agent ran again 49.5 s after `kill -STOP`, then 34.9 s with the probe's 5 s. A hung agent cannot drain, and `shutdown.drain_timeout` is 10 s, so the probe's 5 s grace costs a live agent that the probe misjudged its drain, and at most the last second of its cache, which it saves once a second (D31).
 - **Revisit when:** the chart's default seccomp profile is the agent's own, or a runtime mounts nothing of other containers below its socket's directory.
 
-## D212: The chart's uninstall runs `unconfigure` on every node first, and a protocol upgrade takes two `helm upgrade` (amends D32, D40, D55, D84; amended by D223, D260, D262, D276)
+## D212: The chart's uninstall runs `unconfigure` on every node first, and a protocol upgrade takes two `helm upgrade` (amends D32, D40, D55, D84; amended by D223, D260, D262, D276, D304)
 
 - **Decision:**
   - **Uninstall:** a `pre-delete` hook. A `DaemonSet` per component, `<component>-unconfigure`, on the nodes of that component, with the agent's image, mounts, tolerations and tolerate annotation, runs `unconfigure` in its init container, then `speculaire sleep`. A pod runs `speculaire wait-daemonset` on both, as a hook ServiceAccount whose Role may `get` them and `list` the namespace's pods. Both subcommands are hidden. Hook weights: the account, its Role and RoleBinding -1, the `DaemonSet`s 0, the pod 1; delete policy `before-hook-creation,hook-succeeded`.
@@ -597,3 +597,15 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - Each stream's `Hello` announces the address whether the peer API listens or not: the reflectors sent fetchers to a port nobody listened on, while the node stayed ready and one log line said so.
   - A port another process holds for a while frees itself; trying again takes it then, as the reflector does with `reflector.listen`.
 - **Revisit when:** the client holds the node's announcements back until the peer API listens.
+
+
+## D304: An upgrade pins the image's digest, and the chart warns of an image without one (amends D212)
+
+- **Decision:**
+  - The upgrade commands of `docs/install.md` and the chart README set `image.digest=<digest>` with `image.tag=<new>`, and `reflector.image.digest=<digest>` with `reflector.image.tag=<new>`, and clear the two of the reflectors with `null`.
+  - spnngl/charts' chart 0.10.0: the install notes print a warning naming each image of the agents and reflectors that has no digest: a `image.tag` without `image.digest`, or a `image.repository` other than the chart's, which drops the chart's digest.
+- **Because:**
+  - D212's commands set a tag alone, which `--reuse-values` kept: the nodes ran whatever the tag named at each pull, an image the user never checked, in pods that hold every node's key.
+  - A warning, not a failure: a user may pin by tag on purpose, as with a registry of their own that does not move tags, and a failure would break their next upgrade.
+- **Cost:** a user who ignores the notes still runs an unpinned tag.
+- **Revisit when:** Helm can refuse a value combination without breaking existing releases, or the chart's values become breaking anyway.
