@@ -58,11 +58,16 @@ impl Agent {
 
     /// Edits the agent's config with `sed` scripts, restarts it and waits for its streams.
     fn config(&mut self, scripts: &[&str]) {
+        self.edit(scripts);
+        self.restart();
+    }
+
+    /// Edits the agent's config with `sed` scripts; the next restart reads it.
+    fn edit(&mut self, scripts: &[&str]) {
         self.config
             .get_or_insert_with(|| self.cluster.config_edit(&self.name).unwrap())
             .sed(scripts)
             .unwrap();
-        self.restart();
     }
 
     fn restart(&self) {
@@ -251,7 +256,12 @@ fn peer_address_replaces_the_ip_and_the_port_announced() {
         IpFamily::Ipv4 => SocketAddr::new(IpAddr::from([192, 0, 2, 7]), 9000),
         IpFamily::Dual => SocketAddr::new(IpAddr::from([0x2001, 0xdb8, 0, 0, 0, 0, 0, 7]), 9000),
     };
-    agent.config(&[&format!(r#"s/^#address = "auto"$/address = "{fixed}"/"#)]);
+    agent.edit(&[&format!(r#"s/^#address = "auto"$/address = "{fixed}"/"#)]);
+    agent.cluster.restart_agent(&agent.name).unwrap();
+    agent.cluster.wait_connected(&agent.name).unwrap();
+    // The peer API cannot listen on an address the node does not own: the agent announces it but is not ready (D297).
+    let readyz = agent.sh("curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7482/readyz");
+    assert_eq!(readyz, "503");
     let image = agent.image(1 << 20);
     agent.pull(&image);
     agent.wait_holders(&image.blobs, &[agent.holder(fixed)], Duration::from_secs(2));

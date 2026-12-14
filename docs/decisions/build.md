@@ -1053,7 +1053,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** —
 
 
-## D233: Spans go to an OpenTelemetry collector when `trace.endpoint` names one (amends D37, D116; amended by D234)
+## D233: Spans go to an OpenTelemetry collector when `trace.endpoint` names one (amends D37, D116; amended by D234, D295)
 
 - **Decision:**
   - With `trace.endpoint` set to an `http://` URL, the agent sends the spans of its own crates over OTLP/gRPC, whatever `log.filter` says: D116's and D232's, with their fields, and no event and no span of a library. `""`, the default, sends none and builds no exporter.
@@ -1458,3 +1458,12 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **CI's `check` job:** 343 s before (main bd1f2e5a), the smoke test 111.4 s after a 20.1 s build. On this change's pull request, with no cache yet for `opt-level = 1`: 453 s, the smoke test 6.4 s after a 217 s build of all of `fuzz/`'s dependencies.
 - **Cost:** a CI run that misses rust-cache for `fuzz/`, such as the first after a change to `fuzz/Cargo.toml`, builds its dependencies at `opt-level = 1`, 217 s.
 - **Revisit when:** one target's test sets the run's time, or the cold build of `fuzz/` costs more than its tests save.
+
+
+## D295: The OpenTelemetry SDK logs its export errors and dropped spans through the agent's logs (amends D233)
+
+- **Decision:** `opentelemetry-otlp` builds with `internal-logs`. The SDK's own events become `tracing` events of targets `opentelemetry`, `opentelemetry_sdk` and `opentelemetry-otlp`, which `log.filter` takes as any library's: at the default `warn`, a failed export (`BatchSpanProcessor.ExportError`, error, after the exporter's `Export.Failed.Exhausted` warning), the first span the full queue drops (`BatchSpanProcessor.SpanDroppingStarted`) and the count dropped, at shutdown (`BatchSpanProcessor.SpansDropped`). The exporter's layer still takes only the spans of the agent's crates: these events are never exported, so a failing export cannot feed itself.
+- **Because:** with the feature off, a wrong `trace.endpoint` or a collector down left nothing on the node, and the spans were lost unseen. `tracing` is already in the tree: no crate is new to `Cargo.lock`.
+- **Cost:** 75 KB, 0.3 % of the static musl aarch64 binary (23.16 MB to 23.24 MB).
+- **Measured:** the agent on the fake runtime with `trace.endpoint = "http://127.0.0.1:1"`, after one mirror request, logs `{"level":"ERROR","fields":{"name":"BatchSpanProcessor.ExportError","error":"Operation failed: TonicTracesClient export failed with gRPC code: Unavailable: transport error: tcp connect error: tcp connect error: Connection refused (os error 111)"},"target":"opentelemetry_sdk"}`; without the feature it logs no line.
+- **Revisit when:** a user needs the dropped spans counted in a metric, which the SDK keeps private.

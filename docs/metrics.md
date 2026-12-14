@@ -37,7 +37,7 @@ Every metric speculaire exports; a new one is listed in the change that builds i
 
 | Metric | Type | Labels | Runtime | Meaning |
 |---|---|---|---|---|
-| `speculaire_reflector_connected` | gauge | `member` | both | 1 while the `Announce` stream to that reflector is up |
+| `speculaire_reflector_connected` | gauge | `member` | both | 1 while the `Announce` stream to that reflector is up; a member that left the list stays at 0 until restart |
 | `speculaire_reflector_reconnects_total` | counter | `member` | both | Stream reconnects (D33) |
 | `speculaire_lookup_seconds` | histogram | `result` = `hit`\|`miss`\|`error`\|`no_reflector` | both | `Lookup` latency seen by the agent, hedge included; `miss` named no holder, `error` failed at every member asked, `no_reflector` asked nobody as no stream was up (D102, D103) |
 | `speculaire_prewarm_pulls_total` | counter | `result` = `ok`\|`failed`\|`dropped`\|`no_space` | both | Images members pushed to prewarm: pulled, failed, dropped as listed or in flight, or skipped while the image filesystem is over `prewarm.max_disk_percent` (D188) |
@@ -89,6 +89,7 @@ Every metric speculaire exports; a new one is listed in the change that builds i
 | `speculaire_runtime_alive_tasks` | gauge | — | both | Tasks alive in the agent's async runtime, read at each scrape |
 | `speculaire_runtime_global_queue_depth` | gauge | — | both | Tasks waiting in the async runtime's global queue, read at each scrape: above zero for long, the workers cannot keep up |
 | `speculaire_allocator_committed_bytes` | gauge | — | both | Memory mimalloc committed to the heap, read at each scrape: its live blocks and the freed ones it keeps, resident or not; not thread stacks nor what C libraries allocate. Released builds only, whose allocator is mimalloc (D46, D273) |
+| `speculaire_panics_total` | counter | — | both | Panics in any thread of the agent, each logged at error; the task that panicked is gone (D296) |
 | `speculaire_config_reload_failures_total` | counter | — | both | Reloads rejected, of the agent's config or of the node's registry config, which the previous one then serves, and registry config reloads that left a credential, certificate or key file out, once per reload, and reads of the kubelet certificate or the cluster CA that failed, once per file (D30, D91, D92, D95, D154) |
 
 Memory, CPU and file descriptors come from node-exporter and systemd (D34); the async runtime's tasks and the allocator's memory, which they cannot see, come from the agent (D116, D273).

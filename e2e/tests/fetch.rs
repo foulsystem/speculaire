@@ -35,10 +35,29 @@ struct Changed<'a> {
 
 impl<'a> Changed<'a> {
     fn new(nodes: &'a Nodes, node: &str, scripts: &[&str]) -> Self {
-        let config = nodes.cluster.config_edit(node).unwrap();
-        config.sed(scripts).unwrap();
+        let changed = Self::edited(nodes, node, scripts);
         nodes.cluster.reset_agent(node).unwrap();
         nodes.cluster.wait_connected(node).unwrap();
+        changed
+    }
+
+    /// The change of [`Self::new`] to a `peer.address` the node does not own: the agent announces it, but its peer API
+    /// cannot listen and it is never ready (D297). Its mirror listens before it streams.
+    fn unowned_peer_address(nodes: &'a Nodes, node: &str, address: &str) -> Self {
+        let changed = Self::edited(
+            nodes,
+            node,
+            &[&format!(r#"s/^#address = "auto"$/address = "{address}"/"#)],
+        );
+        nodes.cluster.restart_with_empty_logs(node).unwrap();
+        nodes.cluster.wait_connected(node).unwrap();
+        changed
+    }
+
+    /// `node`'s config edited with `scripts`, the agent not restarted yet.
+    fn edited(nodes: &'a Nodes, node: &str, scripts: &[&str]) -> Self {
+        let config = nodes.cluster.config_edit(node).unwrap();
+        config.sed(scripts).unwrap();
         Self {
             nodes,
             node: node.to_owned(),
@@ -91,11 +110,7 @@ fn a_peer_whose_certificate_names_another_node_than_the_lookup_is_refused() {
     let nodes = Nodes::new();
     // A announces C's peer API as its own: B dials C and must find A's certificate there.
     let c = nodes.holder(&nodes.c).address;
-    let _changed = Changed::new(
-        &nodes,
-        &nodes.a,
-        &[&format!(r#"s/^#address = "auto"$/address = "{c}"/"#)],
-    );
+    let _changed = Changed::unowned_peer_address(&nodes, &nodes.a, &c);
     let image = nodes.image(1 << 20);
     nodes.pulled(&nodes.a, &image);
     nodes.wait_holders(
