@@ -95,7 +95,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
   - The whole answer must fit: `gate.wait`, plus the 2.3 snapshot check (D15).
 - **Revisit when:** `FailurePolicy` ships in a containerd release (D9).
 
-## D44: The DaemonSet's own pod carries the tolerate annotation (amended by D209, D260)
+## D44: The DaemonSet's own pod carries the tolerate annotation (amended by D209, D260, D303)
 
 - **Decision:** the Helm chart installs in `kube-system`, and sets the NRI tolerate annotation chosen in `docs/operations.md` on the agent pod.
 - **Because:**
@@ -457,7 +457,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Cost:** none in the agent: it already asks for `fail_request` in `enforce` on every runtime (D198).
 - **Revisit when:** a CRI-O release before 1.38 backports NRI v0.12.5 (https://github.com/cri-o/cri-o/issues/10604): the test fails on it, and the floor moves down.
 
-## D260: The chart's admission policy limits the tolerate annotation to its namespace and `kube-system` (amends D44, D212, D243)
+## D260: The chart's admission policy limits the tolerate annotation to its namespace and `kube-system` (amends D44, D212, D243; amended by D302)
 
 - **Decision:**
   - spnngl/charts' chart 0.6.0 renders a `ValidatingAdmissionPolicy` and its binding, `<fullname>-tolerate-annotation`, while `admissionPolicy.enabled`, the default. It denies a pod's `CREATE`, or an `UPDATE` that changes the value, setting `gate.tolerateAnnotation` outside the release namespace and `admissionPolicy.namespaces` (default `[kube-system]`), with the message `only pods in the namespaces <list> may set the annotation <key>`. `failurePolicy: Fail`, `validationActions: [Deny]`.
@@ -512,3 +512,31 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Measured:** `a_seccomp_profile_is_relayed_kept_and_served_to_a_peer_as_an_image_is` in `crates/mirror/src/relay/tests.rs`: the relay serves and keeps a profile built as CRI-O's tests build one, and a second node takes its manifest from its registry and its blobs from the first node's peer API.
 - **Cost:** a profile from a registry runs ungated where Pod Security's level is `privileged`. `docs/support.md` § Known limits lists it.
 - **Revisit when:** `SecurityProfileOCI` reaches Beta, or NRI's `SecurityProfile` carries the OCI type and its reference, as containerd/nri#372 asks.
+
+
+## D302: The chart's admission policy refuses the keys below the tolerate annotation too, and the key needs a prefix (amends D260)
+
+- **Decision:**
+  - spnngl/charts' chart 0.10.0: the `ValidatingAdmissionPolicy` of D260 refuses a pod's `CREATE`, or an `UPDATE` that adds a key or changes its value, setting `gate.tolerateAnnotation` or any key starting with it and `/`, outside the allowed namespaces. Its message adds `or a key under <key>/`.
+  - The values schema requires `gate.tolerateAnnotation` to be a prefixed key, `<DNS subdomain>/<name>`. Breaking for an install with an unprefixed key: the chart README's § Upgrade says how to move, and the commit is marked `!`.
+  - `docs/operations.md`'s policy for the unit refuses the same keys.
+  - e2e: `e2e/tests/admission.rs` also checks that a pod in `default` with `<key>/pod` or `<key>/container.<name>` is refused.
+- **Because:**
+  - NRI reads the key followed by `/container.<name>`, then `/pod`, then the key alone (`containerd/nri` v0.12.5 `pkg/plugin/annotations.go:40-59`). With an unprefixed key, such as the `tolerate-missing-plugins.noderesource.dev` of NRI's own docs, D260's policy, which matched the key alone, admitted a pod carrying `<key>/pod` in `default`, and it started ungated while the agent was down.
+  - A prefixed key makes both forms invalid annotation keys, which the API server refuses before admission. The policy's own check stays for a policy someone renders without the schema.
+- **Measured:** on 2026-12-14, kind with Kubernetes 1.36.4: the chart's policy type-checks clean. Rendered with an unprefixed key and the schema skipped, it refuses the key, `<key>/pod` and `<key>/container.c` in `default`, admits `<key>x`, another key and `<key>/pod` in the release namespace; on `UPDATE`, a pod admitted before it with `<key>/pod` takes a label and loses the key, and is refused another value, and a pod without the key is refused `<key>/container.x`. With the default key, `<key>/pod` is refused as an invalid key. The policy `docs/operations.md` shows type-checks clean, refuses the key in `default` and admits it in `kube-system`.
+- **Cost:** a cluster whose runtimes use an unprefixed key changes it in each runtime's validator and in the chart.
+- **Revisit when:** NRI reads other keys derived from the tolerate annotation.
+
+## D303: The docs install the chart into a namespace of its own (amends D44)
+
+- **Decision:**
+  - `docs/install.md` and the chart README install the chart into a namespace of its own, `speculaire`, labelled `pod-security.kubernetes.io/enforce=privileged`. `kube-system` still works, and the chart keeps no default namespace: Helm's `-n` picks it. The quickstart, on a throwaway kind cluster, keeps `kube-system` and says so.
+  - `docs/security.md` names what, in that namespace, controls every node and reads its kubelet key: creating pods or the workloads that create them, adding ephemeral containers, `exec` and `attach`, and changing the `DaemonSet`s; and what sets the gate's config, policy and trust root: the ConfigMap (D210).
+  - `docs/security.md` says a node's own kubelet may set the chart's opt-out label, `speculaire.spnngl.github.io/disabled`, on its `Node`, which takes that node's agent away, and `docs/operations.md` alerts on a node with no speculaire pod. The label keeps its name: moving it is open in `docs/TODECIDE.md`.
+- **Because:**
+  - A debug container in a reflector pod, sharing its process namespace, read `/proc/1/root/var/lib/kubelet/pki/kubelet-client-*.pem`, the node's key towards the API server and its peers (D16). Under `enforce` the gate refused its image without a policy for it; a policy that admits it, or an exempt namespace, would not.
+  - In `kube-system` those rights are granted for every other node component too, privileged pods with shells among them; the uninstall hook's `list pods` reads all of them (D212). A namespace of its own scopes both to Spéculaire.
+  - On kind, Kubernetes 1.36.4, with `kubelet.conf`'s credentials, the worker's kubelet set the label on its own `Node`; NodeRestriction refused it another node's labels and its own under `node-restriction.kubernetes.io/`. Its node's root is outside its gate already; a stolen key takes out that node alone, silently on the node.
+  - Moving an installed release takes an uninstall, so the docs recommend and nothing forces. The e2e suites already install into `speculaire`; the quickstart's release on a kind cluster guards nothing, and its tested commands and pinned values stay as published.
+- **Revisit when:** the agents need no node key from a host path.

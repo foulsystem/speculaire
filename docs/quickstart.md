@@ -46,7 +46,7 @@ helm install speculaire oci://ghcr.io/spnngl/charts/speculaire --version 0.8.1 \
   --namespace kube-system --values values.yaml --wait
 ```
 
-The chart runs a reflector on the control-plane node and an agent on each worker. On each node, an init container runs `speculaire configure`, which sends the runtime's pulls through the agent's mirror and registers the agent's gate with the runtime's NRI.
+The chart runs a reflector on the control-plane node and an agent on each worker. On each node, an init container runs `speculaire configure`, which sends the runtime's pulls through the agent's mirror and registers the agent's gate with the runtime's NRI. This throwaway cluster uses `kube-system`; on a real one, install into a namespace of its own ([`install.md` § Helm chart](install.md#helm-chart), D303).
 
 ## 3. Check the agents
 

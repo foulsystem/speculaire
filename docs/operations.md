@@ -35,7 +35,7 @@ On CRI-O every pull of a mirrored registry goes through the agent, which fetches
 
 1. Run `gate.mode = "audit"` until `speculaire_gate_total{mode="audit"}` shows no `rejected`, `unverifiable` or `unmatched` results you did not expect. A `subjectRegExp` or `issuerRegExp` must match the whole SAN or issuer, where cosign and policy-controller accept a part of it (D136): in a policy ported from them, write `https://github.com/myorg/.*`, not `https://github.com/myorg/`.
 2. Exempt images that must run without a signature with `gate.exempt` (D18). An exemption needs a running agent; while the agent is stopped, only the toleration annotation of step 3 lets a pod start.
-3. Pick a toleration annotation for the static control-plane pods. Set it in the runtime's validator section, and add that annotation, set to `"true"`, to each static pod manifest. Without it, a stopped agent keeps the control plane from restarting (`containerd/nri` `plugins/default-validator/default-validator.go:53-65`). With the chart, use the key of its `gate.tolerateAnnotation`, which it puts on its own pods, so a rebooted node starts the agent first (D44). Other pods, the CNI's included, need no annotation: they start once the agent is ready (D209).
+3. Pick a toleration annotation for the static control-plane pods. Set it in the runtime's validator section, and add that annotation, set to `"true"`, to each static pod manifest. Without it, a stopped agent keeps the control plane from restarting (`containerd/nri` `plugins/default-validator/default-validator.go:53-65`). With the chart, use the key of its `gate.tolerateAnnotation`, which it puts on its own pods, so a rebooted node starts the agent first (D44). Pick a prefixed key, `<domain>/<name>`: NRI also reads `<key>/pod` and `<key>/container.<name>` (`containerd/nri` v0.12.5 `pkg/plugin/annotations.go:40-59`), which a prefix makes invalid annotation keys; the chart refuses an unprefixed one (D302). Other pods, the CNI's included, need no annotation: they start once the agent is ready (D209).
    - containerd: `tolerate_missing_plugins_annotation` under `[plugins.'io.containerd.nri.v1.nri'.default_validator]`.
    - CRI-O: `nri_validator_tolerate_missing_plugins_annotation` under `[crio.nri.default_validator]`, in a file of `/etc/crio/crio.conf.d/`.
 
@@ -55,13 +55,14 @@ On CRI-O every pull of a mirrored registry goes through the agent, which fetches
        resourceRules:
          - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
      variables:
+       # The key, and the keys NRI reads below it: <key>/pod and <key>/container.<name>.
+       - name: keys
+         expression: "object.metadata.?annotations.orValue({}).filter(k, k == 'speculaire.spnngl.github.io/tolerate-missing-plugins' || k.startsWith('speculaire.spnngl.github.io/tolerate-missing-plugins/'))"
        - name: old
-         expression: "request.operation == 'UPDATE' ? oldObject.metadata.?annotations[?'speculaire.spnngl.github.io/tolerate-missing-plugins'] : optional.none()"
-       - name: value
-         expression: "object.metadata.?annotations[?'speculaire.spnngl.github.io/tolerate-missing-plugins']"
+         expression: "request.operation == 'UPDATE' ? oldObject.metadata.?annotations.orValue({}) : {}"
      validations:
-       # An update that keeps the value passes: a pod admitted before the policy can still lose its finalizers.
-       - expression: "!variables.value.hasValue() || (variables.old.hasValue() && variables.old.value() == variables.value.value())"
+       # An update that keeps each value passes: a pod admitted before the policy can still lose its finalizers.
+       - expression: "variables.keys.all(k, k in variables.old && variables.old[k] == object.metadata.annotations[k])"
          message: only pods in kube-system may set the tolerate annotation
          reason: Forbidden
    ---
@@ -281,4 +282,5 @@ Histograms are native and served only over protobuf, so Prometheus must have nat
 | `speculaire_reflector_prewarm_rounds_total{release="timeout"}` | It increases: an agent sent a prewarmed image did not announce it within `prewarm.seed_timeout` (§ Prewarm) |
 | `speculaire_reflector_prewarm_resolve_failures_total` | It increases: a reflector cannot resolve a `prewarm.images` entry, and its wave does not start (§ Prewarm) |
 | `speculaire_nri_connected` | 0 for more than 1 min: with `required_plugins`, container creation is rejected (D41) |
+| `count by (node) (kube_node_info) unless on (node) count by (node) (kube_pod_info{namespace="<namespace>", created_by_name=~"<release>-(agent\|reflector)"})`, from kube-state-metrics | A node for more than 10 min, other than those the chart's `nodeSelector` leaves out: the node runs no speculaire pod, so no gate, as when it carries the label `speculaire.spnngl.github.io/disabled`, which its own kubelet may set ([`security.md`](security.md#boundaries)) |
 | `speculaire_gate_seconds` | p99 above half of `plugin_request_timeout`: a timeout fails the container under `enforce` on containerd from 2.3.8 and 2.4.3 and CRI-O from 1.38, and starts it ungated otherwise (D41, D198, D254) |

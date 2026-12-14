@@ -1,5 +1,7 @@
-//! The chart's admission policy (D260): a pod setting the tolerate annotation outside the release namespace and
-//! `kube-system` is refused, with the policy's message; in the release namespace it is admitted.
+//! The chart's admission policy (D260, D302): a pod setting the tolerate annotation outside the release namespace and
+//! `kube-system` is refused, with the policy's message; in the release namespace it is admitted. The keys NRI also
+//! reads, the annotation's key followed by `/pod` or `/container.<name>`, are refused everywhere: the key has a prefix,
+//! so they are not valid annotation keys.
 //!
 //! In `DaemonSet` mode only: the unit install ships no policy. Each pod is created with `--dry-run=server`, which runs
 //! admission and stores nothing.
@@ -11,16 +13,23 @@ use e2e::validator::TOLERATE;
 /// The start of the policy's message, as the chart renders it for its default `admissionPolicy.namespaces`.
 const MESSAGE: &str = "only pods in the namespaces speculaire, kube-system may set the annotation";
 
-/// Creates, without storing it, a pod in `namespace` carrying [`TOLERATE`].
-fn create_tolerating(cluster: &Cluster, namespace: &str) -> Result<String, e2e::Failure> {
+/// The pod's name, also its container's.
+const POD: &str = "speculaire-e2e-admission";
+
+/// Creates, without storing it, a pod in `namespace` carrying the annotation `key`.
+fn create_tolerating(
+    cluster: &Cluster,
+    namespace: &str,
+    key: &str,
+) -> Result<String, e2e::Failure> {
     cluster.kubectl(&[
         "run",
-        "speculaire-e2e-admission",
+        POD,
         "--namespace",
         namespace,
         "--restart=Never",
         "--image=registry.k8s.io/pause:3.10",
-        &format!("--annotations={TOLERATE}=true"),
+        &format!("--annotations={key}=true"),
         "--dry-run=server",
         "--output=name",
     ])
@@ -33,12 +42,21 @@ fn the_tolerate_annotation_is_refused_outside_the_allowed_namespaces() {
     if cluster.has_unit() {
         e2e::skip!("the agent runs as a unit, not from the chart");
     }
-    let refused = create_tolerating(&cluster, "default")
+    let refused = create_tolerating(&cluster, "default", TOLERATE)
         .unwrap_err()
         .to_string();
     assert!(
         refused.contains(MESSAGE),
         "a pod in default with {TOLERATE} was refused, but not by the chart's policy: {refused}"
     );
-    create_tolerating(&cluster, NAMESPACE).unwrap();
+    for key in [
+        format!("{TOLERATE}/pod"),
+        format!("{TOLERATE}/container.{POD}"),
+    ] {
+        assert!(
+            create_tolerating(&cluster, "default", &key).is_err(),
+            "a pod in default with {key} was admitted"
+        );
+    }
+    create_tolerating(&cluster, NAMESPACE, TOLERATE).unwrap();
 }
