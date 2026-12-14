@@ -73,7 +73,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Revisit when:** D33's load test misses a target, or a node legitimately holds more than 100k digests.
 
 
-## D98: The agent's reflector client (amends D2, D33; amended by D102, D103, D105, D132)
+## D98: The agent's reflector client (amends D2, D33; amended by D102, D103, D105, D132, D275)
 
 - **Decision:**
   - **Members:** the agent dials `reflector.url` itself, accepting any node of the cluster (`Credentials::client_any`), and reads the node of the certificate that answered. A `Members` answer whose node is not in its own list is ignored, like a failed call: the agent keeps the last list and retries with D33's backoff. The channel is never dialled again behind the agent's back, so every answer comes from the checked connection.
@@ -86,7 +86,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - tonic hides the peer certificate and redials on its own; dialling the TCP and TLS by hand is the only way to know which reflector answered `Members` (D16).
   - A snapshot replaces what the reflector held, so changes queued while disconnected would only be sent again.
   - D33's 0 to 5 s delay is for a reflector restart; a reflector that refuses each stream at once would otherwise get a retry every 2.5 s from each agent.
-  - A rollout restarts every reflector, and an agent starts before its own: failures shorter than that are expected, and D37's default `warn` level is for what needs the operator.
+  - A rollout restarts every reflector, and an agent may start before the reflectors it streams to: failures shorter than 60 s are expected, and D37's default `warn` level is for what needs the operator.
   - D33's target puts the server's lookup p99 at 500 µs; with a LAN round trip, 20 ms is far past the normal answer, so the hedge fires only for a slow or gone member.
 - **Revisit when:** D33's load test shows snapshots at reconnect dominate, or the agents' `speculaire_lookup_seconds` p99 exceeds 20 ms without a member down.
 
@@ -116,14 +116,14 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - **Restart:** a stopping reflector empties its index at once (`Index::close`), before its streams end.
   - **Micro-benchmarks:** divan, in `benches/micro.rs` of `crates/reflect` (index lookup in D33's fleet) and of `crates/mirror` (blob hashing, D7). A `bench` feature exposes the private index and hash to them. `just bench-micro` runs them, never CI.
   - **Valgrind:** `just valgrind` runs the glibc build of the reflector under 100 agents, in memcheck, where a definite leak fails it, then in DHAT. `deep`'s `valgrind` job runs it on each pull request, informational like `careful` (D76), and keeps DHAT's profiles.
-  - **Mutants (D74):** cargo-mutants skips `apps/loadgen/`, flags over `run` that the `load` workflow runs, and `crates/reflect/src/bench.rs`, benchmark support. `.cargo/mutants.toml` gives each generator change it skips its reason.
+  - **Mutants (D74):** cargo-mutants skips `apps/loadgen/`, flags over `speculaire_load::run`, which the `load` workflow runs, and `crates/reflect/src/bench.rs`, benchmark support. `.cargo/mutants.toml` gives its reason for each load-generator mutant it skips.
 - **Because:**
   - D62 leaves binaries only argument parsing. As a library, the scenario also runs small in `apps/speculaire/tests/load.rs`, against the built binary, in every `just check` on Linux.
   - A separate process is what `/proc` measures, with the agent's own config, TLS and metrics; in the generator's process, the agents would count in its RSS.
   - The rate floor: a generator short of CPU sends fewer lookups, and a less loaded reflector answers faster.
   - tonic keeps each stream's receive buffer at its largest message (tonic 0.14.9 `src/codec/decode.rs:223`). With 10k-digest chunks, a 2k-blob snapshot is one 150 KB message whose buffer stays for the stream's life. tonic's encoder also batches ready messages up to 32 KiB (`src/codec/encode.rs:144`), so chunks arrived in full 16 KiB frames and DHAT found each stream's buffer at 64 KiB. With 100-digest chunks, an 8 KiB buffer still doubled to 16 KiB on most streams.
   - hyper's 1 MiB windows (hyper 1.12.0 `src/proto/h2/server.rs:37`) let every reconnecting agent park its whole snapshot in the reflector while the index is busy. 8 KiB is four chunks in flight.
-  - After a restart, all 10k agents send their snapshots at once. Staged as sets of keys, 270 KB each, they took the reflector out of 8 GB.
+  - After a restart, all 10k agents send their snapshots at once. Staged as sets of keys, 270 KB each, they ran the reflector out of 8 GB.
   - A stopping reflector that withdrew each agent's 2k digests as its stream ended took 16.5 s to exit. The agents it refused meanwhile climbed their failure backoff (D98), and the last one was back 72 s after the restart. Emptied at once, the index lets it exit in 0.3 s, and every agent is back within 17 s.
   - A `Digest` is two heap strings, which each map access reads. Filling 1k agents × 2k digests held the index's lock 1.1 s on an M-series core with `Digest` keys and two accesses a digest, 0.32 s with `Key` and one.
   - Divan over criterion, and DHAT over the `dhat` crate: `docs/research/checkers.md`. Valgrind cannot follow mimalloc in the static musl binary (D46).
@@ -134,7 +134,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - Locally, Docker on an M-series Mac with 4 CPUs, aarch64: peak 950–1007 MiB with D46's allocator, 815 MiB with padding off, 842 MiB with mimalloc's non-secure build.
   - DHAT with 1k agents puts the index at about 170 MB for 10k agents, and each connection at about 50 KiB of h2, tonic and rustls buffers. mimalloc's padding, on from `MI_SECURE` 3 (mimalloc v3 `include/mimalloc/types.h:96`), moves each of these power-of-two buffers to the next size class.
   - `just valgrind`, locally on aarch64: memcheck finds no error and no definite leak in either run.
-- **Revisit when:** a target is missed. In DHAT's profile, each agent's connection costs the reflector about 50 KiB of h2, tonic and rustls buffers, which comes before the index (D2). 24 KiB of it are h2's write buffer and its 8 KiB read buffer, which no setting changes (h2 0.4.20 `src/codec/framed_write.rs:67`).
+- **Revisit when:** a target is missed. In DHAT's profile, each agent's connection costs the reflector about 50 KiB of h2, tonic and rustls buffers, which outweighs the index (D2). 24 KiB of it are h2's write buffer and its 8 KiB read buffer, which no setting changes (h2 0.4.20 `src/codec/framed_write.rs:67`).
 
 ## D105: Agents and reflectors speak length-prefixed protobuf over TLS, not gRPC (amends D2, D13, D97, D98, D104; amended by D117, D183, D219)
 
@@ -147,7 +147,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - **Refusals:** `Refused{reason, message}`, then TLS `close_notify`. Its `Reason` is D97's limit (`identity`, `version`, `size`, `digests`, `address`, `malformed`), counted as before, or `superseded`, sent to the older connection of a node that opened another, or `stopping`. A frame that does not decode is `malformed`, and so is a lookup of an unparsable digest. A stopping reflector refuses each connection with `stopping` and waits for each, at most 1 s for the farewell (D103).
   - **Crate:** `crates/reflect` reads and writes frames in `frame.rs`, and compiles the messages with `prost-build`. D104's codec and HTTP/2 windows go with gRPC; its 25-digest chunks stay. tonic stays only for `containerd-client` (D13).
 - **Because:**
-  - Over gRPC, each connection held 54.8 KB of the reflector's heap, 9.2 KB over a length-prefixed prototype (`docs/research/reflector-transport.md`); at 10k agents, that is the 1 GiB peak D104 missed. Most of it is h2's buffers, which no setting changes (D104).
+  - Over gRPC, each connection held 54.8 KB of the reflector's heap, against 9.2 KB over a length-prefixed prototype (`docs/research/reflector-transport.md`); at 10k agents, that is the 1 GiB peak D104 missed. Most of it is h2's buffers, which no setting changes (D104).
   - D98 dials TCP and TLS by hand already, so tonic's channel brought only HTTP/2.
   - A lookup waits behind at most one frame's handling, a snapshot chunk of 25 digests (D104). Answering in order needs no writer task or queue per connection; numbered lookups let the agent keep sending them meanwhile.
   - TCP's window bounds what an agent sends before the reflector reads it, as HTTP/2's 8 KiB stream window did.
@@ -174,12 +174,12 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 
 ## D132: A stream its reflector ends because it stops is a drop, however short (amends D98)
 
-- **Decision:** a stream that opened and ended with `Refused` and reason `STOPPING` (D105) is a drop whatever it ran: the agent refreshes `Members`, waits D33''s 0 to 5 s, and its backoff starts again. A `STOPPING` refusal of a stream that never opened stays a failed attempt.
+- **Decision:** a stream that opened and ended with `Refused` and reason `STOPPING` (D105) is a drop whatever it ran: the agent refreshes `Members`, waits D33's 0 to 5 s, and its backoff starts again. A `STOPPING` refusal of a stream that never opened stays a failed attempt.
 - **Because:**
-  - A reflector sends `STOPPING` only at its own stop (`server.rs` `stopping()`), and a restart is what D33''s 0 to 5 s is for (D98).
-  - Counted as failed attempts, the short streams of a reflector restarted every few seconds doubled the backoff towards 60 s, and only a stream that ran 5 s reset it. The sparse retries then fell into restarts: on PR #181''s run 44007778956 (CRI-O 1.37), the control plane retried the worker''s reflector after 9, 18 and 55 s and warned "no stream to the reflector", though that reflector was up most of the time.
-  - A reflector that refuses every new stream while it stops still gets D33''s backoff, so the drop cannot spin.
-- **Measured:** the relay suite, which restarts the worker''s agent several times a test, 4 runs each on a local CRI-O 1.36 cluster. Before: the control plane''s retries towards the worker reached 58 s, its stream was up 4 to 38 % of each run, and the longest stretch without one was 19 to 66 s. After: retries stayed within 5.3 s except while that reflector was down for 21 s or more, the stream was up 34 to 60 %, and the longest stretch without one was 5 to 41 s.
+  - A reflector sends `STOPPING` only at its own stop (`server.rs` `stopping()`), and a restart is what D33's 0 to 5 s is for (D98).
+  - Counted as failed attempts, the short streams of a reflector restarted every few seconds doubled the backoff towards 60 s, and only a stream that ran 5 s reset it. The sparse retries then fell into restarts: on PR #181's run 44007778956 (CRI-O 1.37), the control plane retried the worker's reflector after 9, 18 and 55 s and warned "no stream to the reflector", though that reflector was up most of the time.
+  - A reflector that refuses every new stream while it stops still gets D33's backoff, so the drop cannot spin.
+- **Measured:** the relay suite, which restarts the worker's agent several times a test, 4 runs each on a local CRI-O 1.36 cluster. Before: the control plane's retries towards the worker reached 58 s, its stream was up 4 to 38 % of each run, and the longest stretch without one was 19 to 66 s. After: retries stayed within 5.3 s except while that reflector was down for 21 s or more, the stream was up 34 to 60 %, and the longest stretch without one was 5 to 41 s.
 - **Revisit when:** a reflector sends `STOPPING` for anything other than its own stop.
 
 ## D181: A seed's rank is a SHA-256 of the image reference as written and the node identity (amends D51)
@@ -231,7 +231,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - **Metrics:** `speculaire_reflector_prewarm_rounds_total{release}` counts rounds ended, `announced` or `timeout`; `speculaire_reflector_prewarm_sent_total{stage}` counts `Prewarm`s queued, `seed` or `release` (D34).
 - **Because:**
   - A member knows only the image reference; layers are what agents announce (D97), and a platform manifest names the layers one node pulls.
-  - A peer that holds a blob serves at most `peer.max_uploads` at once and answers `503` past it, and the pull then falls through to upstream (D102, `crates/mirror/src/fetch.rs:595`). Releasing every agent at once on 2 seeds would send most of them upstream; growing by 4 per holder keeps each holder's load near its upload limit, and reaches 10k nodes in 6 rounds.
+  - A peer that holds a blob serves at most `peer.max_uploads` at once and answers `503` past it, and the pull then falls through to upstream (D102, `crates/mirror/src/fetch.rs:646`). Releasing every agent at once on 2 seeds would send most of them upstream; growing by 4 per holder keeps each holder's load near its upload limit, and reaches 10k nodes in 6 rounds.
   - The rank and the rounds depend only on the stream set and the list, so members with the same stream set send the same `Prewarm`s and an agent drops the copies (D51).
   - A silent seed or round, a node that cannot pull, would otherwise hold the wave forever.
 - **Revisit when:** benchmarks show a round of 4 per holder slower than upstream, or holders refusing uploads during a wave.
@@ -302,7 +302,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 
 - **Decision:**
   - **Fetch:** once a prewarm pull goes through (D188), the agent fetches, peers first (D102), each layer of the pulled platform manifest it does not hold as a blob, before its next prewarm pull. It then announces every layer, so its round ends without waiting for `prewarm.seed_timeout` (D185).
-    - **containerd:** from peers through the mirror's fetcher, else from the sources of the registry config with the node's own mirror left out, as the reflector resolves (D185): the mirror has no upstream (D66). The agent writes the blob through containerd's content service, which checks its digest; the manifest's `gc.ref` labels, set by the pull, keep it.
+    - **containerd:** from peers through the mirror's fetcher, else from the sources of the registry config with the node's own mirror left out, as the reflector resolves (D185): the mirror has no upstream (D85). The agent writes the blob through containerd's content service, which checks its digest; the manifest's `gc.ref` labels, set by the pull, keep it.
     - **CRI-O:** a blob `GET` to the relay, which asks peers before upstream and keeps the blob in the *blob cache* (D67).
     - The pulled manifest is the reference's digest, else the repository digest the runtime lists for the tag.
   - **Metric:** `speculaire_prewarm_refetched_total` counts the layers fetched so (D34).
@@ -370,7 +370,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 
 - **Decision:**
   - **Seeds:** a wave groups the agents streaming to a member by the zone their `Hello` said (D219); the agents without a zone are one more group. Each group gets `prewarm.seeds` seeds, picked by D181's rank over the group's agents, so the image's upstream pulls grow from `prewarm.seeds` to `prewarm.seeds` × the groups: 3 zones and the default 2 seeds make 6.
-  - **Rounds:** each group runs D185's rounds alone. Its next round is up to 4 of its agents per agent of the group already sent the image, released once its own last round announced or after `prewarm.seed_timeout`; a slow zone holds back only itself. The wave ends, and later streams get the `Prewarm` after their `Hello` (D186), once every group sent to all its agents. An agent joining a group that has ended waits for that.
+  - **Rounds:** each group runs D185's rounds alone. Its next round is up to 4 of its agents per agent of the group already sent the image, released once its own last round announced or after `prewarm.seed_timeout`; a slow zone holds back only itself. The wave ends, and later streams get the `Prewarm` after their `Hello` (D186), once every group sent to all its agents. An agent joining a group that has ended waits until every group has.
   - **Unchanged:** with one group the wave is D185's: `crates/reflect/src/wave.rs` test `without_zones_ten_thousand_agents_get_the_rounds_of_the_load_scenario` keeps D193's 2, 8, 40, 200, 1000, 5000, 3750. `zones = "only"` changes lookups, not prewarm. `speculaire_reflector_prewarm_rounds_total` and `speculaire_reflector_prewarm_sent_total` stay without a zone label (D34), and count each group's rounds.
   - **Where:** each stream's outbox keeps its zone, and a wave reads the zones from the streams once a tick, never from the index (D107). A zone change reopens the stream (D219), so a stream's zone is fixed.
 - **Because:**
@@ -467,7 +467,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 
 - **Decision:**
   - D33's resync target stays 60 s. When the first restart misses it, `speculaire_load::run` restarts the reflector once more and times that resync too (`report::again`).
-  - The run fails on the resync only when both miss. A miss then a meet passes, its row in the report, and so the job summary, a warning; the row shows both times either way (`report::resynced`).
+  - The run fails on the resync only when both miss. A miss then a meet passes, with a warning in its row of the report, and so in the job summary; the row shows both times either way (`report::resynced`).
 - **Because:**
   - The user chose this, option A, on 2026-12-11.
   - Over 23 `load.yml` runs from 2026-11-24 to 2026-12-10, resyncs took 30 to 65 s on x86 and 22 to 62 s on arm. Runs 48592574521 and 48322528851 missed with x86 resyncs of 63 to 65 s, and no code changed between a 45.7 s pass and a 63.4 s miss.

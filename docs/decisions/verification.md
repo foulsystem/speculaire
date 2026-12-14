@@ -301,7 +301,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - **Ended:** a root that left the list while being discovered is collected once its discovery ends.
 - **Because:**
   - A discovery waits on peers and upstream for seconds. On PR #194's arm64 containerd 2.4 leg, the discovery of a root no source served ran 6.1 s, and the bundle of an image removed meanwhile was withdrawn 5.6 s after `crictl rmi`, where D131 measured half a second and the e2e suite allows 2 s.
-  - The store checks whether a blob is held under the lock a collection holds through each deletion: the collection deletes the blob before the discovery looks, which then fetches it again, or keeps it.
+  - The store checks whether a blob is held under the lock a collection holds through each deletion: either the collection deletes the blob before the discovery looks, and the discovery then fetches it again, or the discovery looks first and keeps it.
   - A blob a discovery keeps is marked before it is linked: a collection running meanwhile never finds it unmarked.
 - **Limit:** the artifacts of a root removed while its own discovery runs stay until that discovery ends.
 - **Revisit when:** discoveries of different roots run in parallel, or a root's own discovery outlasts the 2 s often.
@@ -313,8 +313,8 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - A bundle counts as a signature of the image its DSSE in-toto subject or its message digest names, whatever its predicate type, as `cosign verify` does with the new bundle format (cosign v3.1.3 `cmd/cosign/cli/verify/verify.go:239`). An image GitHub's `attest` alone signed passes the signature check.
   - A bundle holding a certificate is verified with `VerificationPolicy::any_identity()`: chain to the trust root's Fulcio at the log's integrated time, SCT, transparency-log entry (D142), signature. Its SAN and OIDC issuer are then matched against the authority's identities with D136's matchers. A bundle holding a public key is verified with `PublicKeyVerificationPolicy` and the authority's key, entry required; it satisfies key authorities only.
   - Before any crypto, the leaf certificate's issuer must be the subject of a certificate in one of the trust root's certificate-authority chains; otherwise the reason names that issuer, such as `O=GitHub, Inc., CN=Fulcio Intermediate l1` for GitHub's private instance (D43).
-  - Results are kept in memory per (image digest, bundle digest, SHA-256 of the authority's key or none), for one trust root: a new trust-root hash empties them, and so does the 16 384th entry. A second check of the bundle under another policy matches identities only; `Signatures::hits()` counts it. Saving them in `cache.bin` is D31's, with the verdict cache.
-  - An authority no bundle satisfies fails with the reason of the bundle that came closest, in this order: `identity mismatch: signed by <SAN> (issuer <issuer>)` (or `by a key`), `certificate issuer <DN> is unknown to the trust root`, `signature invalid: <cause>`, `no signature`. No trust root, or a bundle the store cannot give, makes the check `Unverifiable` (`trust root: <absent>`), never `Rejected` (D20).
+  - Results are kept in memory per (image digest, bundle digest, SHA-256 of the authority's key or none), for one trust root: a new trust-root hash empties them, and so does a new entry once 16 384 are kept. A second check of the bundle under another policy matches identities only; `Signatures::hits()` counts it. Saving them in `cache.bin` is D31's, with the verdict cache.
+  - An authority no bundle satisfies fails with the reason of the bundle that came closest, in this order: `identity mismatch: signed by <SAN> (issuer <issuer>)` (or `by a key`), `certificate issuer <DN> is unknown to the trust root`, `signature invalid: <cause>`, `no signature`. No trust root (`trust root: <why>`), or a bundle the store cannot give, makes the check `Unverifiable`, never `Rejected` (D20).
   - Only `sigstore-verify` 0.16 enters the workspace: it re-exports sigstore-bundle's types, so `sigstore-bundle` is no direct dependency.
 - **Because:**
   - Verifying with any identity first lets every authority and every policy share one verification; sigstore-verify matches identities exactly only (`verify.rs:156`), and D136's regular expressions need the SAN anyway.
@@ -339,7 +339,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 ## D147: A legacy `.sig` layer is a signature once its payload names the image and its SET verifies (amends D8, D126, D145)
 
 - **Decision:**
-  - `Signatures::check` reads each layer of each `Kind::Signature` artifact whose target is the image, beside its bundles, and ranks their failures with theirs (D145). `speculaire_verify::legacy::verify(root, target, manifest, layer, payload, key)` checks one layer.
+  - `Signatures::check` reads each layer of each `Kind::Signature` artifact whose target is the image, beside its bundles, and ranks the layers' failures with the bundles' (D145). `speculaire_verify::legacy::verify(root, target, manifest, layer, payload, key)` checks one layer.
   - The layer's simple signing payload must name the image in `critical.image.docker-manifest-digest`, before any crypto, as `cosign verify` does (cosign v3.1.3 `pkg/cosign/verifiers.go:43-46`); otherwise `signature invalid: the .sig signs <digest>, not this image`. No other payload field is read.
   - The layer becomes a v0.1 bundle: its `dev.cosignproject.cosign/signature` as a message signature over the payload; its `dev.sigstore.cosign/certificate` leaf, or else a public key; its `dev.sigstore.cosign/bundle` annotation as a `hashedrekord` 0.0.1 entry whose SET is the inclusion promise. `dev.sigstore.cosign/chain` is ignored: the trust root holds the chain. It is then verified as a bundle is (D145).
   - A layer without that annotation fails with `signature invalid: the .sig has no SET (annotation dev.sigstore.cosign/bundle)`: D142's transparency-log entry is required of `.sig` too.
@@ -381,7 +381,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Decision:**
   - **Predicate types:** `https://spdx.dev/Document` (cosign), `https://spdx.dev/Document/v2.3` (GitHub, `actions/attest` v4.2.2 `src/sbom.ts:85`) and `https://cyclonedx.org/bom`, compared exactly; the type names the format.
   - **Tier (a):** the bundle `Signatures::attested` gives for an authority's signer and an SBOM predicate type (D149). **Tier (b):** a BuildKit attestation manifest (`Kind::Attestation`) the stored index lists; its in-toto layers are read unsigned (D49) and pass when an authority's signer signs the index. `Signatures::sbom(store, target, artifacts, policy, root)` gives `Listed { signed, packages }` or `speculaire_verify::sbom::Failure`.
-  - **Counting:** our own parser borrows the document and skips every other value (`serde::de::IgnoredAny`). SPDX needs `spdxVersion` `SPDX-2.3` and counts its packages but the ones the document describes (`documentDescribes`, `DESCRIBES` from `SPDXRef-DOCUMENT`, `DESCRIBED_BY` to it): syft lists the image itself. CycloneDX needs `bomFormat` `CycloneDX` and `specVersion` 1.4 or later, and counts its top-level `components`.
+  - **Counting:** our own parser borrows the document and skips every other value (`serde::de::IgnoredAny`). SPDX needs `spdxVersion` `SPDX-2.3` and counts its packages except the ones the document describes (`documentDescribes`, `DESCRIBES` from `SPDXRef-DOCUMENT`, `DESCRIBED_BY` to it): syft lists the image itself. CycloneDX needs `bomFormat` `CycloneDX` and `specVersion` 1.4 or later, and counts its top-level `components`.
   - **Reasons**, the closest of both tiers, in order: `SBOM missing`, `SBOM unsigned: <signature reason>`, `SBOM over sbom.max_size: <n> bytes`, `SBOM unparsable: <where>`, `SBOM without packages`. A `.sbom` tag alone is missing: discovery never fetches it (D121).
   - **Size (amends D121):** discovery records an artifact without the blobs its manifest lists above `sbom.max_size`, unfetched; a blob streaming beyond the cap against its listing still drops its artifact. The verifier reads the listed size: such a bundle fails as `signature over sbom.max_size: <n> bytes`, attesting the predicate type its manifest's `dev.sigstore.bundle.predicateType` annotation names (unverified, it only picks the reason, D149), and such a layer as `SBOM over sbom.max_size`. `Signatures::new(max_size)` takes the cap discovery used.
 - **Because:**
@@ -432,7 +432,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Decision:**
   - A root fetched (D152) is marked in the store, under `fetched/<alg>/<hex>`, with the second it was fetched. A collection keeps what a marked root names, as it does a listed one's, until `artifacts.grace` (600 s, restart) has passed since its mark; then the mark goes and the root is collected as D131 says, its blobs withdrawn.
   - A root listed loses its mark. A mark that names no time is spent.
-  - When the first grace ends, discovery collects the store, from the first listing on.
+  - Each time the earliest grace the store keeps ends, discovery collects the store; a grace that ends before the first listing collects nothing.
 - **Because:**
   - A curl, a pull that fails or a pull the runtime never lists would otherwise keep its artifacts forever, or lose them at the next listing before the runtime lists the image.
   - The mark on disk survives a restart, so a pull that spans one keeps its grace.
@@ -444,7 +444,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 
 - **Decision:**
   - **Reload:** the policy file and a pinned `verify.trusted_root` are watched files (D93): SIGHUP reads them, a poll reads one whose stamp changed, or the policy file at a new `verify.policy`. A file refused keeps what was read before, is counted once in `speculaire_config_reload_failures_total` and logged with its reason. A TUF refresh that fails while a root is held keeps that root; one that brings the same hash is no change.
-  - **Re-key:** on a change the engine swaps in the new policies or root whole, then re-keys each root whose match hash or root hash changed: a new key starts with the verdict its name's previous key held, marked stale since the change (a key stale already keeps its first time), or `Pending`. Unchanged keys stay as they are.
+  - **Re-key:** on a change the engine swaps in the new policies or root whole, then re-keys each root whose match hash or root hash changed: a new key starts with the verdict its name's previous key held, marked stale since the change (a key stale already keeps its first time), or `Pending` when that key held none. Unchanged keys stay as they are.
   - **Reverify:** each re-keyed root that discovery found is verified again, one per engine turn, under `trigger="reverify"`, asking upstream once more before a first `Rejected` (D151). A stale `Rejected` is not final: the new verdict replaces it.
   - **Lookup:** `Verdicts::get` answers a `Lookup { verdict, stale }`. A stale verdict answers until `verify.stale_max` (3600 s, live) has passed since the change, then `Pending`.
   - **Order:** roots go in the engine's order; running containers do not go first yet.
@@ -525,7 +525,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Because:**
   - Discovery asks again whatever one failed request leaves: a root no source served ends `artifacts unreachable` and is retried (D121, D134), an `Unverifiable` key starts its own discovery 10 s later, doubling to 5 min, and a first `Rejected` asks upstream once more (D151). No retry count runs out, so there is no last attempt to warn at.
   - A runner's resolver failing for a moment (`public.ecr.aws: ... failed to lookup address information: Try again`, D120's second Docker Hub mirror) failed `the_journal_holds_structured_entries_and_nothing_at_warning` on main (run 45269308074, containerd 2.4, dual-stack pass). A node's resolver fails the same way; at the default `warn` filter (D37), each such request on each node would be a warning with nothing to do.
-  - A lasting outage still shows: `unverifiable: artifacts unreachable` verdicts, the gate's warnings of running containers (D175), the counter's rate. Raised to `info`, the journal says which host failed and how.
+  - A lasting outage still shows: `unverifiable: artifacts unreachable` verdicts, the gate's warnings of running containers (D175), the counter's rate. With the log filter raised to `info`, the journal says which host failed and how.
 - **Revisit when:** discovery stops asking again on its own, or operators need upstream reachability alerted, which is then the counter's alert, not a log level.
 
 ## D240: The backlog lane yields to the mirror's pulls (amends D121, D146)
