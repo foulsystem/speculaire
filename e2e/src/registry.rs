@@ -22,7 +22,7 @@ pub const HTPASSWD_IMAGE: &str = "docker.io/library/httpd:2.4.72-alpine@sha256:d
 /// The image the proxy runs in.
 pub const PROXY_IMAGE: &str = "docker.io/library/python:3.15-alpine@sha256:f45f653bdb4fe612ace86462b88f185fbcd54d2a000bff80be87fc09e1605732";
 /// An image of about 25 MB in seven layers, for the pulls that need bytes.
-pub const LARGE_IMAGE: &str = "docker.io/library/nginx:alpine@sha256:15306c4d74667b1bc983f3683fd35331b2eceb1325c860df6905b568b3a0ebbb";
+pub const LARGE_IMAGE: &str = "docker.io/library/nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8";
 /// The registry that serves the referrers API (D112).
 pub const REFERRERS_IMAGE: &str = "ghcr.io/project-zot/zot-minimal:v2.1.24@sha256:a28ce4b659c680e367de58595122805028b6d73b5487fb48c7219b46f6a82430";
 /// The image that signs and attests the test image (D112).
