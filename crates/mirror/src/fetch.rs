@@ -3,8 +3,9 @@
 //! A lookup names the holders, those of the agent's zone first (D196). The fetcher asks them in that order: the first,
 //! and one more at each hedge delay, up to [`WIDTH`] at once; a peer that fails, answers 503 or 404 gives its turn to
 //! the next at once. The first good head wins and the others are dropped, to be asked again after the holders of their
-//! zone not asked yet (D222). A body that breaks off, or is silent for `peer.stall_timeout`, resumes from the next
-//! peer with `Range`. Each link requires the certificate of the node the lookup named (D16), and serves that node's
+//! zone not asked yet (D222). A body that breaks off, is silent for `peer.stall_timeout`, or brings less than [`FLOOR`]
+//! in a `peer.stall_timeout` of waiting, resumes from the next peer with `Range` (D306). A peer whose size is not the
+//! one a manifest describes is denied, as for a wrong digest (D306). Each link requires the certificate of the node the lookup named (D16), and serves that node's
 //! next requests while idle a few seconds (D238). Content whose digest does not match denies, for `peer.deny_ttl`,
 //! every peer that sent part of it (D52). A blob streams as it arrives, its last chunk held back until it matches
 //! (D244); a manifest, at most 4 MiB, is read whole and checked before it is served.
@@ -66,6 +67,9 @@ const DENY_MAX: Duration = Duration::from_hours(876_000);
 /// The most a connection to a peer reads at once. hyper's own bound, about 400 KiB, is held per body being fetched
 /// (D107).
 const READ_MAX: usize = 64 * 1024;
+/// The fewest bytes a peer's body brings in each `peer.stall_timeout` the fetcher waits on it, or the fetch moves on
+/// (D306).
+pub const FLOOR: u64 = 64 * 1024;
 
 /// An agent that announced a digest: its node name, which its certificate must carry, and its peer address.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,7 +95,7 @@ pub trait Lookup: Send + Sync + 'static {
 /// The live keys the fetcher follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
-    /// `peer.stall_timeout`: the longest silence of a peer, head or body (D73).
+    /// `peer.stall_timeout`: the longest silence of a peer, head or body, and the window of [`FLOOR`] (D73, D306).
     pub stall_timeout: Duration,
     /// `peer.deny_ttl`: how long a peer that sent a wrong digest is skipped (D52).
     pub deny_ttl: Duration,
@@ -177,7 +181,7 @@ impl Fetcher {
             Kind::Blob | Kind::Referrers => max,
         };
         for _ in 0..ROUNDS {
-            let mut download = self.download(kind, digest).await?;
+            let mut download = self.download(kind, digest, None).await?;
             let size = download.size;
             if size > max {
                 debug!(%digest, size, max, "content from peers is larger than wanted: it is not fetched");
@@ -198,9 +202,15 @@ impl Fetcher {
         None
     }
 
-    /// The body of a blob from peers, as it arrives, or `None` when no peer answers. The caller hashes it and ends it
-    /// with [`Download::finish`], or reads it through [`Download::checked`].
-    pub async fn download(&self, kind: Kind, digest: &Digest) -> Option<Download> {
+    /// The body of a blob from peers, as it arrives, or `None` when no peer answers. `described` is the size a manifest
+    /// gives it, when known: a peer that says another, or sends more, is denied (D52, D306). The caller hashes the body
+    /// and ends it with [`Download::finish`], or reads it through [`Download::checked`].
+    pub async fn download(
+        &self,
+        kind: Kind,
+        digest: &Digest,
+        described: Option<u64>,
+    ) -> Option<Download> {
         let link = self.0.link.get()?;
         let holders = link.lookup.holders(digest).await;
         let here = link.zone.borrow().clone();
@@ -217,18 +227,16 @@ impl Fetcher {
         if waiting.is_empty() {
             return None;
         }
-        let (attempt, body, size) = race(&self.0, &mut waiting, kind, digest, 0, None).await?;
+        let expected = described.map_or(Size::Any, Size::Described);
+        let (attempt, body, size) = race(&self.0, &mut waiting, kind, digest, 0, expected).await?;
         Some(Download {
             shared: Arc::clone(&self.0),
             kind,
             digest: digest.clone(),
             waiting,
-            current: Some(Current {
-                attempt,
-                body,
-                contributed: false,
-            }),
+            current: Some(Current::new(attempt, body)),
             size,
+            described: described.is_some(),
             received: 0,
             contributors: Vec::new(),
         })
@@ -248,15 +256,23 @@ impl Shared {
         !denied.contains_key(node)
     }
 
-    /// Denies each of `holders` for `peer.deny_ttl`, logging each, and auditing each when the audit is on (D37, D52).
-    fn deny(&self, holders: &[Holder], digest: &Digest) {
+    /// Denies each of `holders` for `peer.deny_ttl`, for what `why` says they sent, logging each, and auditing each
+    /// when the audit is on (D37, D52).
+    fn deny(&self, holders: &[Holder], digest: &Digest, why: Denial) {
         let ttl = lock(&self.settings).deny_ttl.min(DENY_MAX);
         let until = end_of_denial(ttl);
         let end = Instant::now() + ttl;
         let mut denied = lock(&self.denied);
         for holder in holders {
             denied.insert(holder.node.clone(), end);
-            warn!(node = %holder.node, peer = %holder.address, %digest, %until, "a peer sent content that is not its digest: it is skipped until then (D52)");
+            match why {
+                Denial::Digest => {
+                    warn!(node = %holder.node, peer = %holder.address, %digest, %until, "a peer sent content that is not its digest: it is skipped until then (D52)");
+                }
+                Denial::Size => {
+                    warn!(node = %holder.node, peer = %holder.address, %digest, %until, "a peer gave a size other than its manifest's: it is skipped until then (D306)");
+                }
+            }
             info!(target: AUDIT_TARGET, event = "peer", node = %holder.node, peer = %holder.address, %digest, %until);
         }
     }
@@ -281,6 +297,26 @@ impl Shared {
     }
 }
 
+/// What a denied peer sent.
+#[derive(Clone, Copy)]
+enum Denial {
+    /// Content that is not its digest.
+    Digest,
+    /// A size other than its manifest's.
+    Size,
+}
+
+/// The size a peer's head must say.
+#[derive(Clone, Copy)]
+enum Size {
+    /// Any: none is known yet.
+    Any,
+    /// The first peer's: another is an error, as either may be wrong.
+    Said(u64),
+    /// A manifest's: another is a lie, which denies the peer (D306).
+    Described(u64),
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -295,6 +331,8 @@ pub struct Download {
     /// The peer the body is coming from, until it fails.
     current: Option<Current>,
     size: u64,
+    /// Whether `size` is a manifest's rather than the first peer's.
+    described: bool,
     received: u64,
     /// Every peer that sent part of the body.
     contributors: Vec<Holder>,
@@ -304,6 +342,50 @@ struct Current {
     attempt: Attempt,
     body: Incoming,
     contributed: bool,
+    pace: Pace,
+}
+
+impl Current {
+    const fn new(attempt: Attempt, body: Incoming) -> Self {
+        Self {
+            attempt,
+            body,
+            contributed: false,
+            pace: Pace {
+                waited: Duration::ZERO,
+                brought: 0,
+            },
+        }
+    }
+}
+
+/// The time waited on a body and the bytes it brought, since the start of the current window (D306).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Pace {
+    waited: Duration,
+    brought: u64,
+}
+
+impl Pace {
+    /// How long the next read may wait: `stall` once the window brought [`FLOOR`], else what is left of the window.
+    fn allowance(&self, stall: Duration) -> Duration {
+        if self.brought >= FLOOR {
+            stall
+        } else {
+            stall.saturating_sub(self.waited)
+        }
+    }
+
+    /// Counts a read that waited `took` and brought `bytes`; a window that has brought [`FLOOR`] ends at `stall`, and
+    /// the next starts.
+    fn count(&mut self, took: Duration, bytes: u64, stall: Duration) {
+        self.waited += took;
+        self.brought += bytes;
+        if self.waited >= stall && self.brought >= FLOOR {
+            self.waited = Duration::ZERO;
+            self.brought = 0;
+        }
+    }
 }
 
 /// A holder, its place in the lookup's answer, and where it is from the agent.
@@ -362,31 +444,35 @@ impl Download {
                 return Some(None);
             }
             let Some(current) = &mut self.current else {
+                let expected = if self.described {
+                    Size::Described(self.size)
+                } else {
+                    Size::Said(self.size)
+                };
                 let (attempt, body, _) = race(
                     &self.shared,
                     &mut self.waiting,
                     self.kind,
                     &self.digest,
                     self.received,
-                    Some(self.size),
+                    expected,
                 )
                 .await?;
-                self.current = Some(Current {
-                    attempt,
-                    body,
-                    contributed: false,
-                });
+                self.current = Some(Current::new(attempt, body));
                 continue;
             };
-            let frame = timeout(self.shared.stall(), current.body.frame())
+            // A body silent for `stall`, or slower than `FLOOR` per `stall` waited, has stalled (D73, D306).
+            let stall = self.shared.stall();
+            let started = Instant::now();
+            let frame = timeout(current.pace.allowance(stall), current.body.frame())
                 .instrument(current.attempt.span.clone())
                 .await;
+            let took = started.elapsed();
             let failed = match frame {
                 Err(_) => Fetched::Timeout,
                 Ok(Some(Ok(frame))) => {
-                    let Ok(data) = frame.into_data() else {
-                        continue;
-                    };
+                    let data = frame.into_data().unwrap_or_default();
+                    current.pace.count(took, data.len() as u64, stall);
                     if data.is_empty() {
                         continue;
                     }
@@ -408,7 +494,11 @@ impl Download {
                         }
                         return Some(Some(data));
                     }
-                    // Longer than its head said: the peer is broken.
+                    // Longer than its head said: the peer is broken, and lies when a manifest gave the size.
+                    if self.described {
+                        let holder = current.attempt.holder().clone();
+                        self.shared.deny(&[holder], &self.digest, Denial::Size);
+                    }
                     Fetched::Error
                 }
                 Ok(Some(Err(_)) | None) => Fetched::Error,
@@ -464,7 +554,8 @@ impl Download {
         let result = if matched {
             Fetched::Ok
         } else {
-            self.shared.deny(&self.contributors, &self.digest);
+            self.shared
+                .deny(&self.contributors, &self.digest, Denial::Digest);
             Fetched::DigestMismatch
         };
         // The whole body came: the peer that sent its end is still the current one.
@@ -487,15 +578,15 @@ impl Drop for Download {
 /// A request in flight, and its answer.
 type Asking = Pin<Box<dyn Future<Output = (Attempt, Result<(Incoming, u64), Fetched>)> + Send>>;
 
-/// The first good head of `digest` from `offset` among `waiting`, hedged; `size`, when known, is what it must say.
-/// Holders that failed leave `waiting`; those still asked when another won go back, as [`requeue`] places them.
+/// The first good head of `digest` from `offset` among `waiting`, hedged, whose size is `size`. Holders that failed
+/// leave `waiting`; those still asked when another won go back, as [`requeue`] places them.
 async fn race(
     shared: &Shared,
     waiting: &mut VecDeque<Ranked>,
     kind: Kind,
     digest: &Digest,
     offset: u64,
-    size: Option<u64>,
+    size: Size,
 ) -> Option<(Attempt, Incoming, u64)> {
     let links = &shared.link.get()?.links;
     let stall = shared.stall();
@@ -530,16 +621,24 @@ async fn race(
                     break None;
                 };
                 asked.retain(|other| other.rank != attempt.ranked.rank);
-                match answer {
-                    Ok((body, said)) if size.is_none_or(|size| size == said) => {
+                match (answer, size) {
+                    (Ok((body, said)), Size::Any) => {
                         shared.answered(start.elapsed());
                         break Some((attempt, body, said));
                     }
-                    Ok(_) => {
+                    (Ok((body, said)), Size::Said(size) | Size::Described(size)) if said == size => {
+                        shared.answered(start.elapsed());
+                        break Some((attempt, body, said));
+                    }
+                    (Ok(_), Size::Said(_)) => {
                         debug!(node = %attempt.holder().node, "a peer gave another size than the first");
                         attempt.end(&shared.series, Fetched::Error);
                     }
-                    Err(failed) => {
+                    (Ok(_), Size::Described(_)) => {
+                        shared.deny(std::slice::from_ref(attempt.holder()), digest, Denial::Size);
+                        attempt.end(&shared.series, Fetched::Error);
+                    }
+                    (Err(failed), _) => {
                         debug!(node = %attempt.holder().node, result = failed.label(), "a peer did not give the content");
                         attempt.end(&shared.series, failed);
                     }

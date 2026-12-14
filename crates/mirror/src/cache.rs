@@ -64,6 +64,8 @@ pub struct Writer {
     path: PathBuf,
     /// The bytes written, claimed of the space until the file is kept or deleted.
     claim: Claim,
+    /// The blob's size, when known: a write past it is refused (D306).
+    size: Option<u64>,
     committed: bool,
 }
 
@@ -189,12 +191,12 @@ impl Cache {
         self.state().entries.keys().cloned().collect()
     }
 
-    /// A file to write a blob to.
+    /// A file to write a blob of `size`, when known, to.
     ///
     /// # Errors
     ///
     /// When the file cannot be created.
-    pub async fn writer(&self) -> io::Result<Writer> {
+    pub async fn writer(&self, size: Option<u64>) -> io::Result<Writer> {
         let n = self.parts.fetch_add(1, Ordering::Relaxed);
         let path = self
             .directory
@@ -205,6 +207,7 @@ impl Cache {
             file,
             path,
             claim: self.space.count(),
+            size,
             committed: false,
         })
     }
@@ -255,10 +258,20 @@ impl Writer {
     ///
     /// # Errors
     ///
-    /// When the file cannot be written.
+    /// When the file cannot be written, or the chunk would take it past the blob's size.
     pub async fn write(&mut self, chunk: &[u8]) -> io::Result<()> {
-        // Counted, never refused: a blob CRI-O pulls now is the most recently served, and pushes older ones out (D205).
-        self.claim.add(chunk.len() as u64);
+        let length = chunk.len() as u64;
+        if let Some(size) = self.size
+            && self.written().saturating_add(length) > size
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("a blob longer than its size of {size} bytes"),
+            ));
+        }
+        // Counted, not refused for the bound: a blob CRI-O pulls now is the most recently served, and pushes older ones
+        // out (D205). Its size bounds it (D306).
+        self.claim.add(length);
         self.file.write_all(chunk).await
     }
 

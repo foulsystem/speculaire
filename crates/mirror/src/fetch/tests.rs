@@ -302,7 +302,7 @@ async fn a_download_dropped_before_its_end_counts_as_an_error() {
     let digest = sha(&blob);
     let (a, _) = nodes.peer("node-a", &[(&digest, &blob)], 4).await;
     let fetcher = nodes.fetcher(vec![a], SETTINGS);
-    let mut download = fetcher.download(Kind::Blob, &digest).await.unwrap();
+    let mut download = fetcher.download(Kind::Blob, &digest, None).await.unwrap();
     assert!(download.next().await.unwrap().is_some());
     drop(download);
     assert!(fetcher.whole_up_to(Kind::Blob, &digest, 1).await.is_none());
@@ -631,7 +631,7 @@ async fn nothing_is_fetched_before_the_fetcher_is_linked_or_from_no_holder() {
     let unlinked = Fetcher::new(SETTINGS);
     assert!(unlinked.whole(Kind::Blob, &sha(b"x")).await.is_none());
     let alone = nodes.fetcher(Vec::new(), SETTINGS);
-    assert!(alone.download(Kind::Blob, &sha(b"x")).await.is_none());
+    assert!(alone.download(Kind::Blob, &sha(b"x"), None).await.is_none());
 }
 
 /// What a test's subscriber writes.
@@ -746,9 +746,9 @@ async fn a_busy_peer_gives_its_turn_to_the_next_at_once() {
     let (b, _) = nodes.peer("node-b", &[(&digest, &blob)], 4).await;
     // A body larger than loopback's buffers holds node-a's one upload while it is not read.
     let busy = nodes.fetcher(vec![a.clone()], SETTINGS);
-    let held = busy.download(Kind::Blob, &digest).await.unwrap();
+    let held = busy.download(Kind::Blob, &digest, None).await.unwrap();
     let fetcher = nodes.fetcher(vec![a, b], SETTINGS);
-    let download = fetcher.download(Kind::Blob, &digest).await.unwrap();
+    let download = fetcher.download(Kind::Blob, &digest, None).await.unwrap();
     assert_eq!(
         download.current.as_ref().unwrap().attempt.holder().node,
         "node-b"
@@ -776,7 +776,9 @@ async fn a_denied_peer_is_allowed_again_once_deny_ttl_has_passed() {
         address: SocketAddr::new(IP, 1),
         zone: None,
     };
-    fetcher.0.deny(&[holder], &sha(b"wrong"));
+    fetcher
+        .0
+        .deny(&[holder], &sha(b"wrong"), super::Denial::Digest);
     tokio::time::advance(Duration::from_secs(599)).await;
     assert!(!fetcher.0.allowed("node-a"));
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -795,7 +797,9 @@ fn a_deny_ttl_past_the_clocks_range_denies() {
         address: SocketAddr::new(IP, 1),
         zone: None,
     };
-    fetcher.0.deny(&[holder], &sha(b"wrong"));
+    fetcher
+        .0
+        .deny(&[holder], &sha(b"wrong"), super::Denial::Digest);
     assert!(!fetcher.0.allowed("node-a"));
     // The longest denial ends 100 years from now, a date RFC 3339 prints as itself.
     let year = |text: String| text.get(..4).and_then(|y| y.parse::<u64>().ok()).unwrap();
@@ -863,6 +867,129 @@ async fn a_body_that_stalls_resumes_from_the_next_peer_after_the_stall_timeout()
     );
 }
 
+/// A peer API that sends the first 64 KiB of the blob at once, then a byte every 200 ms: never silent for long.
+struct Dripper(Bytes);
+
+impl crate::serve::Api for Dripper {
+    fn answer(
+        &self,
+        _: &Request<Incoming>,
+    ) -> impl Future<Output = http::Response<crate::pulls::Body>> + Send {
+        let first = self.0.slice(..64 * 1024);
+        let rest = self.0.slice(64 * 1024..);
+        let drip = futures_util::stream::unfold(rest, |rest| async move {
+            if rest.is_empty() {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Some((
+                Ok(hyper::body::Frame::data(rest.slice(..1))),
+                rest.slice(1..),
+            ))
+        });
+        let frames = futures_util::stream::once(std::future::ready(Ok::<_, io::Error>(
+            hyper::body::Frame::data(first),
+        )))
+        .chain(drip);
+        let response = http::Response::builder()
+            .header(CONTENT_LENGTH, self.0.len())
+            .body(http_body_util::StreamBody::new(frames).boxed_unsync())
+            .unwrap();
+        std::future::ready(response)
+    }
+}
+
+/// A peer that keeps a body alive below [`FLOOR`] per `peer.stall_timeout` stalls, and the next peer resumes it (D306).
+#[tokio::test]
+async fn a_body_slower_than_the_floor_resumes_from_the_next_peer() {
+    let (handle, _guard) = recorder();
+    let mut nodes = Nodes::new();
+    let blob = pattern(SIZE, 0);
+    let digest = sha(&blob);
+    let listener = TcpListener::bind((IP, 0)).await.unwrap();
+    let drip = Holder {
+        node: "node-a".to_owned(),
+        address: listener.local_addr().unwrap(),
+        zone: None,
+    };
+    let credentials = nodes.credentials(&drip.node);
+    let tls = Arc::new(credentials.server());
+    tokio::spawn(crate::serve::listen(
+        listener,
+        move || Arc::clone(&tls),
+        Arc::new(Dripper(blob.clone())),
+        credentials.reloads(),
+        std::future::pending(),
+    ));
+    let (b, _) = nodes.peer("node-b", &[(&digest, &blob)], 4).await;
+    let fetcher = nodes.fetcher(
+        vec![drip, b],
+        Settings {
+            stall_timeout: Duration::from_millis(300),
+            ..SETTINGS
+        },
+    );
+    let start = Instant::now();
+    assert_eq!(fetcher.whole(Kind::Blob, &digest).await.unwrap(), blob);
+    // Two windows at most: the first brought 64 KiB at once, the second a few bytes.
+    assert!(start.elapsed() < Duration::from_secs(5));
+    // A slow peer is not denied: it sent no wrong byte.
+    assert!(fetcher.0.allowed("node-a"));
+    assert_counted(
+        &handle,
+        &[
+            r#"speculaire_peer_fetches_total{result="timeout",zone="none"} 1"#,
+            r#"speculaire_peer_fetches_total{result="ok",zone="none"} 1"#,
+        ],
+    );
+}
+
+/// A window that has brought [`FLOOR`] times silence alone and ends at `peer.stall_timeout`; one that has not leaves
+/// the next read what is left of it.
+#[test]
+fn a_window_ends_once_it_has_brought_the_floor() {
+    let stall = Duration::from_millis(300);
+    let ms = Duration::from_millis;
+    let mut pace = Pace::default();
+    assert_eq!(pace.allowance(stall), stall);
+    pace.count(ms(100), 1, stall);
+    assert_eq!(pace.allowance(stall), ms(200));
+    pace.count(ms(100), FLOOR, stall);
+    assert_eq!(pace.allowance(stall), stall);
+    // The window has brought the floor: its end starts the next.
+    pace.count(ms(100), 0, stall);
+    assert_eq!(pace, Pace::default());
+    pace.count(ms(350), FLOOR - 1, stall);
+    assert_eq!(pace.allowance(stall), Duration::ZERO);
+    // The floor is 64 KiB: half of it is too slow.
+    let mut pace = Pace::default();
+    pace.count(ms(350), 32 * 1024, stall);
+    assert_eq!(pace.allowance(stall), Duration::ZERO);
+}
+
+/// A peer whose size is not the one a manifest gives is denied, and the next peer serves (D306).
+#[tokio::test]
+async fn a_peer_that_says_another_size_than_the_manifest_is_denied() {
+    use futures_util::TryStreamExt as _;
+    let mut nodes = Nodes::new();
+    let blob = pattern(SIZE, 0);
+    let digest = sha(&blob);
+    let (a, _) = nodes
+        .peer("node-a", &[(&digest, &pattern(SIZE * 2, 1))], 4)
+        .await;
+    let (b, _) = nodes.peer("node-b", &[(&digest, &blob)], 4).await;
+    let fetcher = nodes.fetcher(vec![a, b], SETTINGS);
+    let described = Some(blob.len() as u64);
+    let download = fetcher
+        .download(Kind::Blob, &digest, described)
+        .await
+        .unwrap();
+    assert_eq!(download.size(), blob.len() as u64);
+    assert!(!fetcher.0.allowed("node-a"));
+    let chunks: Vec<Bytes> = download.checked::<io::Error>().try_collect().await.unwrap();
+    assert_eq!(chunks.concat(), blob);
+}
+
 #[tokio::test]
 async fn a_peer_slow_to_answer_is_hedged_and_the_first_good_answer_wins() {
     let (handle, _guard) = recorder();
@@ -873,7 +1000,7 @@ async fn a_peer_slow_to_answer_is_hedged_and_the_first_good_answer_wins() {
     let (b, _) = nodes.peer("node-b", &[(&digest, &blob)], 4).await;
     let late = behind(&a, Fault::Late(Duration::from_secs(2))).await;
     let fetcher = nodes.hedging_fetcher(vec![late, b], SETTINGS);
-    let download = fetcher.download(Kind::Blob, &digest).await.unwrap();
+    let download = fetcher.download(Kind::Blob, &digest, None).await.unwrap();
     assert_eq!(
         download.current.as_ref().unwrap().attempt.holder().node,
         "node-b"
@@ -919,7 +1046,10 @@ async fn holders_are_asked_in_the_lookups_order_the_agents_zone_first() {
     let blob = pattern(1000, 0);
     let holders = zoned_holders(&mut nodes, &blob, None).await;
     let fetcher = nodes.fetcher(holders, SETTINGS);
-    let download = fetcher.download(Kind::Blob, &sha(&blob)).await.unwrap();
+    let download = fetcher
+        .download(Kind::Blob, &sha(&blob), None)
+        .await
+        .unwrap();
     assert_eq!(turns(&download), ("node-a1", vec!["node-a2", "node-b1"]));
 }
 
@@ -932,9 +1062,9 @@ async fn a_busy_holder_gives_its_turn_to_the_next_of_its_zone() {
     let holders = zoned_holders(&mut nodes, &blob, None).await;
     // A body larger than loopback's buffers holds node-a1's one upload while it is not read: it answers 503.
     let busy = nodes.fetcher(holders[..1].to_vec(), SETTINGS);
-    let held = busy.download(Kind::Blob, &digest).await.unwrap();
+    let held = busy.download(Kind::Blob, &digest, None).await.unwrap();
     let fetcher = nodes.fetcher(holders, SETTINGS);
-    let download = fetcher.download(Kind::Blob, &digest).await.unwrap();
+    let download = fetcher.download(Kind::Blob, &digest, None).await.unwrap();
     assert_eq!(turns(&download), ("node-a2", vec!["node-b1"]));
     drop(held);
 }
@@ -954,7 +1084,10 @@ async fn a_hedge_asks_the_next_of_the_zone_and_its_loser_resumes_before_other_zo
     {
         fetcher.0.answered(took);
     }
-    let download = fetcher.download(Kind::Blob, &sha(&blob)).await.unwrap();
+    let download = fetcher
+        .download(Kind::Blob, &sha(&blob), None)
+        .await
+        .unwrap();
     assert_eq!(turns(&download), ("node-a2", vec!["node-a1", "node-b1"]));
     assert_counted(&handle, &["speculaire_peer_hedges_total 1"]);
 }

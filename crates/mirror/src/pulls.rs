@@ -221,7 +221,7 @@ impl<C: Content> Pulls for Local<C> {
             if self.broken.holds(digest) {
                 return Answer::Missing;
             }
-            let Some(download) = self.fetcher.download(pull.kind, digest).await else {
+            let Some(download) = self.fetcher.download(pull.kind, digest, None).await else {
                 return Answer::Missing;
             };
             let size = download.size();

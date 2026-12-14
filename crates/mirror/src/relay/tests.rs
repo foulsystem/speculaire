@@ -1536,3 +1536,63 @@ async fn a_cache_over_its_bound_is_evicted_by_the_task_that_waits_for_it() {
     assert!(relay.cache().size() <= 4000);
     task.abort();
 }
+
+/// A peer that says a size other than the manifest's for a layer is denied before it sends a byte, and upstream serves
+/// the layer: nothing past the layer's size reaches CRI-O or the cache (D306).
+#[tokio::test]
+async fn a_peer_that_says_another_size_than_the_manifest_is_not_relayed() {
+    let node = Node::new().await;
+    let image = Image::new(&node.registry, &[300_000]);
+    let layer = sha(&image.layers[0]);
+    let mut nodes = Nodes::new();
+    let huge = pattern(4 << 20, 1);
+    let (a, _) = nodes.peer("node-a", &[(&layer, &huge)], 4).await;
+    let relay = node.relay_from(
+        1 << 20,
+        Listed(Vec::new()),
+        nodes.fetcher(vec![a], SETTINGS),
+    );
+    read(
+        relay
+            .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
+            .await,
+    )
+    .await
+    .unwrap();
+    let got = read(relay.pull(pull(Kind::Blob, &by(&layer), false, None)).await)
+        .await
+        .unwrap();
+    assert_eq!(got.source, metrics::Source::Upstream);
+    assert!(got.error.is_none() && got.body == image.layers[0].as_ref());
+    assert!(relay.cache().contains(&layer));
+}
+
+/// A blob of a manifest the relay served is no longer than the manifest says, even from upstream: the relay stops it at
+/// that size, and keeps nothing (D306).
+#[tokio::test]
+async fn a_blob_that_runs_past_its_manifests_size_is_cut_and_not_kept() {
+    let node = Node::new().await;
+    let image = Image::new(&node.registry, &[300_000]);
+    let layer = sha(&image.layers[0]);
+    let longer = [image.layers[0].as_ref(), pattern(1 << 20, 2).as_ref()].concat();
+    node.registry.put(
+        &format!("/v2/app/web/blobs/{layer}"),
+        Reply::ok(Bytes::from(longer)),
+    );
+    let relay = node.relay(1 << 30);
+    read(
+        relay
+            .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
+            .await,
+    )
+    .await
+    .unwrap();
+    let got = read(relay.pull(pull(Kind::Blob, &by(&layer), false, None)).await)
+        .await
+        .unwrap();
+    assert!(got.error.is_some(), "the body ended as if it were whole");
+    assert!(got.body.len() <= image.layers[0].len());
+    assert!(!relay.cache().contains(&layer));
+    let tmp = node.dir.path().join("blobs/tmp");
+    assert_eq!(std::fs::read_dir(tmp).unwrap().count(), 0);
+}

@@ -13,7 +13,7 @@ fn digest(n: u8) -> Digest {
 }
 
 async fn keep(cache: &Cache, digest: &Digest, bytes: &[u8]) {
-    let mut writer = cache.writer().await.unwrap();
+    let mut writer = cache.writer(None).await.unwrap();
     writer.write(bytes).await.unwrap();
     assert_eq!(writer.written(), bytes.len() as u64);
     writer.commit(cache, digest).await.unwrap();
@@ -62,7 +62,7 @@ async fn a_blob_kept_is_served_by_its_digest_and_counted() {
 async fn a_writer_that_is_not_committed_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
-    let mut writer = cache.writer().await.unwrap();
+    let mut writer = cache.writer(None).await.unwrap();
     writer.write(b"partial").await.unwrap();
     assert_eq!(
         std::fs::read_dir(dir.path().join("tmp")).unwrap().count(),
@@ -74,6 +74,20 @@ async fn a_writer_that_is_not_committed_leaves_nothing() {
         0
     );
     assert_eq!(cache.size(), 0);
+}
+
+#[tokio::test]
+async fn a_writer_refuses_bytes_past_the_blobs_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+    let mut writer = cache.writer(Some(5)).await.unwrap();
+    writer.write(b"abc").await.unwrap();
+    writer.write(b"de").await.unwrap();
+    let err = writer.write(b"!").await.unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(writer.written(), 5);
+    writer.commit(&cache, &digest(1)).await.unwrap();
+    assert_eq!(read(&cache, &digest(1)).await.unwrap(), b"abcde");
 }
 
 #[tokio::test]
@@ -126,7 +140,7 @@ async fn the_size_kept_and_the_evictions_are_counted() {
 async fn blobs_in_flight_claim_the_bound_with_what_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::open(dir.path(), Space::new(10)).unwrap();
-    let mut writer = cache.writer().await.unwrap();
+    let mut writer = cache.writer(None).await.unwrap();
     writer.write(&[1; 6]).await.unwrap();
     assert_eq!(cache.space().claimed(), 6);
     // A write past the bound is counted, not refused: the cache is over it until what it keeps goes.
@@ -138,7 +152,7 @@ async fn blobs_in_flight_claim_the_bound_with_what_is_kept() {
     keep(&cache, &digest(1), &[1; 6]).await;
     assert_eq!(cache.space().claimed(), 0);
     // A blob in flight pushes the cache over: what is kept goes.
-    let mut writer = cache.writer().await.unwrap();
+    let mut writer = cache.writer(None).await.unwrap();
     writer.write(&[2; 4]).await.unwrap();
     assert!(!cache.over());
     writer.write(&[2; 1]).await.unwrap();

@@ -128,7 +128,9 @@ async fn only_the_first_holders_are_asked_and_a_denied_one_is_not() {
         digests(&fetcher.referrers(&target()).await),
         of(&[1, 2, 3, 4])
     );
-    fetcher.0.deny(&holders[..1], &target());
+    fetcher
+        .0
+        .deny(&holders[..1], &target(), crate::fetch::Denial::Digest);
     assert_eq!(
         digests(&fetcher.referrers(&target()).await),
         of(&[2, 3, 4, 5])

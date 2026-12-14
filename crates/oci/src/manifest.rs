@@ -1,7 +1,8 @@
 //! What a manifest points to: the blobs of an image, or the manifests of an index (D67, D88).
 //!
-//! The relay reads a manifest it serves to know which digests it may serve below it. Only the descriptors' digests are
-//! read, from the OCI and the Docker v2 forms, which agree on the fields it needs.
+//! The relay reads a manifest it serves to know which digests it may serve below it, and how large each is (D306). Only
+//! the descriptors' digests and sizes are read, from the OCI and the Docker v2 forms, which agree on the fields it
+//! needs.
 
 use serde::Deserialize;
 
@@ -61,16 +62,67 @@ pub enum Error {
     Digest(#[from] ReferenceError),
 }
 
+/// What a manifest says of content it points to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Descriptor {
+    /// The digest.
+    pub digest: Digest,
+    /// The size in bytes, when the descriptor gives one, as OCI and Docker v2 require.
+    pub size: Option<u64>,
+}
+
 #[derive(Deserialize)]
-struct Descriptor {
+struct Raw {
     digest: String,
+    size: Option<u64>,
+}
+
+impl TryFrom<Raw> for Descriptor {
+    type Error = Error;
+
+    fn try_from(raw: Raw) -> Result<Self, Error> {
+        Ok(Self {
+            digest: Digest::parse(&raw.digest)?,
+            size: raw.size,
+        })
+    }
 }
 
 #[derive(Deserialize)]
 struct Document {
-    manifests: Option<Vec<Descriptor>>,
-    config: Option<Descriptor>,
-    layers: Option<Vec<Descriptor>>,
+    manifests: Option<Vec<Raw>>,
+    config: Option<Raw>,
+    layers: Option<Vec<Raw>>,
+}
+
+/// The descriptors of a manifest, by kind.
+enum Listed {
+    Image(Descriptor, Vec<Descriptor>),
+    Index(Vec<Descriptor>),
+}
+
+/// Reads `bytes`, a manifest. A document with `manifests` is an index, whatever else it has; one with `config` and
+/// `layers` is an image manifest.
+fn list(bytes: &[u8]) -> Result<Listed, Error> {
+    let document: Document = serde_json::from_slice(bytes)?;
+    let descriptors = |list: Vec<Raw>| -> Result<Vec<Descriptor>, Error> {
+        if list.len() > MAX_DESCRIPTORS {
+            return Err(Error::TooMany);
+        }
+        list.into_iter().map(Descriptor::try_from).collect()
+    };
+    match document {
+        Document {
+            manifests: Some(manifests),
+            ..
+        } => Ok(Listed::Index(descriptors(manifests)?)),
+        Document {
+            config: Some(config),
+            layers: Some(layers),
+            ..
+        } => Ok(Listed::Image(config.try_into()?, descriptors(layers)?)),
+        _ => Err(Error::Unsupported),
+    }
 }
 
 /// The digests that `bytes`, a manifest, points to.
@@ -79,34 +131,30 @@ struct Document {
 ///
 /// # Errors
 ///
-/// When the bytes are no manifest of either kind, or a digest in it is malformed.
+/// When the bytes are no manifest of either kind, or a digest or a size in it is malformed.
 pub fn children(bytes: &[u8]) -> Result<Children, Error> {
-    let document: Document = serde_json::from_slice(bytes)?;
-    let digests = |list: Vec<Descriptor>| -> Result<Vec<Digest>, Error> {
-        if list.len() > MAX_DESCRIPTORS {
-            return Err(Error::TooMany);
-        }
-        list.into_iter()
-            .map(|descriptor| Digest::parse(&descriptor.digest).map_err(Error::from))
-            .collect()
-    };
-    match document {
-        Document {
-            manifests: Some(manifests),
-            ..
-        } => Ok(Children::Index {
-            manifests: digests(manifests)?,
-        }),
-        Document {
-            config: Some(config),
-            layers: Some(layers),
-            ..
-        } => Ok(Children::Image {
-            config: Digest::parse(&config.digest)?,
-            layers: digests(layers)?,
-        }),
-        _ => Err(Error::Unsupported),
-    }
+    let digests = |list: Vec<Descriptor>| list.into_iter().map(|d| d.digest).collect();
+    Ok(match list(bytes)? {
+        Listed::Index(manifests) => Children::Index {
+            manifests: digests(manifests),
+        },
+        Listed::Image(config, layers) => Children::Image {
+            config: config.digest,
+            layers: digests(layers),
+        },
+    })
+}
+
+/// The descriptors of what `bytes`, a manifest, points to, the config first, as [`children`] reads them.
+///
+/// # Errors
+///
+/// As [`children`].
+pub fn descriptors(bytes: &[u8]) -> Result<Vec<Descriptor>, Error> {
+    Ok(match list(bytes)? {
+        Listed::Index(manifests) => manifests,
+        Listed::Image(config, layers) => std::iter::once(config).chain(layers).collect(),
+    })
 }
 
 #[cfg(test)]
@@ -218,6 +266,37 @@ mod tests {
             ),
             Err(Error::TooMany)
         ));
+    }
+
+    #[test]
+    fn descriptors_give_their_sizes_the_config_first() {
+        let text = format!(
+            r#"{{"config":{{"digest":"{}","size":7}},"layers":[{{"digest":"{}","size":300000}},{{"digest":"{}"}}]}}"#,
+            digest(1),
+            digest(2),
+            digest(3)
+        );
+        let sizes: Vec<_> = descriptors(text.as_bytes())
+            .unwrap()
+            .into_iter()
+            .map(|d| (d.digest.to_string(), d.size))
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                (digest(1), Some(7)),
+                (digest(2), Some(300_000)),
+                (digest(3), None)
+            ]
+        );
+        let index = format!(r#"{{"manifests":[{{"digest":"{}","size":9}}]}}"#, digest(4));
+        assert_eq!(descriptors(index.as_bytes()).unwrap()[0].size, Some(9));
+        // A size that is no byte count is a malformed manifest.
+        let negative = format!(
+            r#"{{"manifests":[{{"digest":"{}","size":-1}}]}}"#,
+            digest(4)
+        );
+        assert!(children(negative.as_bytes()).is_err());
     }
 
     #[test]
