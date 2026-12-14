@@ -77,7 +77,7 @@ Every metric speculaire exports; a new one is listed in the change that builds i
 | Metric | Type | Labels | Runtime | Meaning |
 |---|---|---|---|---|
 | `speculaire_gate_total` | counter | `mode` = `audit`\|`enforce`; `result` = `allow`\|`rejected`\|`unverifiable`\|`pending`\|`unmatched`\|`exempt`\|`overloaded`; `stale` = `true`\|`false` | both | Gate decisions (D18, D21, D23, D172): `pending` when no verdict came within `gate.wait`, `overloaded` when the gate held 256 requests already; `stale` marks a verdict kept before a policy or trust-root change and served while re-verified, up to `verify.stale_max` (D21) |
-| `speculaire_gate_seconds` | histogram | `path` = `nri`\|`annotation`\|`image_id` | both | `CreateContainer` handling time, waits included (target: p99 under 5 ms on a cached verdict, D107) |
+| `speculaire_gate_seconds` | histogram | `path` = `nri`\|`annotation`\|`image_id` | both | `CreateContainer` handling time, waits included (target: p99 under 5 ms on a cached verdict, D172, D189) |
 | `speculaire_identity_path` | gauge | `path` = `nri`\|`annotation`\|`image_id` | both | 1 for the image-identity path in use, set at NRI's `Configure`, and 0 for the one it replaces: `nri` on containerd from 2.4, `annotation` below, `image_id` on CRI-O (D15, D169, D170, D242) |
 | `speculaire_nri_connected` | gauge | — | both | 1 while registered with the runtime's NRI: from its `Configure` until the connection ends (D41, D64, D168) |
 
