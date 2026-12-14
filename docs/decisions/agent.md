@@ -112,7 +112,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - Restart keys are those that open sockets or define who the agent is; changing them live would leave peers or containerd holding stale addresses.
 - **Revisit when:** —
 
-## D53: The systemd unit's hardening (amended by D69, D88, D204, D211)
+## D53: The systemd unit's hardening (amended by D69, D88, D204, D211, D308)
 
 - **Decision:** the unit runs the agent as root and sets:
   - `NoNewPrivileges=yes`, `CapabilityBoundingSet=` (empty), `AmbientCapabilities=` (empty);
@@ -564,7 +564,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - `configure` edits files the admin owns (D55). Files the released binary wrote, kept in the tree, test the next version's `configure` and `unconfigure` against what nodes hold, not against what the current code writes.
 - **Revisit when:** a node-state file is not something the node can fetch again, or a downgrade must keep the state.
 
-## D276: The agent removes its state when it stops after `unconfigure` (amends D39, D212, D262)
+## D276: The agent removes its state when it stops after `unconfigure` (amends D39, D212, D262; amended by D308)
 
 - **Decision:** once a stop has ended every task (D39), the agent removes `verify.tuf_cache`, `verify.cache`, `artifacts.directory` and `blob_cache.directory`, files and directories, when `mirror.directory` holds none of the mirror's certificates. A path already gone is no error; any other failure warns, and the rest is still removed. It logs `unconfigured: removed the agent's state` for each path removed. The directories that hold them, `/var/lib/speculaire` and `/run/speculaire` by default, stay, as do the admin's files. `e2e/tests/lifecycle.rs` checks the four default paths gone from every node within 60 s of `helm uninstall`.
 - **Because:**
@@ -622,3 +622,14 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - Waiting rather than refusing keeps a burst of agents, such as a reflector's restart, from being turned away, and costs no file descriptor until accepted. Probes and scrapers are few, and Prometheus scrapes every 15 s or more: 64 connections is ample.
 - **Cost:** a client that holds every slot delays new connections, the kubelet's probes on the status listener included, by up to 10 s per round; it no longer exhausts the agent.
 - **Revisit when:** a cluster's agents need more than 1024 handshakes in flight on one reflector, or the probes time out behind held connections.
+
+## D308: The caches are private, and a path the agent removes lies deep enough (amends D53, D88, D276)
+
+- **Decision:**
+  - **Modes:** the blob cache and the artifact store make their directory, and its missing parents, 0700, and narrow it to 0700 when it exists (`speculaire_runtime::files::make_private`); the blob cache writes its blobs 0600. The unit sets `StateDirectoryMode=0700` beside `RuntimeDirectoryMode=0700` (D31).
+  - **Paths:** `verify.tuf_cache`, `verify.cache`, `artifacts.directory` and `blob_cache.directory`, which D276 removes, are absolute, without `..`, and at least two directories below `/`, three below `/etc`, `/usr` and `/var` (`StatePath`). The agent, `check-config` and a reload refuse another path, as any invalid value (D30, D60).
+- **Because:**
+  - The blob cache holds the layers of private images, which CRI-O keeps 0700; with the default modes, 0755 and 0644, and systemd's default `StateDirectoryMode=0755`, any user of a CRI-O node read them (security review, L3). The chart's `hostPath` of type `DirectoryOrCreate` is 0755 too (D204), so the agent narrows the directory itself.
+  - D276 runs `remove_dir_all` on each of the four: a mistake such as `blob_cache.directory = "/"` or `"/var/lib"` would delete the node's system, and `ProtectSystem=strict` guards only the unit, not the chart (security review, L4). The rule is the smallest that refuses `/` and the system directories one level below it, and keeps every default and every path below `/var/lib`, `/opt` or `/srv`.
+- **Cost:** a cache configured directly below `/`, `/var` or `/etc`, such as `/var/blobs`, is refused: move it one level down. A home directory, two levels below `/`, is still accepted.
+- **Revisit when:** a node needs a cache readable by another user, or a mistake on an accepted path is reported.

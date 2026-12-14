@@ -17,8 +17,9 @@ WatchdogSec=30s
 TimeoutStopSec=20s
 # Root without capabilities: the runtime and NRI sockets, the content directory and the kubelet key are root's (D53).
 User=root
-# /var/lib/speculaire and /run/speculaire. The run directory outlives a restart (D31).
+# /var/lib/speculaire and /run/speculaire, both 0700 (D308). The run directory outlives a restart (D31).
 StateDirectory=speculaire
+StateDirectoryMode=0700
 RuntimeDirectory=speculaire
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes

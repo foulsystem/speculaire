@@ -70,14 +70,15 @@ pub struct Writer {
 }
 
 impl Cache {
-    /// Opens the cache in `directory`, bounded by `space`: deletes what an earlier run left in `tmp/`, and counts what
-    /// is kept.
+    /// Opens the cache in `directory`, bounded by `space`: makes `directory` private (D308), deletes what an earlier
+    /// run left in `tmp/`, and counts what is kept.
     ///
     /// # Errors
     ///
     /// When the directories cannot be made or read.
     pub fn open(directory: impl Into<PathBuf>, space: Space) -> io::Result<Self> {
         let directory = directory.into();
+        speculaire_runtime::files::make_private(&directory)?;
         let blobs = directory.join("blobs");
         std::fs::create_dir_all(&blobs)?;
         let tmp = directory.join("tmp");
@@ -202,7 +203,13 @@ impl Cache {
             .directory
             .join("tmp")
             .join(format!("{}-{n}.part", std::process::id()));
-        let file = tokio::fs::File::create(&path).await?;
+        let file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .await?;
         Ok(Writer {
             file,
             path,

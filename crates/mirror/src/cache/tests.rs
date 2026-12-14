@@ -32,6 +32,23 @@ async fn read(cache: &Cache, digest: &Digest) -> Option<Vec<u8>> {
     Some(chunks.concat())
 }
 
+/// Other users of the node cannot read the layers of private images (D308).
+#[tokio::test]
+async fn the_cache_is_private_to_its_owner() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode =
+        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let dir = tempfile::tempdir().unwrap();
+    let directory = dir.path().join("cache");
+    std::fs::create_dir(&directory).unwrap();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cache = Cache::open(&directory, Space::new(1 << 20)).unwrap();
+    assert_eq!(mode(&directory), 0o700);
+    keep(&cache, &digest(1), b"layer").await;
+    let blob = directory.join("blobs/sha256").join("01".repeat(32));
+    assert_eq!(mode(&blob), 0o600);
+}
+
 #[tokio::test]
 async fn a_blob_kept_is_served_by_its_digest_and_counted() {
     let dir = tempfile::tempdir().unwrap();

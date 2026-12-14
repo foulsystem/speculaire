@@ -3,7 +3,7 @@
 use std::fmt;
 use std::net::SocketAddr;
 use std::num::{NonZeroU32, NonZeroUsize};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -41,6 +41,7 @@ string_conversions!(
     PeerAddress,
     PeerZone,
     Absolute,
+    StatePath,
     TrustedRoot,
     TufUrl,
     ReflectorUrl,
@@ -505,6 +506,64 @@ impl fmt::Display for Absolute {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Built from a `str`, so `display` is lossless.
         self.0.display().fmt(f)
+    }
+}
+
+/// The absolute path of a cache that the agent removes once unconfigured (D276): without `..`, and at least two names
+/// below `/`, three below `/etc`, `/usr` and `/var`, so that a mistake cannot name `/` or a system directory, such as
+/// `/var/lib` (D308).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct StatePath(Absolute);
+
+impl StatePath {
+    /// # Panics
+    ///
+    /// When `path` is not a state path: defaults are.
+    pub(super) fn new(path: &str) -> Self {
+        path.parse().expect("default state paths are deep enough")
+    }
+
+    /// The path.
+    #[must_use]
+    pub fn get(&self) -> &Path {
+        self.0.get()
+    }
+}
+
+impl FromStr for StatePath {
+    type Err = InvalidValue;
+    fn from_str(s: &str) -> Result<Self, InvalidValue> {
+        let absolute: Absolute = s.parse()?;
+        let mut names = Vec::new();
+        for component in absolute.get().components() {
+            match component {
+                Component::Normal(name) => names.push(name),
+                Component::ParentDir => {
+                    return Err(InvalidValue(format!(
+                        "expected a path without `..`, found {s:?}"
+                    )));
+                }
+                Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+            }
+        }
+        let system = names
+            .first()
+            .is_some_and(|first| ["etc", "usr", "var"].iter().any(|dir| first == dir));
+        let least = if system { 3 } else { 2 };
+        if names.len() < least {
+            return Err(InvalidValue(format!(
+                "expected a path at least two directories below `/`, three below `/etc`, `/usr` and `/var`, since \
+                 `unconfigure` removes it, found {s:?}"
+            )));
+        }
+        Ok(Self(absolute))
+    }
+}
+
+impl fmt::Display for StatePath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
     }
 }
 
@@ -1045,6 +1104,25 @@ mod tests {
         assert!("0.0.0.0:7480".parse::<Loopback>().is_err());
         assert!("10.0.0.1:7480".parse::<Loopback>().is_err());
         assert!("etc/policy.yaml".parse::<Absolute>().is_err());
+        for s in [
+            "/",
+            "/data",
+            "/var/lib",
+            "/etc/x",
+            "/usr/local",
+            "/var/lib/x/../..",
+            "var/lib/x",
+        ] {
+            assert!(s.parse::<StatePath>().is_err(), "{s}");
+        }
+        for s in [
+            "/var/lib/speculaire",
+            "/data/blobs",
+            "/run/speculaire/cache.bin",
+            "/var/lib/./x",
+        ] {
+            assert!(s.parse::<StatePath>().is_ok(), "{s}");
+        }
         for s in [
             "http://reflector:7483",
             "https://reflector:7483/v1",
