@@ -27,7 +27,7 @@ pub mod upstream;
 pub mod validator;
 
 /// The image of the suites' plain pods, pinned by digest; Renovate moves it (renovate.json5, which skips `tests/`).
-pub const TEST_IMAGE: &str = "docker.io/library/busybox:1.38.0@sha256:2d0d9169fc0a3269ef05f24de738404f8dea709fa115a63d6c24190d6a452082";
+pub const TEST_IMAGE: &str = "docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5";
 
 /// The CRI runtime of every node of the cluster (D63).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
