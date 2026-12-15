@@ -205,12 +205,15 @@ impl Drop for Tenants {
         }
         let (path, _) = self.registry_config();
         for node in [&self.a, &self.b] {
+            // By name: `crictl images <name>` lists every image on containerd, which ignores the filter (v2.3.8
+            // `internal/cri/server/images/image_list.go:26-28`), and removing them all strands the running
+            // containers' image names, which the gate on containerd 2.3 then cannot identify.
             let _ = self.cluster.exec(
                 node,
                 &[
                     "sh",
                     "-c",
-                    &format!("crictl rmi $(crictl images -q {HOST}/app/web) >/dev/null 2>&1; rm -f {path}"),
+                    &format!("crictl rmi {} >/dev/null 2>&1; rm -f {path}", self.image),
                 ],
             );
             let _ = self.cluster.configure(node);
