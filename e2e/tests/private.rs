@@ -38,6 +38,13 @@ impl Tenants {
         let (a, b) = (cluster.first_worker(), cluster.second_worker());
         let seed = Registry::start("tenant-seed.e2e.test", &Access::Open, None).unwrap();
         seed.copy_in(TEST_IMAGE, "app/web:1").unwrap();
+        // An image of its own, which no node holds before `team-a` pulls it: one that holds the test image would hold
+        // its manifest, and A's mirror would check it, closed, during that pull.
+        seed.regctl(&format!(
+            "regctl image mod --replace --label dev.speculaire.e2e.image=private {}/app/web:1 >/dev/null",
+            seed.address()
+        ))
+        .unwrap();
         let registry = Registry::start(
             HOST,
             &Access::Basic(&registry::htpasswd().unwrap()),
