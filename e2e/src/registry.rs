@@ -297,6 +297,15 @@ impl Registry {
     pub fn copy_in(&self, source: &str, reference: &str) -> Result<(), Failure> {
         copy_in(&self.address(), source, reference)
     }
+
+    /// Runs `script` in a `regctl` container that reaches this registry, and returns its stdout.
+    ///
+    /// # Errors
+    ///
+    /// When the container or `script` fails.
+    pub fn regctl(&self, script: &str) -> Result<String, Failure> {
+        regctl(&self.address(), script)
+    }
 }
 
 /// [`Registry::copy_in`], into the plain-HTTP registry at `address`, from the first of `source`'s [`hub::sources`]
