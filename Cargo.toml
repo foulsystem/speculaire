@@ -58,9 +58,9 @@ hyper = { version = "1.12.0", default-features = false, features = [
 ] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 insta = "1.49.0"
-metrics = "0.24.6"
+metrics = "0.25.0"
 # D34: no HTTP listener or push gateway of its own; `protobuf` for native histograms.
-metrics-exporter-prometheus = { version = "0.18.3", default-features = false, features = [
+metrics-exporter-prometheus = { version = "0.19.0", default-features = false, features = [
   "protobuf",
 ] }
 mime = "0.3.18"
@@ -112,14 +112,14 @@ serde-saphyr = { version = "2.2.0", default-features = false, features = [
   "deserialize",
 ] }
 # D8, D143: the trust root, without HTTP client (the TUF transport is ours) and on aws-lc-rs (D13).
-sigstore-trust-root = { version = "0.16.0", default-features = false, features = [
+sigstore-trust-root = { version = "0.18.0", default-features = false, features = [
   "aws-lc-rs",
 ] }
-sigstore-tuf = { version = "0.16.0", default-features = false, features = [
+sigstore-tuf = { version = "0.18.0", default-features = false, features = [
   "aws-lc-rs",
 ] }
 # D8, D145: bundle verification, on aws-lc-rs (D13); it re-exports the bundle types.
-sigstore-verify = { version = "0.16.0", default-features = false, features = [
+sigstore-verify = { version = "0.18.0", default-features = false, features = [
   "aws-lc-rs",
 ] }
 # The time type of sigstore-rust's API.
