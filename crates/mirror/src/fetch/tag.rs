@@ -14,6 +14,7 @@ use hyper::Response;
 use speculaire_oci::reference::Digest;
 use speculaire_oci::tagged::Tagged;
 use speculaire_oci::{hash, manifest};
+use tokio::sync::Notify;
 use tokio::time::timeout;
 use tracing::{debug, warn};
 
@@ -45,8 +46,8 @@ impl Resolved {
 
 impl Fetcher {
     /// The manifest `tagged` names, from the first of its holders to answer; `None` when `mirror.resolve_tags` is off
-    /// or no holder answered.
-    pub async fn tag(&self, tagged: &Tagged) -> Option<Resolved> {
+    /// or no holder answered. `found` is told once holders to ask are found (D310).
+    pub async fn tag(&self, tagged: &Tagged, found: &Notify) -> Option<Resolved> {
         let settings = self.settings();
         if !settings.resolve_tags {
             return None;
@@ -72,6 +73,9 @@ impl Fetcher {
                 }
             })
             .collect();
+        if !asking.is_empty() {
+            found.notify_one();
+        }
         let first = loop {
             match asking.next().await {
                 Some((holder, Some(resolved))) => break Some((holder, resolved)),

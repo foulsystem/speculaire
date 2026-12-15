@@ -474,6 +474,8 @@ struct Mirror {
     uploads: Arc<Uploads>,
     /// What fetches from peers, linked to the reflectors once the agent shares.
     fetcher: Fetcher,
+    /// What checks that upstream gives the node a manifest the mirror serves (D298).
+    clearance: Arc<Clearance>,
     /// The images the runtime lists, whose tags the agent announces and the peer API resolves (D123).
     listed: Listed,
     /// What fetches the layers a prewarm pull left without a blob, where the node announces from (D195).
@@ -482,7 +484,8 @@ struct Mirror {
 
 impl Mirror {
     /// Gives the mirror the live keys of `config`: a lowered `blob_cache.max_size` evicts at the next blob kept (D91),
-    /// `peer.max_uploads` caps the next upload (D24), and `peer.stall_timeout` and `peer.deny_ttl` reach the next fetch.
+    /// `peer.max_uploads` caps the next upload (D24), `peer.stall_timeout` and `peer.deny_ttl` reach the next fetch, and
+    /// `mirror.check_access` the next manifest (D310).
     fn apply(&self, config: &Config) {
         if let Some(relay) = &self.relay {
             relay
@@ -492,6 +495,7 @@ impl Mirror {
         }
         self.uploads.set_limit(config.peer.max_uploads.get());
         self.fetcher.set(fetch_settings(config));
+        self.clearance.set(config.mirror.check_access);
     }
 
     /// Opens the peer API on the address `fixed` gives, serving what [`Self::inventory`] and `store` announce; `status`
@@ -549,6 +553,15 @@ impl Mirror {
     }
 }
 
+/// What checks that upstream gives the node each manifest the mirror serves (D298), unless `mirror.check_access` is off
+/// (D310).
+fn clearance(config: &Config, registries: &Arc<dyn Registries>) -> Arc<Clearance> {
+    let mirror = config.mirror.address.get().get().to_string();
+    let clearance = Arc::new(Clearance::new(Arc::clone(registries), mirror));
+    clearance.set(config.mirror.check_access);
+    clearance
+}
+
 /// Opens the mirror on `mirror.address` with the certificates of `configure` (D14, D55). On containerd it serves what
 /// the node holds; on CRI-O it relays pulls through the blob cache (D66, D67). Discovery hears of each manifest it is
 /// asked for, and of the pulls it serves, through the [`Fetching`] returned (D152, D240).
@@ -558,12 +571,12 @@ async fn start_mirror(
     registries: Arc<dyn Registries>,
 ) -> anyhow::Result<(Mirror, Fetching)> {
     let directory = config.mirror.directory.get().get();
-    let tls = Tls::load(directory).with_context(|| {
+    let tls = Arc::new(Tls::load(directory).with_context(|| {
         format!(
             "loading the mirror's certificates from {}: run `speculaire configure`",
             directory.display()
         )
-    })?;
+    })?);
     let configured = config.mirror.address.get().get();
     let listener = tokio::net::TcpListener::bind(configured)
         .await
@@ -576,14 +589,13 @@ async fn start_mirror(
         // An error means the sender is gone, which also means stop.
         let _ = stopped.await;
     };
-    let tls = Arc::new(tls);
     let uploads = Arc::new(Uploads::new(config.peer.max_uploads.get()));
     let blobs = config.blob_cache.directory.get().get();
     let fetcher = Fetcher::new(fetch_settings(config));
     speculaire_mirror::metrics::describe_fetch();
     let (tell, asked) = tokio::sync::mpsc::unbounded_channel();
     let (serve, serving) = watch::channel(Serving::default());
-    let clearance = Clearance::new(Arc::clone(&registries), configured.to_string());
+    let clearance = clearance(config, &registries);
     let (task, relay, listed, refetch) = match node.fallback() {
         Fallback::PerBlob => {
             let NodeContent::Containerd(containerd) = node.content() else {
@@ -595,11 +607,12 @@ async fn start_mirror(
                 Arc::clone(&registries),
                 configured.to_string(),
             );
+            let local = Local::new(node.content(), fetcher.clone(), Arc::clone(&clearance));
             (
                 tokio::spawn(speculaire_mirror::serve(
                     listener,
                     tls,
-                    Arc::new(Local::new(node.content(), fetcher.clone(), clearance)),
+                    Arc::new(local),
                     tell,
                     serve,
                     stopped,
@@ -618,7 +631,7 @@ async fn start_mirror(
                 fetcher.clone(),
                 registries,
                 node.images(),
-                clearance,
+                Arc::clone(&clearance),
             ));
             speculaire_mirror::metrics::describe_relay();
             tokio::spawn({
@@ -646,6 +659,7 @@ async fn start_mirror(
             relay,
             uploads,
             fetcher,
+            clearance,
             listed,
             refetch: Arc::new(refetch),
         },
@@ -1237,7 +1251,7 @@ mod tests {
     }
 
     #[test]
-    fn the_live_keys_of_a_config_reach_the_relays_cache_and_the_fetcher() {
+    fn the_live_keys_of_a_config_reach_the_relays_cache_the_fetcher_and_the_clearance() {
         let dir = tempfile::tempdir().unwrap();
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let fetcher = Fetcher::new(fetch::Settings {
@@ -1245,6 +1259,10 @@ mod tests {
                 deny_ttl: Duration::from_secs(1),
                 resolve_tags: false,
             });
+            let clearance = Arc::new(Clearance::new(
+                Arc::new(ContainerdRegistries::new(dir.path().join("config.toml"))),
+                String::new(),
+            ));
             let relay = Arc::new(Relay::new(
                 Cache::open(dir.path(), Space::new(1 << 30)).unwrap(),
                 fetcher.clone(),
@@ -1254,10 +1272,7 @@ mod tests {
                     dir.path().join("crio.sock"),
                     "systemctl",
                 )),
-                Clearance::new(
-                    Arc::new(ContainerdRegistries::new(dir.path().join("config.toml"))),
-                    String::new(),
-                ),
+                Arc::clone(&clearance),
             ));
             let (stop, _stopped) = tokio::sync::oneshot::channel();
             let mirror = Mirror {
@@ -1266,6 +1281,7 @@ mod tests {
                 relay: Some(Arc::clone(&relay)),
                 uploads: Arc::new(Uploads::new(NonZeroUsize::MIN)),
                 fetcher,
+                clearance: Arc::clone(&clearance),
                 listed: relay.listed().clone(),
                 refetch: Arc::new(Refetch::relay(
                     dir.path().join("crio.sock"),
@@ -1281,6 +1297,17 @@ mod tests {
             );
             assert_eq!(mirror.uploads.limit(), config.peer.max_uploads.get().get());
             assert_eq!(mirror.fetcher.settings(), fetch_settings(&config));
+            // No registry config names a source: a check closes every manifest.
+            let asked = registries::Reference::Tag("1");
+            assert!(!clearance.open("docker.io/library/busybox", asked).await);
+            mirror.apply(&Config {
+                mirror: config::Mirror {
+                    check_access: false,
+                    ..config.mirror.clone()
+                },
+                ..config
+            });
+            assert!(clearance.open("docker.io/library/busybox", asked).await);
         });
     }
 }

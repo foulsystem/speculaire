@@ -14,7 +14,15 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::fetch::Settings;
 use crate::fetch::tests::{Nodes, SETTINGS, pattern};
+
+/// Peers asked for blobs only: a peer that holds every key would be asked for the tag too, and the tag's check sent
+/// beside it (D310).
+const UNTAGGED: Settings = Settings {
+    resolve_tags: false,
+    ..SETTINGS
+};
 
 /// What the fake registry answers for a path.
 #[derive(Clone)]
@@ -305,10 +313,10 @@ impl Node {
             fetcher,
             Arc::clone(&self.config) as Arc<dyn Registries>,
             Arc::new(images),
-            Clearance::new(
+            Arc::new(Clearance::new(
                 Arc::clone(&self.config) as Arc<dyn Registries>,
                 String::new(),
-            ),
+            )),
         )
     }
 }
@@ -938,7 +946,7 @@ async fn a_blob_a_peer_holds_is_relayed_from_it_before_upstream_and_kept() {
     let relay = node.relay_from(
         1 << 30,
         Listed(Vec::new()),
-        nodes.fetcher(vec![a], SETTINGS),
+        nodes.fetcher(vec![a], UNTAGGED),
     );
     read(
         relay
@@ -1141,7 +1149,7 @@ async fn a_wrong_blob_from_a_peer_fails_the_pull_and_the_retry_goes_upstream() {
     let relay = node.relay_from(
         1 << 30,
         Listed(Vec::new()),
-        nodes.fetcher(vec![a], SETTINGS),
+        nodes.fetcher(vec![a], UNTAGGED),
     );
     read(
         relay

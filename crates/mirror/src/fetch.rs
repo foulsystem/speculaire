@@ -34,7 +34,7 @@ use speculaire_oci::manifest;
 use speculaire_oci::reference::Digest;
 use speculaire_pki::node::Credentials;
 use speculaire_reflect::Zone;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::time::{Instant, timeout};
 use tracing::{Instrument as _, Span, debug, debug_span, field, info, warn};
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
@@ -171,17 +171,34 @@ impl Fetcher {
         self.whole_up_to(kind, digest, manifest::MAX_SIZE).await
     }
 
+    /// `digest`, a manifest, as [`Self::whole`] brings it; `found` is told once peers to ask are found (D310).
+    pub async fn manifest(&self, digest: &Digest, found: &Notify) -> Option<Bytes> {
+        self.collect(Kind::Manifest, digest, manifest::MAX_SIZE, Some(found))
+            .await
+    }
+
     /// `digest` whole, from peers, in memory and checked against its digest; `None` when a peer says it is larger than
     /// `max` bytes, or than [`manifest::MAX_SIZE`] for a manifest. A mismatch denies every peer that sent part of it
     /// and starts over without them, three times at most; a peer of a later round may say another size, which `max`
     /// bounds too.
     pub async fn whole_up_to(&self, kind: Kind, digest: &Digest, max: u64) -> Option<Bytes> {
+        self.collect(kind, digest, max, None).await
+    }
+
+    /// [`Self::whole_up_to`], telling `found` once peers to ask are found.
+    async fn collect(
+        &self,
+        kind: Kind,
+        digest: &Digest,
+        max: u64,
+        found: Option<&Notify>,
+    ) -> Option<Bytes> {
         let max = match kind {
             Kind::Manifest => max.min(manifest::MAX_SIZE),
             Kind::Blob | Kind::Referrers => max,
         };
         for _ in 0..ROUNDS {
-            let mut download = self.download(kind, digest, None).await?;
+            let mut download = self.start(kind, digest, None, found).await?;
             let size = download.size;
             if size > max {
                 debug!(%digest, size, max, "content from peers is larger than wanted: it is not fetched");
@@ -211,6 +228,17 @@ impl Fetcher {
         digest: &Digest,
         described: Option<u64>,
     ) -> Option<Download> {
+        self.start(kind, digest, described, None).await
+    }
+
+    /// [`Self::download`], telling `found` once peers to ask are found.
+    async fn start(
+        &self,
+        kind: Kind,
+        digest: &Digest,
+        described: Option<u64>,
+        found: Option<&Notify>,
+    ) -> Option<Download> {
         let link = self.0.link.get()?;
         let holders = link.lookup.holders(digest).await;
         let here = link.zone.borrow().clone();
@@ -226,6 +254,9 @@ impl Fetcher {
             .collect();
         if waiting.is_empty() {
             return None;
+        }
+        if let Some(found) = found {
+            found.notify_one();
         }
         let expected = described.map_or(Size::Any, Size::Described);
         let (attempt, body, size) = race(&self.0, &mut waiting, kind, digest, 0, expected).await?;

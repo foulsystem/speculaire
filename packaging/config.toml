@@ -95,6 +95,10 @@
 #directory = "/var/lib/speculaire/mirror"
 # Whether a tag pull asks the peers that hold the tag before upstream; any node can name any image for a tag (D123).
 #resolve_tags = true
+# Whether a manifest from the node or from peers is served only when upstream gives it to the node's own credentials.
+# Off, any pod runs any image another pod pulled with a pull secret: only where every pod may pull every image
+# (D298, D310).
+#check_access = true
 
 [peer]
 # "auto" is the local IP of the reflector connection on port 7481; or an ip:port (D36, D56). Restart.

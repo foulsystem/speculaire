@@ -1,11 +1,16 @@
 //! Whether a pod with no pull secret could pull a manifest itself (D298). The runtime asks the mirror without the pod's
 //! credentials, so the mirror serves a manifest from the node or from peers only when the node's own credentials pull it
-//! from upstream; else the runtime goes upstream, which checks the pod's.
+//! from upstream; else the runtime goes upstream, which checks the pod's. `mirror.check_access = false` turns the
+//! checks off (D310).
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use futures_util::future::{Either, select};
 use http::header::ACCEPT;
 use http::{HeaderValue, Method, StatusCode};
 use metrics::{Counter, counter};
@@ -13,7 +18,8 @@ use speculaire_oci::manifest::{self, Children};
 use speculaire_oci::reference::Digest;
 use speculaire_registry::{Client, Request};
 use speculaire_runtime::registries::{Reference, Registries};
-use tracing::debug;
+use tokio::sync::Notify;
+use tracing::{debug, info};
 
 use crate::metrics::CLEARANCES;
 
@@ -74,6 +80,8 @@ pub struct Clearance {
     client: Client,
     seen: Mutex<HashMap<String, Seen>>,
     counts: [Counter; 4],
+    /// `mirror.check_access`, live.
+    checking: AtomicBool,
 }
 
 impl Clearance {
@@ -87,18 +95,70 @@ impl Clearance {
             client: Client::new(),
             seen: Mutex::new(HashMap::new()),
             counts,
+            checking: AtomicBool::new(true),
+        }
+    }
+
+    /// Takes up `mirror.check_access`, logging a change: off, every manifest is open, unchecked (D310).
+    pub fn set(&self, checking: bool) {
+        if self.checking.swap(checking, Ordering::Relaxed) == checking {
+            return;
+        }
+        if checking {
+            info!(
+                "mirror.check_access is on: the mirror serves a manifest only when upstream gives it to the node (D298)"
+            );
+        } else {
+            info!(
+                "mirror.check_access is off: the mirror serves any pod every manifest the node or its peers hold (D310)"
+            );
         }
     }
 
     /// Whether upstream serves `reference` of `name` (`docker.io/library/busybox`) to the node's own credentials: a
     /// `HEAD` of the manifest, whose verdict holds [`CHECKED_FOR`]. A digest is checked under its own name: the node
     /// serves content by digest whatever the name. When upstream does not answer, a reference last seen open stays
-    /// open: one made private during an outage is served until it ends.
+    /// open: one made private during an outage is served until it ends. Always open while `mirror.check_access` is off.
     pub async fn open(&self, name: &str, reference: Reference<'_>) -> bool {
         self.open_at(name, reference, Instant::now()).await
     }
 
+    /// What `fetch`, a manifest of `name` from peers, brings, when [`Self::open`] finds `reference` open. The check
+    /// starts once `fetch` tells `found` it found peers to ask, and runs beside their answer, which then waits for the
+    /// longer of the two rather than both (D310). A fetch that finds no peer sends no check. `None` once either says no,
+    /// the other then dropped.
+    pub async fn beside<T>(
+        &self,
+        name: &str,
+        reference: Reference<'_>,
+        found: &Notify,
+        fetch: impl Future<Output = Option<T>>,
+    ) -> Option<T> {
+        let check = async {
+            found.notified().await;
+            self.open(name, reference).await
+        };
+        match select(pin!(fetch), pin!(check)).await {
+            Either::Left((fetched, check)) => {
+                let fetched = fetched?;
+                // A fetch that never said it asked peers still waits for the check.
+                found.notify_one();
+                check.await.then_some(fetched)
+            }
+            Either::Right((open, fetch)) => {
+                if open {
+                    fetch.await
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
     async fn open_at(&self, name: &str, reference: Reference<'_>, now: Instant) -> bool {
+        if !self.checking.load(Ordering::Relaxed) {
+            return true;
+        }
         let (Reference::Tag(text) | Reference::Digest(text)) = reference;
         // No name holds a space.
         let key = format!("{name} {text}");
@@ -125,8 +185,12 @@ impl Clearance {
 
     /// Opens `digest`, which a tag of `name` that [`Self::open`] found open resolves to, and the manifests it lists
     /// when `bytes`, its manifest, is an index, for [`CHECKED_FOR`]: the credentials that pull a tag pull what is below
-    /// it, so the runtime's next requests need no check.
+    /// it, so the runtime's next requests need no check. Nothing while `mirror.check_access` is off, when nothing opened
+    /// the tag.
     pub fn vouch(&self, name: &str, digest: &Digest, bytes: &[u8]) {
+        if !self.checking.load(Ordering::Relaxed) {
+            return;
+        }
         let at = Instant::now();
         let below = match manifest::children(bytes) {
             Ok(Children::Index { manifests }) => manifests,

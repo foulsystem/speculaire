@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use futures_util::FutureExt as _;
 use http::StatusCode;
 use speculaire_runtime::images::{Image, RepoDigest};
 
@@ -52,7 +53,10 @@ async fn a_tag_resolves_from_a_holder_that_answers_after_one_that_does_not() {
     let lacking = holder(&mut nodes, "node-a", &manifest, false).await;
     let holding = holder(&mut nodes, "node-b", &manifest, true).await;
     let fetcher = nodes.fetcher(vec![lacking, holding], SETTINGS);
-    let resolved = fetcher.tag(&tagged()).await.expect("node-b resolves it");
+    let resolved = fetcher
+        .tag(&tagged(), &Notify::new())
+        .await
+        .expect("node-b resolves it");
     assert_eq!(resolved.digest, sha(&manifest));
     assert_eq!(resolved.bytes, manifest);
     assert_eq!(
@@ -115,7 +119,10 @@ async fn two_holders_that_disagree_are_counted_and_the_first_answer_is_served() 
     let a = holder(&mut nodes, "node-a", &one, true).await;
     let b = holder(&mut nodes, "node-b", &two, true).await;
     let fetcher = nodes.fetcher(vec![a, b], SETTINGS);
-    let resolved = fetcher.tag(&tagged()).await.expect("both resolve it");
+    let resolved = fetcher
+        .tag(&tagged(), &Notify::new())
+        .await
+        .expect("both resolve it");
     assert!([sha(&one), sha(&two)].contains(&resolved.digest));
     let conflict = "speculaire_tag_conflicts_total 1";
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -139,14 +146,18 @@ async fn a_tag_no_holder_answers_with_a_manifest_is_a_miss_and_resolve_tags_off_
         .await
         .0;
     let fetcher = nodes.fetcher(vec![not_manifest], SETTINGS);
-    assert!(fetcher.tag(&tagged()).await.is_none());
+    // Told once holders are asked, whatever they answer; not told when none holds the tag, or none is asked (D310).
+    let found = Notify::new();
+    assert!(fetcher.tag(&tagged(), &found).await.is_none());
+    assert!(found.notified().now_or_never().is_some());
     assert!(
         nodes
             .fetcher(Vec::new(), SETTINGS)
-            .tag(&tagged())
+            .tag(&tagged(), &found)
             .await
             .is_none()
     );
+    assert!(found.notified().now_or_never().is_none());
     assert_counted(
         &handle,
         &[r#"speculaire_tag_lookups_total{result="miss"} 2"#],
@@ -160,10 +171,11 @@ async fn a_tag_no_holder_answers_with_a_manifest_is_a_miss_and_resolve_tags_off_
     assert!(
         nodes
             .fetcher(vec![holding], off)
-            .tag(&tagged())
+            .tag(&tagged(), &found)
             .await
             .is_none()
     );
+    assert!(found.notified().now_or_never().is_none());
     assert_counted(
         &handle,
         &[
