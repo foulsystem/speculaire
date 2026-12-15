@@ -42,7 +42,7 @@ kubectl_version := "1.37.4"
 # renovate: datasource=github-releases depName=helm/helm
 helm_version := "4.3.3"
 # The commit of spnngl/charts' main whose `charts/speculaire` an e2e cluster in DaemonSet mode installs (D208).
-chart_rev := "c90c7316b995f804b0e41af422fed4e5b7cbac39"
+chart_rev := "a5d7e39f32ff7b6f30d04f081829e77f6fe232bc"
 # The reflectors' load balancer of an e2e cluster (D94): the Envoy release kind v0.33.0 runs in front of its API servers.
 # It moves with kind, so it carries no `# renovate:` comment (D246).
 envoy := "v1.36.2@sha256:4972515dd9a069b44beb43cebba7851596e72a8c61cd7a7c33d8f48efc5280ba"
