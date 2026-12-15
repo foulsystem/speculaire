@@ -273,6 +273,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - The binary's integration tests live in `apps/speculaire/tests/`, where Cargo builds the binary for them (`CARGO_BIN_EXE_speculaire`).
   - `e2e/` and `oracle/` stay at the top level.
 - **Because:** the user asked for libraries and binaries apart. A library holds code a fuzz target, a test or another binary can reuse; a binary-only crate cannot be linked by them.
+- **Revisit when:** Cargo lets a test, a fuzz target or another package link a binary package's code.
 
 ## D63: e2e covers containerd and CRI-O on the 3 newest Kubernetes minors kind ships (amends D27, D40, D59; amended by D94, D113, D120, D130, D193, D208, D246, D249, D266)
 
