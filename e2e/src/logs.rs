@@ -145,13 +145,14 @@ impl Entry {
     /// When the line does not start with an RFC 3339 time.
     pub(crate) fn from_pod(line: &str) -> Result<(Log, Self), String> {
         let (at, line) = line.split_once(' ').unwrap_or((line, ""));
-        let at: jiff::Timestamp = at
-            .parse()
+        let at = at
+            .parse::<jiff::Timestamp>()
+            .and_then(SystemTime::try_from)
             .map_err(|e| format!("no time before a pod's line: {at:?}: {e}"))?;
         let audit = serde_json::from_str::<Value>(line)
             .is_ok_and(|event| event.get("target").and_then(Value::as_str) == Some(AUDIT_TARGET));
         let log = if audit { Log::Audit } else { Log::Agent };
-        Ok((log, Self::from_line(at.into(), line)))
+        Ok((log, Self::from_line(at, line)))
     }
 
     /// Parses a line the agent wrote at `at`: an event when it is one of its JSON lines, otherwise the line itself.

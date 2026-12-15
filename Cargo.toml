@@ -123,7 +123,7 @@ sigstore-verify = { version = "0.18.0", default-features = false, features = [
   "aws-lc-rs",
 ] }
 # The time type of sigstore-rust's API.
-jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 socket2 = "0.6.5"
 tempfile = "3.27.0"
 time = { version = "0.3.55", default-features = false, features = ["std"] }
