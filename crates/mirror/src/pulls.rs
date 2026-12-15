@@ -16,6 +16,7 @@ use speculaire_oci::reference::Digest;
 use speculaire_oci::tagged::Tagged;
 use speculaire_runtime::content::{Content, Error};
 use speculaire_runtime::registries;
+use tokio::sync::Notify;
 use tokio::time::Instant;
 use tracing::warn;
 
@@ -109,13 +110,16 @@ pub trait Pulls: Send + Sync + 'static {
 pub struct Local<C> {
     content: C,
     fetcher: Fetcher,
-    clearance: Clearance,
+    clearance: Arc<Clearance>,
     broken: Broken,
 }
 
+/// A manifest's answer, with its digest and bytes when they are at hand.
+type Fetched = (Answer, Option<(Digest, Bytes)>);
+
 impl<C: Content> Local<C> {
     /// Answers from `content`, fetches a digest it lacks with `fetcher`, and serves a manifest `clearance` finds open.
-    pub fn new(content: C, fetcher: Fetcher, clearance: Clearance) -> Self {
+    pub fn new(content: C, fetcher: Fetcher, clearance: Arc<Clearance>) -> Self {
         Self {
             content,
             fetcher,
@@ -124,38 +128,36 @@ impl<C: Content> Local<C> {
         }
     }
 
-    /// `answer`, a manifest of `pull`, when a pod with no pull secret could pull it itself; else a 404 (D298). The
-    /// manifest `served`, when its digest and bytes are at hand, and what it lists are then open too. A request without
-    /// `ns` is no runtime's (containerd sends it to every mirror, v2.4.3 `core/remotes/docker/resolver.go:645-652`):
-    /// only root holds the mirror's client certificate.
+    /// What `fetch` brings for `pull`, a manifest, when a pod with no pull secret could pull it itself, checked beside
+    /// the peers' answer once `fetch` tells `found` it asks them; else a 404 (D298, D310). The manifest, when its digest
+    /// and bytes are at hand, and what it lists are then open too. A request without `ns` is no runtime's (containerd
+    /// sends it to every mirror, v2.4.3 `core/remotes/docker/resolver.go:645-652`): only root holds the mirror's client
+    /// certificate.
     async fn cleared(
         &self,
         pull: &Pull<'_>,
-        answer: Answer,
-        served: Option<(&Digest, &[u8])>,
+        found: &Notify,
+        fetch: impl Future<Output = Option<Fetched>>,
     ) -> Answer {
-        let (Answer::Served(..), Some(namespace), Some(reference)) =
-            (&answer, pull.namespace, pull.reference)
-        else {
-            return answer;
+        let (Some(namespace), Some(reference)) = (pull.namespace, pull.reference) else {
+            return fetch.await.map_or(Answer::Missing, |(answer, _)| answer);
         };
-        let digest;
+        let text;
         let asked = match reference {
             Reference::Digest(held) => {
-                digest = held.to_string();
-                registries::Reference::Digest(&digest)
+                text = held.to_string();
+                registries::Reference::Digest(&text)
             }
             Reference::Tag(tag) => registries::Reference::Tag(tag),
         };
         let name = format!("{namespace}/{}", pull.name);
-        if self.clearance.open(&name, asked).await {
-            if let Some((digest, bytes)) = served {
-                self.clearance.vouch(&name, digest, bytes);
-            }
-            answer
-        } else {
-            Answer::Missing
+        let Some((answer, served)) = self.clearance.beside(&name, asked, found, fetch).await else {
+            return Answer::Missing;
+        };
+        if let Some((digest, bytes)) = served {
+            self.clearance.vouch(&name, &digest, &bytes);
         }
+        answer
     }
 }
 
@@ -239,25 +241,31 @@ impl<C: Content> Pulls for Local<C> {
         let digest = match (pull.kind, pull.reference) {
             (Kind::Manifest | Kind::Blob, Some(Reference::Digest(digest))) => digest,
             (Kind::Manifest, Some(Reference::Tag(_))) => {
-                let resolved = match pull.tagged() {
-                    Some(tagged) => self.fetcher.tag(&tagged).await,
-                    None => None,
-                };
-                let Some(resolved) = resolved else {
+                let Some(tagged) = pull.tagged() else {
                     return Answer::Missing;
                 };
-                let answer = Answer::Served(Source::Peer, resolved.response(pull.head));
-                return self
-                    .cleared(&pull, answer, Some((&resolved.digest, &resolved.bytes)))
-                    .await;
+                let found = Notify::new();
+                let fetch = async {
+                    let resolved = self.fetcher.tag(&tagged, &found).await?;
+                    let answer = Answer::Served(Source::Peer, resolved.response(pull.head));
+                    Some((answer, Some((resolved.digest, resolved.bytes))))
+                };
+                return self.cleared(&pull, &found, fetch).await;
             }
             _ => return Answer::Missing,
         };
         let answer = from_content(&self.content, pull.kind, digest, pull.head, pull.range).await;
-        let answer = if pull.kind == Kind::Manifest {
-            self.cleared(&pull, answer, None).await
-        } else {
-            answer
+        // A manifest the node holds has nothing to wait for beside its check.
+        let answer = match answer {
+            Answer::Served(..) if pull.kind == Kind::Manifest => {
+                self.cleared(
+                    &pull,
+                    &Notify::new(),
+                    std::future::ready(Some((answer, None))),
+                )
+                .await
+            }
+            answer => answer,
         };
         // A head or a range of what the node lacks falls through (D102). A manifest the node holds and does not clear
         // comes from no peer either.
@@ -284,17 +292,17 @@ impl<C: Content> Pulls for Local<C> {
                 crate::serve::streamed_response(digest, size, body),
             );
         }
-        let Some(bytes) = self.fetcher.whole(pull.kind, digest).await else {
-            return Answer::Missing;
+        let found = Notify::new();
+        let fetch = async {
+            let bytes = self.fetcher.manifest(digest, &found).await?;
+            let media_type = crate::serve::media_type(&bytes)?;
+            let response = crate::serve::manifest_response(&bytes, digest, media_type, false);
+            Some((
+                Answer::Served(Source::Peer, response),
+                Some((digest.clone(), bytes)),
+            ))
         };
-        let answer = match crate::serve::media_type(&bytes) {
-            Some(media_type) => Answer::Served(
-                Source::Peer,
-                crate::serve::manifest_response(&bytes, digest, media_type, false),
-            ),
-            None => Answer::Missing,
-        };
-        self.cleared(&pull, answer, Some((digest, &bytes))).await
+        self.cleared(&pull, &found, fetch).await
     }
 }
 

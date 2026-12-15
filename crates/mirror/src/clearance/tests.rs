@@ -115,21 +115,24 @@ impl Registries for At {
 }
 
 /// A clearance that finds every manifest open: its upstream answers 200 to any path, until the test's runtime ends.
-pub(crate) async fn open() -> Clearance {
+pub(crate) async fn open() -> Arc<Clearance> {
     let address = Upstream::new(200).start().await;
-    Clearance::new(Arc::new(At(vec![address.to_string()])), String::new())
+    Arc::new(Clearance::new(
+        Arc::new(At(vec![address.to_string()])),
+        String::new(),
+    ))
 }
 
 /// A clearance whose upstream serves the manifest at `path` (`/v2/app/web/manifests/1`) only, and denies the rest.
-pub(crate) async fn open_only(path: &str) -> Clearance {
+pub(crate) async fn open_only(path: &str) -> Arc<Clearance> {
     let upstream = Upstream::new(401);
     upstream.answer(path, 200);
-    checking(&upstream).await
+    Arc::new(checking(&upstream).await)
 }
 
 /// A clearance that finds every manifest closed: no registry config names a source.
-pub(crate) fn closed() -> Clearance {
-    Clearance::new(Arc::new(At(Vec::new())), String::new())
+pub(crate) fn closed() -> Arc<Clearance> {
+    Arc::new(Clearance::new(Arc::new(At(Vec::new())), String::new()))
 }
 
 const NAME: &str = "reg.test/app/web";
@@ -380,4 +383,85 @@ async fn an_open_tag_vouches_for_its_manifest_and_what_its_index_lists() {
     clearance.vouch(NAME, &Digest::parse(&other).unwrap(), b"{}");
     assert!(clearance.open(NAME, Reference::Digest(&other)).await);
     assert_eq!(upstream.seen(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_check_runs_beside_the_peers_answer_and_a_no_from_either_ends_both() {
+    let upstream = Upstream::new(401);
+    upstream.answer(TAG, 200);
+    let clearance = checking(&upstream).await;
+    // The peers answer only once upstream saw the check: run one after the other, they would wait for each other.
+    let found = Notify::new();
+    let fetch = async {
+        found.notify_one();
+        while upstream.seen.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        Some("manifest")
+    };
+    let fetched = tokio::time::timeout(
+        Duration::from_secs(10),
+        clearance.beside(NAME, Reference::Tag("1"), &found, fetch),
+    )
+    .await
+    .expect("the check is sent while the peers answer");
+    assert_eq!(fetched, Some("manifest"));
+    assert_eq!(upstream.seen(), [format!("HEAD {TAG}")]);
+    // Kept: the next fetch sends none, though it never said it found peers.
+    let fetched = clearance
+        .beside(NAME, Reference::Tag("1"), &Notify::new(), async {
+            Some("again")
+        })
+        .await;
+    assert_eq!(fetched, Some("again"));
+    // A closed check drops peers that would never answer.
+    let found = Notify::new();
+    let fetch = async {
+        found.notify_one();
+        std::future::pending::<Option<()>>().await
+    };
+    let fetched = clearance
+        .beside(NAME, Reference::Tag("2"), &found, fetch)
+        .await;
+    assert_eq!(fetched, None);
+    // A fetch that finds no peer sends no check.
+    let fetch = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        None::<()>
+    };
+    let fetched = clearance
+        .beside(NAME, Reference::Tag("3"), &Notify::new(), fetch)
+        .await;
+    assert_eq!(fetched, None);
+    assert_eq!(upstream.seen(), ["HEAD /v2/app/web/manifests/2"]);
+}
+
+#[tokio::test]
+async fn with_check_access_off_every_manifest_is_open_unchecked_and_vouched_for_by_none() {
+    let upstream = Upstream::new(401);
+    let clearance = checking(&upstream).await;
+    // Each change is logged once, a value set again not at all.
+    let capture = crate::fetch::tests::Capture::default();
+    let guards = capture.install();
+    for checking in [true, false, false] {
+        clearance.set(checking);
+    }
+    drop(guards);
+    let printed = capture.printed();
+    assert_eq!(
+        printed.matches("mirror.check_access is").count(),
+        1,
+        "{printed}"
+    );
+    assert!(
+        printed.contains(" INFO ") && printed.contains("is off"),
+        "{printed}"
+    );
+    assert!(clearance.open(NAME, Reference::Tag("1")).await);
+    clearance.vouch(NAME, &Digest::parse(DIGEST).unwrap(), b"{}");
+    assert!(clearance.open(NAME, Reference::Digest(DIGEST)).await);
+    assert_eq!(upstream.seen(), Vec::<String>::new(), "no check sent");
+    clearance.set(true);
+    assert!(!clearance.open(NAME, Reference::Digest(DIGEST)).await);
+    assert_eq!(upstream.seen().len(), 1);
 }

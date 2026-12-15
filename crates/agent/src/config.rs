@@ -128,6 +128,7 @@ impl Config {
                     registries,
                     directory,
                     resolve_tags: _,
+                    check_access: _,
                 },
             peer:
                 Peer {
@@ -558,6 +559,8 @@ pub struct Mirror {
     pub directory: Restart<Absolute>,
     /// Whether a tag the node lacks is asked of the peers that hold it (D123).
     pub resolve_tags: bool,
+    /// Whether a manifest from the node or from peers is served only when upstream gives it to the node (D298, D310).
+    pub check_access: bool,
 }
 
 impl Default for Mirror {
@@ -571,6 +574,7 @@ impl Default for Mirror {
             ),
             directory: Restart(Absolute::new("/var/lib/speculaire/mirror")),
             resolve_tags: true,
+            check_access: true,
         }
     }
 }

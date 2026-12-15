@@ -28,6 +28,7 @@ use speculaire_registry::{Client, Request, Response as Upstreamed};
 use speculaire_runtime::content::{Content as _, Error};
 use speculaire_runtime::images::Images;
 use speculaire_runtime::registries::{self, Registries, Source};
+use tokio::sync::Notify;
 use tracing::{debug, warn};
 
 use crate::cache::{Cache, Writer};
@@ -107,7 +108,7 @@ pub struct Relay {
     fetcher: Fetcher,
     client: Client,
     registries: Arc<dyn Registries>,
-    clearance: Clearance,
+    clearance: Arc<Clearance>,
     known: Known,
     /// The runtime's image list, whose blobs the cache evicts last (D67); `None` until it is first read.
     listed: Listed,
@@ -123,7 +124,7 @@ impl Relay {
         fetcher: Fetcher,
         registries: Arc<dyn Registries>,
         images: Arc<dyn Images>,
-        clearance: Clearance,
+        clearance: Arc<Clearance>,
     ) -> Self {
         Self {
             cache: Arc::new(cache),
@@ -244,10 +245,14 @@ impl Relay {
             }
         }
         // A tag peers resolve is served when the node could pull it itself, else upstream checks the pod's credentials
-        // (D298). A manifest by digest is known only from upstream, or below a tag so served.
+        // (D298), checked beside the peers' answer (D310). A manifest by digest is known only from upstream, or below a
+        // tag so served.
+        let found = Notify::new();
         if let Some(tagged) = pull.tagged()
-            && let Some(resolved) = self.fetcher.tag(&tagged).await
-            && self.clearance.open(pull.name, asked).await
+            && let Some(resolved) = self
+                .clearance
+                .beside(pull.name, asked, &found, self.fetcher.tag(&tagged, &found))
+                .await
             && let Some(answer) = self
                 .peer_manifest(pull, &resolved.digest, &resolved.bytes, resolved.media_type)
                 .await

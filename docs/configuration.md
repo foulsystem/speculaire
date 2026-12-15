@@ -40,6 +40,7 @@ The verifier checks each image against the policies of [`verify.policy`](policy.
 - On containerd, every registry goes through the mirror, and `mirror.registries` is not read (D83).
 - On CRI-O, `mirror.registries` lists the registries `configure` sends through the mirror, besides each one `registries.conf` names. Add a registry your images come from that neither lists (D83). The mirror keeps each blob it serves in `blob_cache.directory`, up to `blob_cache.max_size`; size it for the images a node pulls (D67, D244).
 - `mirror.resolve_tags` lets peers resolve a tag before upstream does; turn it off to resolve every tag upstream (D123, [`operations.md` § Tags from peers](operations.md#tags-from-peers)). A change reaches the next tag pull once the agent reads the file: within `config.poll_interval` (10 s) of the edit, and, from the chart's ConfigMap, after the kubelet's sync too, within 100 s ([`operations.md` § Changing the config and the policy](operations.md#changing-the-config-and-the-policy)).
+- `mirror.check_access` checks upstream before the mirror serves a manifest from the node or from peers, so that a pod gets only what the node could pull itself (D298). Off, the mirror serves every pod any manifest the node or its peers hold, and a pull by tag from peers skips the upstream round trip: only where every pod creator may pull every image ([`security.md`](security.md), D310). A change reaches the next manifest as `mirror.resolve_tags` does, and the agent logs it at `info`, which the default `log.filter` hides.
 
 ## P2P and zones
 

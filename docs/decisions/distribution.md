@@ -558,7 +558,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** a pod keeps the file it started with when the node replaces `/etc/resolv.conf` by a rename, as DHCP clients do; a restart reads the new one (`docs/support.md` § Known limits).
 - **Revisit when:** the kubelet gives host-network pods the node's own `/etc/resolv.conf`, or the agent pulls through cluster DNS.
 
-## D298: The mirror serves a manifest from the node or from peers only when upstream gives it to the node (amends D85, D88, D102, D123, D129)
+## D298: The mirror serves a manifest from the node or from peers only when upstream gives it to the node (amends D85, D88, D102, D123, D129; amended by D310)
 
 - **Decision:**
   - **Check:** before the mirror answers a manifest, by tag or by digest, with what the node holds or a peer sent, it sends upstream a `HEAD` of that reference with the node's own registry config and credentials (D17, D89), as it would fetch it, skipping its own mirror endpoint. A `200` from any endpoint opens it; else a `401` or `403` closes it; else a `404` closes it for this request only. An endpoint that does not answer counts only when none answers: CRI-O tries an insecure registry on HTTPS before HTTP. A closed manifest is a fall through: `404`, and the runtime asks upstream with the pod's pull secret, if any.
@@ -599,3 +599,16 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Because:** D88 matched the authority only, so a registry's redirect to `http://` on its own host, from a misconfigured front for instance, sent the node's login in clear to anyone on the path; a realm in clear got it too (security review, Info). curl drops credentials when a redirect changes the scheme, the host or the port (CVE-2022-27776). An endpoint configured over HTTP, an `insecure` registry, already sends them in clear, so an upgrade to HTTPS keeps them.
 - **Cost:** a registry that redirects its own HTTPS requests to HTTP on its host, or names a realm in clear, gets them anonymously, and fails the pull if it needs the login there.
 - **Revisit when:** a registry needs that redirect or realm authenticated.
+
+
+## D310: D298's check runs beside the peers' answer, and `mirror.check_access = false` turns it off (amends D298)
+
+- **Decision:**
+  - **Beside:** for a manifest from peers, a tag they resolve or a digest the node lacks, the fetcher tells the mirror once the reflectors named peers to ask, and D298's `HEAD` starts then, beside the request to them. The runtime gets nothing, not even a head, until the check finds the manifest open; a closed check drops the peers' request and their answer, and the mirror answers `404` as in D298. A fetch that finds no peer sends no check, and one whose peers fail drops a check in flight, which counts nothing. A verdict held answers at once, and a manifest the node holds is checked as before: nothing to wait for beside it. The cache, the outage rule and `speculaire_mirror_clearances_total` are D298's.
+  - **Switch:** `mirror.check_access`, default `true`, live. Off, the mirror serves every manifest the node or its peers hold, unchecked, as before D298, and sends no `HEAD`; the agent logs each change at `info`.
+- **Because:**
+  - The peers' request and the `HEAD` are independent, so a pull by tag from peers waits for the longer of the two rather than both. Starting at the lookup's answer rather than the request's start keeps D298's count of checks: a manifest no peer holds, the first pull of an image in the cluster, sends none.
+  - A single-tenant cluster, where every pod creator may pull every image, has no hole for D298 to close and pays its round trip on every new tag (`docs/TODECIDE.md`'s question, closed here). `info`, not `warn`: a setting chosen is no fault, and e2e's `the_journal_holds_structured_entries_and_nothing_at_warning` keeps warnings for faults; at the default `warn` filter (D37) the config file is the record.
+- **Cost:** a pull whose peers are asked but fail sends a `HEAD` it did not need, perhaps half sent. Off, any pod creator runs, by tag or by digest, any image another pod pulled with a pull secret (`docs/security.md`).
+- **Measured:** the kind `bench` workflow, 4 rounds, on 2026-12-15, run 49531789522 from `3224076` against run 49531823811 of main at `722f0e3`: speculaire's p50 over the 16 cells, geo-mean ratio 0.96 to main (create 0.92, update 1.00); update p50 −0.02 s median (−0.49 to +0.36 s), within the runs' noise. On kind a peer answers a manifest in milliseconds, the `HEAD` to ghcr.io in 0.25–0.75 s (D298): the longer of the two is the check, and running them side by side saves the peer's milliseconds. Off (run 49538411642 of the same code, `check_access = false` in the bench's agent config, no check counted): geo-mean ratio 0.93 to main (create 0.93, update 0.94); update p50 −0.09 s median (−0.36 to +0.17 s). Measured beside main within the hour, D298's check costs about 0.09 s of update p50, not the +0.52 s of D298's Measured, between runs of another day.
+- **Revisit when:** D298's Revisit when holds, or the reflectors answer a lookup slower than upstream a `HEAD`.

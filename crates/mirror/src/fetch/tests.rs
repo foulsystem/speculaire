@@ -5,6 +5,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use futures_util::FutureExt as _;
 use http::HeaderValue;
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use proptest::prelude::*;
@@ -335,11 +336,11 @@ async fn a_blob_and_a_manifest_come_whole_from_a_peer_that_holds_them() {
     let got = fetcher.whole(Kind::Blob, &blob_digest).await.unwrap();
     assert_eq!(got.len(), blob.len());
     assert_eq!(got, blob);
-    let got = fetcher
-        .whole(Kind::Manifest, &manifest_digest)
-        .await
-        .unwrap();
+    // Told once a holder is asked (D310).
+    let found = Notify::new();
+    let got = fetcher.manifest(&manifest_digest, &found).await.unwrap();
     assert_eq!(got, manifest);
+    assert!(found.notified().now_or_never().is_some());
     assert!(fetcher.whole(Kind::Blob, &sha(b"none")).await.is_none());
     assert_counted(
         &handle,
@@ -687,6 +688,10 @@ async fn nothing_is_fetched_before_the_fetcher_is_linked_or_from_no_holder() {
     assert!(unlinked.whole(Kind::Blob, &sha(b"x")).await.is_none());
     let alone = nodes.fetcher(Vec::new(), SETTINGS);
     assert!(alone.download(Kind::Blob, &sha(b"x"), None).await.is_none());
+    // No holder is asked: none is told.
+    let found = Notify::new();
+    assert!(alone.manifest(&sha(b"x"), &found).await.is_none());
+    assert!(found.notified().now_or_never().is_none());
 }
 
 /// What a test's subscriber writes.
