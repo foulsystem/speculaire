@@ -28,5 +28,7 @@ hax = "hax"
 intoto = "intoto"
 # The flate2 crate (D237).
 flate = "flate"
+# The ICU4X crate, in supply-chain/.
+writeable = "writeable"
 # D30's example of a misspelt key.
 unmached = "unmached"
