@@ -104,3 +104,28 @@ pub(crate) fn from_value<T: DeserializeOwned>(value: toml::Value) -> Result<T, P
         ParseError::new(key, e.into_inner().to_string())
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_shows_the_position_and_the_key_it_has() {
+        assert_eq!(ParseError::new("", "bad").to_string(), "bad");
+        assert_eq!(
+            ParseError::new("host.\"a.io\".ca", "bad")
+                .at(2, 1)
+                .to_string(),
+            "line 2, column 1: host.\"a.io\".ca: bad"
+        );
+    }
+
+    #[test]
+    fn a_position_just_after_a_newline_is_the_first_column_of_the_next_line() {
+        let text = "a = 1\nb = 2\n";
+        assert_eq!(position(text, Some(0..1)), Some((1, 1)));
+        assert_eq!(position(text, Some(6..7)), Some((2, 1)));
+        assert_eq!(position(text, Some(8..9)), Some((2, 3)));
+        assert_eq!(position(text, None), None);
+    }
+}
