@@ -446,6 +446,15 @@ mod tests {
             Format::Spdx.packages(&spdx_of(packages, &extra)),
             Ok(NonZeroUsize::MIN)
         );
+        // Described by the document alone, apart from the relationships that do not count.
+        let extra = format!(
+            r#","relationships":[{}]"#,
+            relationship("a", "DESCRIBED_BY", SPDX_DOCUMENT)
+        );
+        assert_eq!(
+            Format::Spdx.packages(&spdx_of(r#"{"SPDXID":"a"},{"SPDXID":"b"}"#, &extra)),
+            Ok(NonZeroUsize::MIN)
+        );
     }
 
     #[test]

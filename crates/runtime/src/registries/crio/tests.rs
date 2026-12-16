@@ -202,6 +202,27 @@ fn a_name_without_a_registry_and_a_repository_is_an_error() {
 }
 
 #[test]
+fn a_mirror_that_leaves_no_registry_or_no_repository_is_skipped() {
+    let node = Node::new();
+    node.put(
+        "/etc/containers/registries.conf",
+        r#"
+[[registry]]
+prefix = "a.io/app"
+location = "a.io/app"
+
+[[registry.mirror]]
+location = "m.io/"
+
+[[registry.mirror]]
+location = "/app"
+"#,
+    );
+    let sources = node.registries().sources("a.io/app", tag("1")).unwrap();
+    assert_eq!(authorities(&sources), [[("a.io".to_owned(), true)]]);
+}
+
+#[test]
 fn a_registry_config_that_is_invalid_is_an_error() {
     let node = Node::new();
     node.put("/etc/containers/registries.conf", "[[registry]]\nprefix = ");

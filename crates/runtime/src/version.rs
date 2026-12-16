@@ -33,14 +33,8 @@ impl Release {
         let text = text.strip_prefix('v').unwrap_or(text);
         let numbers = text.split(['-', '+']).next()?;
         let mut parts = numbers.split('.');
-        let mut number = || {
-            let part = parts.next()?;
-            // `u64::from_str` accepts a leading `+`, which no version has.
-            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            part.parse::<u64>().ok()
-        };
+        // `u64::from_str` accepts ASCII digits and a leading `+`, which the split above left out.
+        let mut number = || parts.next()?.parse::<u64>().ok();
         let release = Self::new(number()?, number()?, number()?);
         parts.next().is_none().then_some(release)
     }

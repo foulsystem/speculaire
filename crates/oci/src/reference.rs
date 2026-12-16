@@ -946,6 +946,14 @@ mod tests {
             Reference::parse_docker_ref(&format!("nginx@sha256:{}", "A".repeat(64))),
             Err(ReferenceError::DigestFormat)
         );
+        // A side of the colon left empty is a malformed digest, before its algorithm or length is looked at.
+        for text in ["sha256:".to_owned(), format!(":{}", "a".repeat(64))] {
+            assert_eq!(
+                Digest::parse(&text).err(),
+                Some(ReferenceError::DigestFormat),
+                "{text}"
+            );
+        }
     }
 
     #[test]

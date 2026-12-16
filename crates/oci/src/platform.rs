@@ -278,6 +278,35 @@ mod tests {
         }
     }
 
+    /// Each case of `normalizeArch`, `database.go:76-111` at v1.0.0-rc.5.
+    #[test]
+    fn every_architecture_and_variant_is_normalized_as_containerd_does() {
+        for ((arch, variant), want) in [
+            (("i386", "x"), ("386", "")),
+            (("x86-64", "v1"), ("amd64", "")),
+            (("x86_64", "v2"), ("amd64", "v2")),
+            (("aarch64", "8"), ("arm64", "")),
+            (("arm64", "v8.0"), ("arm64", "")),
+            (("arm64", "9.0"), ("arm64", "v9")),
+            (("arm64", "v8.2"), ("arm64", "v8.2")),
+            (("armhf", ""), ("arm", "v7")),
+            (("armel", ""), ("arm", "v6")),
+            (("arm", ""), ("arm", "v7")),
+            (("arm", "7"), ("arm", "v7")),
+            (("arm", "5"), ("arm", "v5")),
+            (("arm", "6"), ("arm", "v6")),
+            (("arm", "8"), ("arm", "v8")),
+            (("arm", "v6"), ("arm", "v6")),
+            (("S390X", "X"), ("s390x", "x")),
+        ] {
+            assert_eq!(
+                normalize_arch(arch, variant),
+                (want.0.to_owned(), want.1.to_owned()),
+                "{arch}/{variant}"
+            );
+        }
+    }
+
     #[test]
     fn only_runs_the_compatible_variants() {
         let only = node("amd64", "v3");
