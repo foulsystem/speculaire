@@ -133,6 +133,33 @@ async fn opening_again_deletes_leftovers_and_counts_what_was_kept() {
     assert_eq!(read(&cache, &digest(2)).await.unwrap(), b"three");
 }
 
+#[test]
+fn a_tmp_that_cannot_be_deleted_fails_the_opening_with_the_deletions_error() {
+    let dir = tempfile::tempdir().unwrap();
+    // A file where tmp/ is: its deletion fails, and not as absent, as root too.
+    std::fs::write(dir.path().join("tmp"), b"").unwrap();
+    let err = Cache::open(dir.path(), Space::new(1 << 20)).err().unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::NotADirectory);
+}
+
+#[tokio::test]
+async fn a_blob_that_cannot_be_deleted_stops_the_eviction_and_stays_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+    keep(&cache, &digest(1), b"one").await;
+    keep(&cache, &digest(2), b"two").await;
+    // A directory with a file in it where the oldest blob was: unlinking it fails, and not as absent, as root too.
+    let path = dir.path().join("blobs/sha256").join(digest(1).encoded());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("file"), b"").unwrap();
+    cache.space().set_max(0);
+    assert_eq!(cache.evict(&HashSet::new()), Vec::<Digest>::new());
+    assert!(cache.contains(&digest(1)));
+    assert!(cache.contains(&digest(2)));
+    assert_eq!(cache.size(), 6);
+}
+
 #[tokio::test]
 async fn the_size_kept_and_the_evictions_are_counted() {
     let (handle, _guard) = crate::fetch::tests::recorder();
