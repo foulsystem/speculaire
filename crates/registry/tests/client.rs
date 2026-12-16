@@ -947,6 +947,47 @@ async fn a_realm_in_clear_of_an_https_registry_gets_no_login() {
     assert_eq!(realm.last().authorization, None, "the login went in clear");
 }
 
+/// The realm is asked with the TLS of the registry's `hosts.toml`, as containerd asks it: its CA and its client
+/// certificate, which the system's trust lacks.
+#[tokio::test]
+async fn a_realm_over_https_is_asked_with_the_ca_and_client_certificate_of_the_endpoint() {
+    let pki = pki(true, &[&rustls::version::TLS13]);
+    let realm = serve(
+        Some(Arc::clone(&pki.server)),
+        Box::new(|_| respond(200, &[], r#"{"token":"tok1","expires_in":300}"#)),
+    )
+    .await;
+    let realm_url = format!("https://{}/token", realm.authority());
+    let fake = serve(
+        Some(Arc::clone(&pki.server)),
+        Box::new(move |seen| {
+            if seen.authorization.as_deref() == Some("Bearer tok1") {
+                return respond(200, &[], "manifest");
+            }
+            let challenge = format!(r#"Bearer realm="{realm_url}",service="registry.test""#);
+            respond(401, &[(WWW_AUTHENTICATE.as_str(), &challenge)], "")
+        }),
+    )
+    .await;
+    let endpoint = tls_endpoint(
+        &fake,
+        Tls {
+            roots: vec![pki.ca_pem.into()],
+            client: Some(Arc::clone(&pki.client)),
+            skip_verify: false,
+        },
+    );
+    let response = Client::new()
+        .send(&endpoint, &alice(), &get("/app/web/manifests/1", "app/web"))
+        .await
+        .unwrap();
+    assert_eq!(text(response).await, "manifest");
+    assert_eq!(
+        realm.last().authorization.as_deref(),
+        Some("Basic YWxpY2U6czNjcmV0")
+    );
+}
+
 fn tls_endpoint(fake: &Fake, tls: Tls) -> Endpoint {
     Endpoint {
         tls,
