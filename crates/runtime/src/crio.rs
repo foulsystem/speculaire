@@ -335,6 +335,14 @@ mod tests {
     use std::os::unix::net::UnixListener;
 
     #[test]
+    fn crios_files_are_read_below_the_stand_in_root_with_roots_home_below_it_too() {
+        let crio = CriO::new(Paths::under("/host"), "/crio.sock", "/systemctl");
+        let context = crio.context();
+        assert_eq!(context.root, Path::new("/host"));
+        assert_eq!(context.home, Path::new("/host/root"));
+    }
+
+    #[test]
     fn the_images_directory_is_below_the_root_named_by_the_driver() {
         let set = "[crio]\nroot = \"/var/lib/containers/storage\"\nstorage_driver = \"overlay\"\n";
         assert_eq!(
