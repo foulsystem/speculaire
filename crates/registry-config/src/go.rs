@@ -59,12 +59,8 @@ fn parse_without_fragment(raw: &str) -> Result<Url, Refused> {
     }
     let (scheme, rest) = get_scheme(raw)?;
     url.scheme = scheme.to_ascii_lowercase();
-    let mut rest = rest;
-    if rest.ends_with('?') && rest.matches('?').count() == 1 {
-        rest = &rest[..rest.len() - 1];
-    } else if let Some((before, _query)) = rest.split_once('?') {
-        rest = before;
-    }
+    // Go cuts a lone trailing `?` apart to set `ForceQuery`, which is not kept: the same cut as any query's.
+    let mut rest = rest.split_once('?').map_or(rest, |(before, _query)| before);
     if !rest.starts_with('/') {
         if !url.scheme.is_empty() {
             // An opaque URL: no host, no path.
@@ -741,6 +737,369 @@ mod tests {
                 .host,
             "[fe80::1%eth0]:80"
         );
+        // A space is no control character: a path keeps it.
+        assert_eq!(parse_url("http://h/a b").expect("a url").path, "/a b");
+        // A byte of 0x80 and above, raw in the host, is not checked as ASCII is.
+        assert_eq!(
+            parse_url("http://\u{c0}.example/").expect("a url").host,
+            "\u{c0}.example"
+        );
+    }
+
+    /// Go's `urltests`, go1.27.4 `src/net/url/url_test.go:30-663`: the input and the scheme, host and path parsed. An
+    /// opaque URL has neither host nor path here. The last row, which Go does not parse, is left out.
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "Go's table, row for row")]
+    fn urls_parse_as_in_gos_own_table() {
+        for (raw, scheme, host, path) in [
+            ("http://www.google.com", "http", "www.google.com", ""),
+            ("http://www.google.com/", "http", "www.google.com", "/"),
+            (
+                "http://www.google.com/file%20one%26two",
+                "http",
+                "www.google.com",
+                "/file one&two",
+            ),
+            (
+                "http://www.google.com/#file%20one%26two",
+                "http",
+                "www.google.com",
+                "/",
+            ),
+            (
+                "ftp://webmaster@www.google.com/",
+                "ftp",
+                "www.google.com",
+                "/",
+            ),
+            (
+                "ftp://john%20doe@www.google.com/",
+                "ftp",
+                "www.google.com",
+                "/",
+            ),
+            ("http://www.google.com/?", "http", "www.google.com", "/"),
+            (
+                "http://www.google.com/?foo=bar?",
+                "http",
+                "www.google.com",
+                "/",
+            ),
+            (
+                "http://www.google.com/?q=go+language",
+                "http",
+                "www.google.com",
+                "/",
+            ),
+            (
+                "http://www.google.com/?q=go%20language",
+                "http",
+                "www.google.com",
+                "/",
+            ),
+            (
+                "http://www.google.com/a%20b?q=c+d",
+                "http",
+                "www.google.com",
+                "/a b",
+            ),
+            ("http:www.google.com/?q=go+language", "http", "", ""),
+            ("http:%2f%2fwww.google.com/?q=go+language", "http", "", ""),
+            (
+                "mailto:/webmaster@golang.org",
+                "mailto",
+                "",
+                "/webmaster@golang.org",
+            ),
+            ("mailto:webmaster@golang.org", "mailto", "", ""),
+            ("/foo?query=http://bad", "", "", "/foo"),
+            ("//foo", "", "foo", ""),
+            ("//user@foo/path?a=b", "", "foo", "/path"),
+            ("///threeslashes", "", "", "///threeslashes"),
+            ("http://user:password@google.com", "http", "google.com", ""),
+            ("http://j@ne:password@google.com", "http", "google.com", ""),
+            ("http://jane:p@ssword@google.com", "http", "google.com", ""),
+            (
+                "http://j@ne:password@google.com/p@th?q=@go",
+                "http",
+                "google.com",
+                "/p@th",
+            ),
+            (
+                "http://www.google.com/?q=go+language#foo",
+                "http",
+                "www.google.com",
+                "/",
+            ),
+            (
+                "http://www.google.com/?q=go+language#foo&bar",
+                "http",
+                "www.google.com",
+                "/",
+            ),
+            (
+                "http://www.google.com/?q=go+language#foo%26bar",
+                "http",
+                "www.google.com",
+                "/",
+            ),
+            ("file:///home/adg/rabbits", "file", "", "/home/adg/rabbits"),
+            (
+                "file:///C:/FooBar/Baz.txt",
+                "file",
+                "",
+                "/C:/FooBar/Baz.txt",
+            ),
+            ("MaIlTo:webmaster@golang.org", "mailto", "", ""),
+            ("a/b/c", "", "", "a/b/c"),
+            (
+                // In two pieces, so that no secret scanner takes Go's made-up login for a leak.
+                concat!("http://%3Fam:pa%3Fsword", "@google.com"),
+                "http",
+                "google.com",
+                "",
+            ),
+            ("http://192.168.0.1/", "http", "192.168.0.1", "/"),
+            ("http://192.168.0.1:8080/", "http", "192.168.0.1:8080", "/"),
+            ("http://[fe80::1]/", "http", "[fe80::1]", "/"),
+            ("http://[fe80::1]:8080/", "http", "[fe80::1]:8080", "/"),
+            (
+                "https://[2001:db8::1]:8443/test/path",
+                "https",
+                "[2001:db8::1]:8443",
+                "/test/path",
+            ),
+            ("http://[fe80::1%25en0]/", "http", "[fe80::1%en0]", "/"),
+            (
+                "http://[fe80::1%25en0]:8080/",
+                "http",
+                "[fe80::1%en0]:8080",
+                "/",
+            ),
+            (
+                "http://[fe80::1%25%65%6e%301-._~]/",
+                "http",
+                "[fe80::1%en01-._~]",
+                "/",
+            ),
+            (
+                "http://[fe80::1%25%65%6e%301-._~]:8080/",
+                "http",
+                "[fe80::1%en01-._~]:8080",
+                "/",
+            ),
+            (
+                "http://rest.rsc.io/foo%2fbar/baz%2Fquux?alt=media",
+                "http",
+                "rest.rsc.io",
+                "/foo/bar/baz/quux",
+            ),
+            ("mysql://a,b,c/bar", "mysql", "a,b,c", "/bar"),
+            (
+                "scheme://!$&'()*+,;=hello!:1/path",
+                "scheme",
+                "!$&'()*+,;=hello!:1",
+                "/path",
+            ),
+            (
+                "http://host/!$&'()*+,;=:@[hello]",
+                "http",
+                "host",
+                "/!$&'()*+,;=:@[hello]",
+            ),
+            (
+                "http://example.com/oid/[order_id]",
+                "http",
+                "example.com",
+                "/oid/[order_id]",
+            ),
+            (
+                "http://192.168.0.2:8080/foo",
+                "http",
+                "192.168.0.2:8080",
+                "/foo",
+            ),
+            ("http://192.168.0.2:/foo", "http", "192.168.0.2:", "/foo"),
+            (
+                "http://[2b01:e34:ef40:7730:8e70:5aff:fefe:edac]:8080/foo",
+                "http",
+                "[2b01:e34:ef40:7730:8e70:5aff:fefe:edac]:8080",
+                "/foo",
+            ),
+            (
+                "http://[2b01:e34:ef40:7730:8e70:5aff:fefe:edac]:/foo",
+                "http",
+                "[2b01:e34:ef40:7730:8e70:5aff:fefe:edac]:",
+                "/foo",
+            ),
+            (
+                "http://hello.世界.com/foo",
+                "http",
+                "hello.世界.com",
+                "/foo",
+            ),
+            (
+                "http://hello.%e4%b8%96%e7%95%8c.com/foo",
+                "http",
+                "hello.世界.com",
+                "/foo",
+            ),
+            (
+                "http://hello.%E4%B8%96%E7%95%8C.com/foo",
+                "http",
+                "hello.世界.com",
+                "/foo",
+            ),
+            ("http://example.com//foo", "http", "example.com", "//foo"),
+            (
+                "myscheme://authority<\"hi\">/foo",
+                "myscheme",
+                "authority<\"hi\">",
+                "/foo",
+            ),
+            (
+                "tcp://[2020::2020:20:2020:2020%25Windows%20Loves%20Spaces]:2020",
+                "tcp",
+                "[2020::2020:20:2020:2020%Windows Loves Spaces]:2020",
+                "",
+            ),
+            (
+                "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn",
+                "magnet",
+                "",
+                "",
+            ),
+            ("mailto:?subject=hi", "mailto", "", ""),
+            (
+                "postgres://host1:1,host2:2,host3:3",
+                "postgres",
+                "host1:1,host2:2,host3:3",
+                "",
+            ),
+            (
+                "postgresql://host1:1,host2:2,host3:3",
+                "postgresql",
+                "host1:1,host2:2,host3:3",
+                "",
+            ),
+            (
+                "mongodb://user:password@host1:1,host2:2,host3:3",
+                "mongodb",
+                "host1:1,host2:2,host3:3",
+                "",
+            ),
+            (
+                "mongodb+srv://user:password@host1:1,host2:2,host3:3",
+                "mongodb+srv",
+                "host1:1,host2:2,host3:3",
+                "",
+            ),
+        ] {
+            let want = Url {
+                scheme: scheme.to_owned(),
+                host: host.to_owned(),
+                path: path.to_owned(),
+            };
+            assert_eq!(parse_url(raw).ok(), Some(want), "{raw}");
+        }
+    }
+
+    /// Go's `TestParseErrors`, go1.27.4 `src/net/url/url_test.go:1780-1826`, and the absolute URLs of
+    /// `parseRequestURLTests` (`:763-781`), which `Parse` reads as `ParseRequestURI` does.
+    #[test]
+    fn urls_are_refused_as_in_gos_own_tables() {
+        for (raw, refused) in [
+            ("http://[::1]", false),
+            ("http://[::1]:80", false),
+            ("http://[::1]:namedport", true),
+            ("http://x:namedport", true),
+            ("http://[::1]/", false),
+            ("http://[::1]a", true),
+            ("http://[::1]%23", true),
+            ("http://[::1%25en0]", false),
+            ("http://[::1]:", false),
+            ("http://x:", false),
+            ("http://[::1]:%38%30", true),
+            ("http://[::1%25%41]", false),
+            ("http://[%10::1]", true),
+            ("http://[::1]/%48", false),
+            ("http://%41:8080/", true),
+            ("mysql://x@y(z:123)/foo", true),
+            ("mysql://x@y(1.2.3.4:123)/foo", true),
+            (" http://foo.com", true),
+            ("ht tp://foo.com", true),
+            ("ahttp://foo.com", false),
+            ("1http://foo.com", true),
+            (
+                "http://[]%20%48%54%54%50%2f%31%2e%31%0a%4d%79%48%65%61%64%65%72%3a%20%31%32%33%0a%0a/",
+                true,
+            ),
+            ("http://a b.com/", true),
+            ("cache_object://foo", true),
+            ("cache_object:foo", true),
+            ("cache_object:foo/bar", true),
+            ("cache_object/:foo/bar", false),
+            ("http://[192.168.0.1]/", true),
+            ("http://[192.168.0.1]:8080/", true),
+            ("http://[::ffff:192.168.0.1]/", false),
+            ("http://[::ffff:192.168.0.1000]/", true),
+            ("http://[::ffff:192.168.0.1]:8080/", false),
+            ("http://[::ffff:c0a8:1]/", false),
+            ("http://[not-an-ip]/", true),
+            ("http://[fe80::1%foo]/", true),
+            ("http://[fe80::1", true),
+            ("http://fe80::1]/", true),
+            ("http://[test.com]/", true),
+            ("http://example.com[::1]", true),
+            ("http://example.com[::1", true),
+            ("http://[::1", true),
+            ("http://.[::1]", true),
+            ("http:// [::1]", true),
+            ("hxxp://mathepqo[.]serveftp(.)com:9059", true),
+            ("https://[1:2:3:4:5:6:7:8]", false),
+            ("https://[2001:db8::a:b:c:d]", false),
+            ("https://[fe80::1%25eth0]", false),
+            ("https://[fe80::abc:def%254]", false),
+            ("https://[2001:db8::1]/path", false),
+            ("https://[fe80::1%25eth0]/path?query=1", false),
+            ("https://[::ffff:192.0.2.1]", false),
+            ("https://[:1] ", true),
+            ("https://[1:2:3:4:5:6:7:8:9]", true),
+            ("https://[1::1::1]", true),
+            ("https://[1:2:3:]", true),
+            ("https://[ffff::127.0.0.4000]", true),
+            ("https://[0:0::test.com]:80", true),
+            ("https://[2001:db8::test.com]", true),
+            ("https://[test.com]", true),
+            ("https://1:2:3:4:5:6:7:8", true),
+            ("https://1:2:3:4:5:6:7:8:80", true),
+            ("https://example.com:80:", true),
+        ] {
+            assert_eq!(parse_url(raw).is_err(), refused, "{raw}");
+        }
+    }
+
+    /// Go's `TestRejectControlCharacters` and `TestInvalidUserPassword`, go1.27.4
+    /// `src/net/url/url_test.go:2126-2152`. Go's last row, a lone byte 0x80, is not a `str`.
+    #[test]
+    fn control_characters_and_bad_userinfo_are_refused_as_go_does() {
+        for raw in [
+            "http://foo.com/?foo\nbar",
+            "http\r://foo.com/",
+            "http://foo\x7f.com/",
+        ] {
+            let refused = parse_url(raw).err().map(|e| e.to_string());
+            assert_eq!(
+                refused.as_deref(),
+                Some("invalid control character in URL"),
+                "{raw:?}"
+            );
+        }
+        let refused = parse_url(concat!("http://user^:passwo^rd", "@foo.com/")).err();
+        assert_eq!(
+            refused.map(|e| e.to_string()).as_deref(),
+            Some("net/url: invalid userinfo")
+        );
     }
 
     #[test]
@@ -819,6 +1178,94 @@ mod tests {
         }
     }
 
+    /// Go's `parseDurationTests` and `parseDurationErrorTests`, go1.27.4 `src/time/time_test.go:945-1043`, in
+    /// nanoseconds. A negative duration reads as `None`. Go's three error rows of bytes that are not UTF-8 are not a
+    /// `str`.
+    #[test]
+    fn durations_are_read_as_in_gos_own_tables() {
+        const NS: i128 = 1;
+        const US: i128 = 1_000;
+        const MS: i128 = 1_000_000;
+        const S: i128 = 1_000_000_000;
+        const M: i128 = 60 * S;
+        const H: i128 = 60 * M;
+        for (text, nanos) in [
+            ("0", 0),
+            ("5s", 5 * S),
+            ("30s", 30 * S),
+            ("1478s", 1478 * S),
+            ("-5s", -5 * S),
+            ("+5s", 5 * S),
+            ("-0", 0),
+            ("+0", 0),
+            ("5.0s", 5 * S),
+            ("5.6s", 5 * S + 600 * MS),
+            ("5.s", 5 * S),
+            (".5s", 500 * MS),
+            ("1.0s", S),
+            ("1.00s", S),
+            ("1.004s", S + 4 * MS),
+            ("1.0040s", S + 4 * MS),
+            ("100.00100s", 100 * S + MS),
+            ("10ns", 10 * NS),
+            ("11us", 11 * US),
+            ("12\u{b5}s", 12 * US),
+            ("12\u{3bc}s", 12 * US),
+            ("13ms", 13 * MS),
+            ("14s", 14 * S),
+            ("15m", 15 * M),
+            ("16h", 16 * H),
+            ("3h30m", 3 * H + 30 * M),
+            ("10.5s4m", 4 * M + 10 * S + 500 * MS),
+            ("-2m3.4s", -(2 * M + 3 * S + 400 * MS)),
+            (
+                "1h2m3s4ms5us6ns",
+                H + 2 * M + 3 * S + 4 * MS + 5 * US + 6 * NS,
+            ),
+            ("39h9m14.425s", 39 * H + 9 * M + 14 * S + 425 * MS),
+            ("52763797000ns", 52_763_797_000 * NS),
+            ("0.3333333333333333333h", 20 * M),
+            ("9007199254740993ns", (1 << 53) + 1),
+            ("9223372036854775807ns", (1 << 63) - 1),
+            ("9223372036854775.807us", (1 << 63) - 1),
+            ("9223372036s854ms775us807ns", (1 << 63) - 1),
+            ("-9223372036854775808ns", -(1 << 63)),
+            ("-9223372036854775.808us", -(1 << 63)),
+            ("-9223372036s854ms775us808ns", -(1 << 63)),
+            ("-2562047h47m16.854775808s", -(1 << 63)),
+            ("0.100000000000000000000h", 6 * M),
+            (
+                "0.830103483285477580700h",
+                49 * M + 48 * S + 372_539_827 * NS,
+            ),
+        ] {
+            let want = u64::try_from(nanos).ok().map(Duration::from_nanos);
+            assert_eq!(parse_duration(text).ok(), Some(want), "{text}");
+        }
+        for bad in [
+            "",
+            "3",
+            "-",
+            "s",
+            ".",
+            "-.",
+            ".s",
+            "+.s",
+            "1d",
+            "\u{fffd}",
+            "\u{fffd} hello \u{fffd} world",
+            "9223372036854775810ns",
+            "9223372036854775808ns",
+            "-9223372036854775809ns",
+            "9223372036854776us",
+            "3000000h",
+            "9223372036854775.808us",
+            "9223372036854ms775us808ns",
+        ] {
+            assert!(parse_duration(bad).is_err(), "{bad:?} is accepted");
+        }
+    }
+
     #[test]
     fn host_and_port_split_at_the_last_colon_outside_brackets() {
         assert_eq!(split_host_port("a.io:5000"), Some(("a.io", "5000")));
@@ -866,6 +1313,77 @@ mod tests {
         }
         for bad in ["[", "a[b", r"a\", "[a-]"] {
             assert!(matches(bad, "a").is_err(), "{bad:?} is accepted");
+        }
+    }
+
+    /// Go's `matchTests`, go1.27.4 `src/path/filepath/match_test.go:24-81`; `None` for `ErrBadPattern`. The last rows
+    /// are not Go's: no row of Go's has a `*` or a U+FFFD inside brackets.
+    #[test]
+    fn patterns_match_as_in_gos_own_table() {
+        for (pattern, name, matched) in [
+            ("abc", "abc", Some(true)),
+            ("*", "abc", Some(true)),
+            ("*c", "abc", Some(true)),
+            ("a*", "a", Some(true)),
+            ("a*", "abc", Some(true)),
+            ("a*", "ab/c", Some(false)),
+            ("a*/b", "abc/b", Some(true)),
+            ("a*/b", "a/c/b", Some(false)),
+            ("a*b*c*d*e*/f", "axbxcxdxe/f", Some(true)),
+            ("a*b*c*d*e*/f", "axbxcxdxexxx/f", Some(true)),
+            ("a*b*c*d*e*/f", "axbxcxdxe/xxx/f", Some(false)),
+            ("a*b*c*d*e*/f", "axbxcxdxexxx/fff", Some(false)),
+            ("a*b?c*x", "abxbbxdbxebxczzx", Some(true)),
+            ("a*b?c*x", "abxbbxdbxebxczzy", Some(false)),
+            ("ab[c]", "abc", Some(true)),
+            ("ab[b-d]", "abc", Some(true)),
+            ("ab[e-g]", "abc", Some(false)),
+            ("ab[^c]", "abc", Some(false)),
+            ("ab[^b-d]", "abc", Some(false)),
+            ("ab[^e-g]", "abc", Some(true)),
+            (r"a\*b", "a*b", Some(true)),
+            (r"a\*b", "ab", Some(false)),
+            ("a?b", "a☺b", Some(true)),
+            ("a[^a]b", "a☺b", Some(true)),
+            ("a???b", "a☺b", Some(false)),
+            ("a[^a][^a][^a]b", "a☺b", Some(false)),
+            ("[a-ζ]*", "α", Some(true)),
+            ("*[a-ζ]", "A", Some(false)),
+            ("a?b", "a/b", Some(false)),
+            ("a*b", "a/b", Some(false)),
+            (r"[\]a]", "]", Some(true)),
+            (r"[\-]", "-", Some(true)),
+            (r"[x\-]", "x", Some(true)),
+            (r"[x\-]", "-", Some(true)),
+            (r"[x\-]", "z", Some(false)),
+            (r"[\-x]", "x", Some(true)),
+            (r"[\-x]", "-", Some(true)),
+            (r"[\-x]", "a", Some(false)),
+            ("[]a]", "]", None),
+            ("[-]", "-", None),
+            ("[x-]", "x", None),
+            ("[x-]", "-", None),
+            ("[x-]", "z", None),
+            ("[-x]", "x", None),
+            ("[-x]", "-", None),
+            ("[-x]", "a", None),
+            (r"\", "a", None),
+            ("[a-b-c]", "a", None),
+            ("[", "a", None),
+            ("[^", "a", None),
+            ("[^bc", "a", None),
+            ("a[", "a", None),
+            ("a[", "ab", None),
+            ("a[", "x", None),
+            ("a/b[", "x", None),
+            ("*x", "xxx", Some(true)),
+            // A star inside brackets is a character of the range, not the end of the chunk.
+            ("a[*]", "a*", Some(true)),
+            ("a[*]", "ab", Some(false)),
+            // A U+FFFD written in the pattern is a character, not a byte that is no UTF-8.
+            ("[\u{fffd}]", "\u{fffd}", Some(true)),
+        ] {
+            assert_eq!(matches(pattern, name).ok(), matched, "{pattern} {name}");
         }
     }
 
