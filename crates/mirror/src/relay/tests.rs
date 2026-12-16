@@ -1375,16 +1375,23 @@ async fn a_name_with_no_registry_is_an_error_and_a_blocked_registry_a_fall_throu
     ));
 }
 
-/// A list of images that the runtime has, by the digests they were pulled by.
-struct Listed(Vec<Digest>);
+/// A list of images that the runtime has, each by its id, its config's digest, and the digest of the manifest it was
+/// pulled by, as on a node.
+struct Listed(Vec<(Digest, Digest)>);
+
+impl Listed {
+    fn of(image: &Image) -> Self {
+        Self(vec![(sha(&image.config), image.manifest_digest.clone())])
+    }
+}
 
 impl Images for Listed {
     fn follow(self: Arc<Self>, updates: mpsc::Sender<Update>) -> BoxFuture<'static, ()> {
         let images = self
             .0
             .iter()
-            .map(|digest| RuntimeImage {
-                id: digest.clone(),
+            .map(|(id, digest)| RuntimeImage {
+                id: id.clone(),
                 repo_digests: vec![RepoDigest {
                     repository: "app/web".to_owned(),
                     digest: digest.clone(),
@@ -1400,11 +1407,56 @@ impl Images for Listed {
     }
 }
 
+#[test]
+fn the_known_digests_are_forgotten_at_once_when_a_new_one_would_pass_the_cap() {
+    let known = Known::new();
+    let digest = |i: usize| Digest::parse(&format!("sha256:{i:064x}")).unwrap();
+    for i in 0..KNOWN_LIMIT {
+        known.insert(&digest(i), None, "app/web");
+    }
+    let len = || known.names.lock().unwrap().len();
+    assert_eq!(len(), KNOWN_LIMIT);
+    // A digest known already, under another name, takes no room.
+    known.insert(&digest(0), Some(7), "app/db");
+    assert_eq!(len(), KNOWN_LIMIT);
+    assert!(known.has(&digest(0), "app/db"));
+    known.insert(&digest(KNOWN_LIMIT), None, "app/web");
+    assert_eq!(len(), 1);
+    assert!(!known.has(&digest(0), "app/web"));
+    assert!(known.has(&digest(KNOWN_LIMIT), "app/web"));
+}
+
+#[tokio::test]
+async fn a_listed_image_protects_its_config_and_every_layer_below_its_manifest() {
+    let node = Node::new().await;
+    let image = Image::new(&node.registry, &[3000, 3000]);
+    let relay = node.relay_with(1 << 30, Listed::of(&image));
+    read(
+        relay
+            .pull(pull(
+                Kind::Manifest,
+                &by(&image.manifest_digest),
+                false,
+                None,
+            ))
+            .await,
+    )
+    .await
+    .unwrap();
+    relay.listed().read().await;
+    let want: HashSet<Digest> = std::iter::once(&image.config)
+        .chain(&image.layers)
+        .map(|blob| sha(blob))
+        .chain([image.manifest_digest.clone()])
+        .collect();
+    assert_eq!(relay.protected().await, want);
+}
+
 #[tokio::test]
 async fn above_the_bound_the_blobs_of_unlisted_images_go_before_those_of_listed_ones() {
     let node = Node::new().await;
     let kept = Image::new(&node.registry, &[3000]);
-    let relay = node.relay_with(1 << 30, Listed(vec![kept.manifest_digest.clone()]));
+    let relay = node.relay_with(1 << 30, Listed::of(&kept));
     for image in [&kept] {
         read(
             relay
@@ -1502,7 +1554,7 @@ async fn above_the_bound_the_blobs_of_unlisted_images_go_before_those_of_listed_
 async fn the_blobs_of_listed_images_go_least_recently_served_first() {
     let node = Node::new().await;
     let image = Image::new(&node.registry, &[3000, 3000]);
-    let relay = node.relay_with(1 << 30, Listed(vec![image.manifest_digest.clone()]));
+    let relay = node.relay_with(1 << 30, Listed::of(&image));
     read(
         relay
             .pull(pull(
