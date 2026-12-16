@@ -273,10 +273,9 @@ impl Client {
         };
         let uri =
             with_query(&realm, ours).ok_or_else(|| failed("the realm is no URL".to_owned()))?;
-        let realm_endpoint = Endpoint {
-            tls: endpoint.tls.clone(),
-            ..Endpoint::new(scheme == "https", realm_authority.to_string())
-        };
+        // The realm is reached through `client`, the connector of the endpoint's TLS (`hosts.toml` CA, client
+        // certificate, `skip_verify`), as containerd asks it.
+        let realm_endpoint = Endpoint::new(scheme == "https", realm_authority.to_string());
         let response = follow_uri(
             client,
             &realm_endpoint,
@@ -570,6 +569,20 @@ mod tests {
         );
         assert!(resolve(&base, "relative/path").is_none());
         assert!(resolve(&base, "http://[bad").is_none());
+        // A bare authority has no scheme, and no path either.
+        assert!(resolve(&base, "cdn.example").is_none());
+    }
+
+    #[test]
+    fn an_error_is_rendered_with_every_source_it_has() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("a")]
+        struct Outer(#[source] Inner);
+        #[derive(Debug, thiserror::Error)]
+        #[error("b")]
+        struct Inner(#[source] std::io::Error);
+        let error = Outer(Inner(std::io::Error::other("c")));
+        assert_eq!(chain(&error), "a: b: c");
     }
 
     #[test]
