@@ -509,6 +509,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_response_one_byte_over_the_maximum_is_refused_before_its_body() {
+        let header = Header {
+            length: U32::new(MAX_MESSAGE + 1),
+            stream: U32::new(1),
+            kind: RESPONSE,
+            flags: 0,
+        };
+        let mut body = Vec::new();
+        let err = read_response(&mut header.as_bytes(), &mut body)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        let err = err
+            .into_inner()
+            .unwrap()
+            .downcast::<RequestError>()
+            .unwrap();
+        assert!(matches!(*err, RequestError::Oversize { length } if length == MAX_MESSAGE + 1));
+        assert_eq!(body.capacity(), 0);
+    }
+
+    #[tokio::test]
     async fn a_request_that_is_not_its_methods_is_refused_with_its_stream() {
         let mut wire = Vec::new();
         let mut buf = Vec::new();
