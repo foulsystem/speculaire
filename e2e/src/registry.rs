@@ -18,7 +18,7 @@ pub const TOKEN_SERVER_IMAGE: &str = "docker.io/cesanta/docker_auth:1.14.0@sha25
 /// The image that copies images between registries.
 pub const COPY_IMAGE: &str = "docker.io/regclient/regctl:v0.12.0-alpine@sha256:9e642a78893563b4c1d067b7bd2b633a49159811558028ac96218519eb211a24";
 /// The image that has `htpasswd`.
-pub const HTPASSWD_IMAGE: &str = "docker.io/library/httpd:2.4.72-alpine@sha256:d56f7c9ec6781bb0b96170115dab2dc88bebfa6e24122594622af19877fc3175";
+pub const HTPASSWD_IMAGE: &str = "docker.io/library/httpd:2.4.72-alpine@sha256:5f1037c652aeef1cba075073b478cccb3427c3926acf939f838f3eba33425b34";
 /// The image the proxy runs in.
 pub const PROXY_IMAGE: &str = "docker.io/library/python:3.15-alpine@sha256:ea999940db7b53a00bca06859e4f9e029f432f6c9a30a5138ef3a6e74925d568";
 /// An image of about 25 MB in seven layers, for the pulls that need bytes.
