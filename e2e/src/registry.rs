@@ -20,7 +20,7 @@ pub const COPY_IMAGE: &str = "docker.io/regclient/regctl:v0.12.0-alpine@sha256:9
 /// The image that has `htpasswd`.
 pub const HTPASSWD_IMAGE: &str = "docker.io/library/httpd:2.4.72-alpine@sha256:5f1037c652aeef1cba075073b478cccb3427c3926acf939f838f3eba33425b34";
 /// The image the proxy runs in.
-pub const PROXY_IMAGE: &str = "docker.io/library/python:3.15-alpine@sha256:93eab76ffab2e66f6de1d23462282416ab6f0d99938f18d5f2d2ba4fc3845b23";
+pub const PROXY_IMAGE: &str = "docker.io/library/python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b";
 /// An image of about 25 MB in seven layers, for the pulls that need bytes.
 pub const LARGE_IMAGE: &str = "docker.io/library/nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8";
 /// The registry that serves the referrers API (D112).
