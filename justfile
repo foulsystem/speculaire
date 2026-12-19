@@ -1055,10 +1055,11 @@ fuzz-cmin target:
 shuttle:
     RUSTFLAGS='--cfg shuttle' CARGO_TARGET_DIR=target/shuttle cargo test -p speculaire-reflect -p speculaire-nri --lib --locked schedules
 
-# Kani's proofs (D163): the NRI multiplexer's frame decoder, over every 8-byte header. Needs `cargo install --locked
-# kani-verifier@0.68.0` then `cargo kani setup`, whose bundle is Linux's only: the `kani` job of `deep.yml` runs it.
+# Kani's proofs (D163, D312) of every package with one: the NRI multiplexer's and ttrpc's headers, the reflector's frame
+# length. Needs `cargo install --locked kani-verifier@0.68.0` then `cargo kani setup`, whose bundle is Linux's only: the
+# `kani` job of `deep.yml` runs it.
 kani:
-    cargo kani -p speculaire-nri
+    cargo kani -p speculaire-nri -p speculaire-reflect
 
 # Replay every target's seeds, their truncations and bit flips on stable (part of `just check`).
 fuzz-smoke: fuzz-seeds

@@ -107,13 +107,7 @@ impl<M: Message + Default> Reader<M> {
                     }
                     *filled += read;
                     if *filled == bytes.len() {
-                        let size = usize::try_from(length.get()).unwrap_or(usize::MAX);
-                        if size > self.limit {
-                            return Err(FrameError::Size {
-                                size,
-                                limit: self.limit,
-                            });
-                        }
+                        let size = message_size(*length, self.limit)?;
                         // Exact: the buffer stays the largest frame's size, not the next power of two.
                         self.buffer
                             .reserve_exact(size.saturating_sub(self.buffer.len()));
@@ -141,6 +135,15 @@ impl<M: Message + Default> Reader<M> {
             }
         }
     }
+}
+
+/// The size of the message a frame's `length` announces, refused over `limit` before anything is allocated for it.
+fn message_size(length: U32, limit: usize) -> Result<usize, FrameError> {
+    let size = usize::try_from(length.get()).unwrap_or(usize::MAX);
+    if size > limit {
+        return Err(FrameError::Size { size, limit });
+    }
+    Ok(size)
 }
 
 /// Writes `message` as one frame and flushes it, unless it is over `limit` bytes.
@@ -312,5 +315,33 @@ mod tests {
     fn a_body_that_does_not_decode_is_an_error() {
         let (_, end) = read(&[0, 0, 0, 1, 0xff], LIMIT);
         assert!(matches!(end, Err(FrameError::Decode(_))), "{end:?}");
+    }
+}
+
+/// Kani's proof of the length's decoder (D105, D163): `just kani`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// For every 4 bytes and every limit, the length reads them big-endian, and a size it yields is within the limit.
+    #[kani::proof]
+    fn every_length_decodes_within_the_limit() {
+        let bytes: [u8; 4] = kani::any();
+        let limit: usize = kani::any();
+        let claimed = usize::try_from(u32::from_be_bytes(bytes)).expect("a u32 fits in usize");
+        match message_size(U32::from_bytes(bytes), limit) {
+            Ok(size) => {
+                assert!(size <= limit);
+                assert_eq!(size, claimed);
+            }
+            Err(FrameError::Size {
+                size,
+                limit: refused,
+            }) => {
+                assert!(size > limit);
+                assert_eq!((size, refused), (claimed, limit));
+            }
+            Err(_) => unreachable!("a length fails only as Size"),
+        }
     }
 }

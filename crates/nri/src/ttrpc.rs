@@ -52,6 +52,17 @@ struct Header {
 /// A header's length.
 const HEADER: usize = size_of::<Header>();
 
+impl Header {
+    /// The message's length, refused over [`MAX_MESSAGE`] before anything is allocated for it.
+    fn length(self) -> Result<usize, RequestError> {
+        let length = self.length.get();
+        if length > MAX_MESSAGE {
+            return Err(RequestError::Oversize { length });
+        }
+        Ok(usize::try_from(length).expect("a length of at most MAX_MESSAGE fits in usize"))
+    }
+}
+
 /// The kinds of message a unary call uses; ttrpc's streams add a third, which this crate skips.
 const REQUEST: u8 = 1;
 const RESPONSE: u8 = 2;
@@ -167,12 +178,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             let wanted = match Header::read_from_prefix(read) {
                 Err(_) => HEADER,
                 Ok((header, _)) => {
-                    let length = header.length.get();
-                    let oversize = RequestError::Oversize { length };
-                    if length > MAX_MESSAGE {
-                        return Err(oversize);
-                    }
-                    let end = HEADER + usize::try_from(length).map_err(|_| oversize)?;
+                    let end = HEADER + header.length()?;
                     if self.filled == end {
                         self.whole = true;
                         if header.kind == REQUEST {
@@ -233,15 +239,9 @@ async fn read_message<R: AsyncRead + Unpin>(
 ) -> Result<Header, RequestError> {
     let mut header = Header::default();
     reader.read_exact(header.as_mut_bytes()).await?;
-    let length = header.length.get();
-    if length > MAX_MESSAGE {
-        return Err(RequestError::Oversize { length });
-    }
+    let length = header.length()?;
     body.clear();
-    body.resize(
-        usize::try_from(length).expect("a length of at most MAX_MESSAGE fits in usize"),
-        0,
-    );
+    body.resize(length, 0);
     reader.read_exact(body).await?;
     Ok(header)
 }
@@ -650,5 +650,33 @@ mod tests {
     /// A connection that reads `incoming` and swallows what is written.
     fn tokio_test_io(incoming: Vec<u8>) -> impl AsyncRead + AsyncWrite + Unpin {
         tokio::io::join(io::Cursor::new(incoming), tokio::io::sink())
+    }
+}
+
+/// Kani's proof of the header's decoder (D163): `just kani`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// For every 10 bytes, the header reads its numbers big-endian, and a length it yields is at most [`MAX_MESSAGE`].
+    #[kani::proof]
+    fn every_header_decodes_within_the_maximum() {
+        let bytes: [u8; HEADER] = kani::any();
+        let header: Header = zerocopy::transmute!(bytes);
+        let [l0, l1, l2, l3, s0, s1, s2, s3, kind, flags] = bytes;
+        assert_eq!(header.stream.get(), u32::from_be_bytes([s0, s1, s2, s3]));
+        assert_eq!((header.kind, header.flags), (kind, flags));
+        let claimed = u32::from_be_bytes([l0, l1, l2, l3]);
+        match header.length() {
+            Ok(length) => {
+                assert!(claimed <= MAX_MESSAGE);
+                assert_eq!(u32::try_from(length), Ok(claimed));
+            }
+            Err(RequestError::Oversize { length }) => {
+                assert!(length > MAX_MESSAGE);
+                assert_eq!(length, claimed);
+            }
+            Err(_) => unreachable!("a header's length fails only as Oversize"),
+        }
     }
 }
