@@ -38,7 +38,7 @@ jobs:
       # protoc: `just e2e-up` and the bench's `histogram` build the e2e crate, whose fixtures' runtime client compiles
       # its .proto at build time (D141).
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.0"
+      PROTOC_VERSION: "37.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

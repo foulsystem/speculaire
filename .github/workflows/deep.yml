@@ -41,7 +41,7 @@ jobs:
       CARGO_CAREFUL_VERSION: "0.4.10"
       # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.0"
+      PROTOC_VERSION: "37.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,7 +67,7 @@ jobs:
     env:
       # protoc: the reflector's .proto and the protobuf exposition of `/metrics` compile at build time (D34, D97).
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.0"
+      PROTOC_VERSION: "37.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,7 +97,7 @@ jobs:
       KANI_VERSION: "0.68.0"
       # protoc: crates/nri compiles NRI's and ttrpc's .proto at build time (D166).
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.0"
+      PROTOC_VERSION: "37.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

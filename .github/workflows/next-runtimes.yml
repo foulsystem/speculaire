@@ -33,7 +33,7 @@ jobs:
       contents: read
     env:
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.0"
+      PROTOC_VERSION: "37.1"
       RUNTIME: ${{ matrix.runtime }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
