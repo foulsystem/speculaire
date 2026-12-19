@@ -1477,3 +1477,17 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - D203 rejected rustix as having no such call; it has one since v0.36.0 (commit 51040e35): at v1.1.6, `src/thread/prctl.rs:670-681`, beside `transparent_huge_pages_are_disabled` at `:666`. rustix is already a direct dependency (D121, D188, D204, D233), so the call costs no crate.
   - `nix` 0.32 and its build dependency `cfg_aliases` leave `Cargo.lock`, and with them D203's exemption (D71).
 - **Revisit when:** rustix drops the call, or the agent no longer needs `prctl`.
+
+
+## D312: Kani proves ttrpc's header and the reflector's frame length too (amends D163)
+
+- **Decision:**
+  - `just kani` runs `cargo kani -p speculaire-nri -p speculaire-reflect`: every package with a proof. The `kani` job of `deep.yml` runs it, Kani 0.68.0, Linux only.
+  - **ttrpc (D166):** `Header::length` in `crates/nri/src/ttrpc.rs` is the one check of a message's length against `MAX_MESSAGE` (4 MiB), shared by `Reader::next` and `read_message`, which each had their own. Its proof: for every 10-byte header, the length and stream read big-endian, the kind and flags as they are, and a length it yields is at most `MAX_MESSAGE`; one over is `Oversize` with the length claimed.
+  - **Reflector (D105):** `message_size` in `crates/reflect/src/frame.rs` turns a frame's 4-byte length into the message's size, refused over the reader's limit. Its proof: for every 4 bytes and every limit, the size is the bytes big-endian, and a size it yields is within the limit; one over is `Size` with both.
+  - Each proof is `#[cfg(kani)]`, beside its function, and needs no annotation in the code it proves.
+- **Because:** these are the other two decoders that read a length from outside data and allocate for it; Kani proves each over every input in under half a second, where the fuzz targets only sample.
+- **Measured (2026-12-19, aarch64 Linux container on an M-series Mac, Kani 0.68.0):**
+  - Verification time: NRI frame 0.09 s (88 checks), ttrpc header 0.42 s (378 checks), reflector length 0.38 s (292 checks). `just kani` from a cold target directory, the build included: 16.3 s.
+  - The check moved by one fails each proof: ttrpc's `> MAX_MESSAGE + 1` on `claimed <= MAX_MESSAGE`, its `>= MAX_MESSAGE` on `length > MAX_MESSAGE`; the reflector's `> limit + 1` on `size <= limit` (and the overflow of `limit + 1`), its `>= limit` on `size > limit`.
+- **Revisit when:** a new decoder reads a length from outside data: it gets a proof, and its package joins `just kani`.

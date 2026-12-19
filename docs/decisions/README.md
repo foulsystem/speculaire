@@ -170,7 +170,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D160 [build](build.md): `main` runs CI on its newest commit only; one run goes on and a newer push replaces the waiting one (amends D113)
 - D161 [agent](agent.md): a listener on `[::]` clears `IPV6_V6ONLY` to take IPv4 too, and is `0.0.0.0` on a kernel without IPv6 (amends D45)
 - D162 [build](build.md): `nri-runtime` is a JSON-lines session on `pkg/adaptation`, reflecting into its unexported plugins, with NRI's `pkg/stub` as a plugin and a raw mode that writes an oversized frame and stalls ConnID 2 (amends D29, D70)
-- D163 [gate](gate.md): the NRI multiplexer is `speculaire-nri`'s `Mux`, closes the trunk on an oversize frame or a full queue as NRI v0.12.5 does, and is checked by Kani, Shuttle and `nri_mux` (amends D9)
+- D163 [gate](gate.md): the NRI multiplexer is `speculaire-nri`'s `Mux`, closes the trunk on an oversize frame or a full queue as NRI v0.12.5 does, and is checked by Kani, Shuttle and `nri_mux` (amends D9; amended by D312)
 - D164 [build](build.md): the `runnable` fixture is busybox for amd64 and arm64, signed keyless, recordable alone by `fixtures.yml -f cases=runnable`; the newest recording's trusted root and TUF snapshot are pinned; the fixtures stay under 6 MB (amends D112, D139, D141)
 - D165 [verification](verification.md): `cache.bin` is a versioned, sized, SHA-256-checksummed binary of sorted entries read in place; `load` names why it refuses a file, and a verdict saved under other policies or another trust root loads under the current ones, stale from load unless it already was (amends D31)
 - D166 [gate](gate.md): `speculaire-nri` serves NRI's plugin protocol on its own ttrpc unary subset, answers CreateContainer concurrently up to 256 in flight through a `Handler`, and infers the NRI version as NRI does (amends D9; amended by D189, D198)
@@ -308,3 +308,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D309 [distribution](distribution.md): a redirect gets the `Authorization` and the endpoint's headers only on the endpoint's `host:port`, and over HTTPS when the endpoint speaks it; a realm in clear of an HTTPS endpoint is asked anonymously (amends D88)
 - D310 [distribution](distribution.md): D298's `HEAD` starts once the reflectors name peers to ask, beside the request to them, and the runtime gets nothing until it answers; `mirror.check_access = false`, live, serves every manifest unchecked, logged at `info` (amends D298)
 - D311 [build](build.md): rustix, not nix, sets D203's `PR_SET_THP_DISABLE`; nix 0.32 leaves the tree (amends D203)
+- D312 [build](build.md): Kani also proves ttrpc's header and the reflector's frame length, each refused over its limit before allocating; `just kani` runs every package with a proof (amends D163)

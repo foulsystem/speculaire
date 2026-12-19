@@ -4,8 +4,9 @@ name: deep
 # The slow checks of each pull request, informational and outside `required` as `mutants.yml` is (D48): `careful` runs
 # the tests on a checked standard library under AddressSanitizer (`just careful address`, D76); `shuttle` runs the
 # reflector's index and the NRI multiplexer's queues under Shuttle's random schedules (`just shuttle`, D97, D163); `kani`
-# proves the NRI multiplexer's frame decoder (`just kani`, D163); `valgrind` runs the reflector under a short load in
-# Valgrind's memcheck and DHAT, then a peer pull in DHAT (`just valgrind`, D104, D116).
+# proves the frame decoders of the NRI multiplexer, ttrpc and the reflector (`just kani`, D163, D312); `valgrind` runs
+# the reflector under a short load in Valgrind's memcheck and DHAT, then a peer pull in DHAT (`just valgrind`, D104,
+# D116).
 on:
   pull_request:
     # Only what can change what the tests do.
@@ -95,7 +96,7 @@ jobs:
       # Its bundle pins its own nightly, which `cargo kani setup` installs.
       # renovate: datasource=crate depName=kani-verifier
       KANI_VERSION: "0.68.0"
-      # protoc: crates/nri compiles NRI's and ttrpc's .proto at build time (D166).
+      # protoc: crates/nri compiles NRI's and ttrpc's .proto at build time (D166), crates/reflect its own (D105).
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
       PROTOC_VERSION: "37.1"
     steps:

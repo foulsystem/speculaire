@@ -169,7 +169,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
   - `fuzz runtime_version` (60 s budget, 20 s run): 135953 runs, no finding; `containerd_config`, now also through `load_plugins`: 91091 runs in 60 s, no finding.
 - **Revisit when:** containerd 2.3 reaches end of life (then drop the config-file path of the image settings), or CRI-O reports its version in another form.
 
-## D163: The NRI multiplexer is `speculaire-nri`'s `Mux`, which closes the trunk as NRI v0.12.5 does (amends D9)
+## D163: The NRI multiplexer is `speculaire-nri`'s `Mux`, which closes the trunk as NRI v0.12.5 does (amends D9; amended by D312)
 
 - **Decision:**
   - **Crate:** `crates/nri` (`speculaire-nri`) speaks NRI's protocol and knows no runtime. `Mux::new(reader, writer)` returns the multiplexer and its `Connections`: `plugin_service` (ConnID 1) and `runtime_service` (ConnID 2), each `AsyncRead + AsyncWrite` for ttrpc. `Mux::run` carries frames until the trunk ends and returns why (`MuxError`); the caller spawns it, the crate spawns nothing.
