@@ -899,7 +899,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a suite that needs a new action on the agent adds a helper. A systemd-only suite that stops the agent scrapes by hand.
 - **Revisit when:** the systemd-only suites get pod twins, or a suite needs a journal field that the JSON lines lack.
 
-## D203: speculaire runs without transparent huge pages (amends D46; amended by D217)
+## D203: speculaire runs without transparent huge pages (amends D46; amended by D217, D311)
 
 - **Decision:** first thing in `main`, on Linux, `speculaire` sets `PR_SET_THP_DISABLE` (`nix`), the process's flag, unless its environment names `MIMALLOC_ALLOW_THP`, in upper or lower case, as mimalloc reads it: then mimalloc's own handling stands (`0` sets the same flag before `main`, any other value keeps the pages). dedens D154 does the same.
 - **Because:**
@@ -1468,3 +1468,12 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** 75 KB, 0.3 % of the static musl aarch64 binary (23.16 MB to 23.24 MB).
 - **Measured:** the agent on the fake runtime with `trace.endpoint = "http://127.0.0.1:1"`, after one mirror request, logs `{"level":"ERROR","fields":{"name":"BatchSpanProcessor.ExportError","error":"Operation failed: TonicTracesClient export failed with gRPC code: Unavailable: transport error: tcp connect error: tcp connect error: Connection refused (os error 111)"},"target":"opentelemetry_sdk"}`; without the feature it logs no line.
 - **Revisit when:** a user needs the dropped spans counted in a metric, which the SDK keeps private.
+
+
+## D311: rustix sets `PR_SET_THP_DISABLE`; nix leaves the direct dependencies (amends D203)
+
+- **Decision:** `huge_pages_off` calls `rustix::thread::disable_transparent_huge_pages(true)` (rustix's `thread` feature) in place of `nix::sys::prctl::set_thp_disable`. Its result is still ignored, and the `MIMALLOC_ALLOW_THP` check is unchanged. nix 0.32 leaves the workspace; nix 0.26 stays, through pprof.
+- **Because:**
+  - D203 rejected rustix as having no such call; it has one since v0.36.0 (commit 51040e35): at v1.1.6, `src/thread/prctl.rs:670-681`, beside `transparent_huge_pages_are_disabled` at `:666`. rustix is already a direct dependency (D121, D188, D204, D233), so the call costs no crate.
+  - `nix` 0.32 and its build dependency `cfg_aliases` leave `Cargo.lock`, and with them D203's exemption (D71).
+- **Revisit when:** rustix drops the call, or the agent no longer needs `prctl`.

@@ -32,9 +32,9 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc.workspace = true
 
-# D203: transparent huge pages off, `src/main.rs`.
+# D203, D311: transparent huge pages off, `src/main.rs`.
 [target.'cfg(target_os = "linux")'.dependencies]
-nix.workspace = true
+rustix.workspace = true
 
 [lints]
 workspace = true
