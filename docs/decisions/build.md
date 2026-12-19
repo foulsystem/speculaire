@@ -1491,3 +1491,20 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Verification time: NRI frame 0.09 s (88 checks), ttrpc header 0.42 s (378 checks), reflector length 0.38 s (292 checks). `just kani` from a cold target directory, the build included: 16.3 s.
   - The check moved by one fails each proof: ttrpc's `> MAX_MESSAGE + 1` on `claimed <= MAX_MESSAGE`, its `>= MAX_MESSAGE` on `length > MAX_MESSAGE`; the reflector's `> limit + 1` on `size <= limit` (and the overflow of `limit + 1`), its `>= limit` on `size > limit`.
 - **Revisit when:** a new decoder reads a length from outside data: it gets a proof, and its package joins `just kani`.
+
+
+## D313: No crossbeam, rayon, deductive verifier or SIMD crate of our own
+
+- **Decision:** evaluated on 2026-12-19 and rejected: crossbeam, rayon, the deductive verifiers Prusti, Creusot, Aeneas with Charon and google/anneal, and fearless_simd as a direct dependency.
+- **Because:**
+  - **crossbeam:** the agent and the reflector are tokio; crossbeam's channels block a thread. The one shared lock that could be hot is the reflector's index `Mutex` (D2), and the profiles show connection buffers (D33's Revisit, about 50 KiB per agent), not the lock.
+  - **rayon:** we have no CPU-bound batch. Hashing streams per blob, and eviction already runs in `spawn_blocking`. A second pool competes with tokio and the kubelet, and adds memory against D217.
+  - **Prusti, Creusot, Aeneas with Charon, anneal:**
+    - Each needs its own nightly: Prusti `nightly-2026-08-15` with Viper and Java; Creusot v0.16 `nightly-2026-12-06` with Why3 and SMT solvers, and `creusot-std` in the shipped crates; Charon `nightly-2026-11-25` and proofs written by hand in Lean; anneal is Lean, its README says "alpha … not yet a trustworthy oracle", and it targets `unsafe` code, which we deny.
+    - None handles our async code, `regex-automata`, sigstore or aws-lc. Kani (D163, D312) already proves small pure functions without specifications in the source.
+  - **fearless_simd:** already in the tree through roaring 0.12, which dispatches its array-store set operations at runtime with it. We own no data-parallel loop: SHA-256 and TLS are aws-lc's assembly, UTF-8 checks simdutf8's, byte search memchr's.
+- **Revisit when:**
+  - **crossbeam:** `just profile load` shows the reflector's index lock.
+  - **rayon:** a batch shows in a profile.
+  - **verifiers:** one verifies async Rust on stable, or a pure function too large for Kani's bound needs a proof.
+  - **fearless_simd:** a loop of ours shows in a profile.

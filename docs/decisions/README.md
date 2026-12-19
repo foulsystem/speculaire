@@ -309,3 +309,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D310 [distribution](distribution.md): D298's `HEAD` starts once the reflectors name peers to ask, beside the request to them, and the runtime gets nothing until it answers; `mirror.check_access = false`, live, serves every manifest unchecked, logged at `info` (amends D298)
 - D311 [build](build.md): rustix, not nix, sets D203's `PR_SET_THP_DISABLE`; nix 0.32 leaves the tree (amends D203)
 - D312 [build](build.md): Kani also proves ttrpc's header and the reflector's frame length, each refused over its limit before allocating; `just kani` runs every package with a proof (amends D163)
+- D313 [build](build.md): crossbeam, rayon, Prusti, Creusot, Aeneas with Charon, anneal and a direct fearless_simd evaluated on 2026-12-19 and rejected
