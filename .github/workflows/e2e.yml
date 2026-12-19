@@ -52,7 +52,7 @@ jobs:
       # protoc: the suites read the recorded fixtures through speculaire-artifacts, whose runtime client compiles its
       # .proto at build time (D141).
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.0"
+      PROTOC_VERSION: "37.1"
       SPECULAIRE_E2E_INSTALL: ${{ inputs.install }}
       SPECULAIRE_E2E_SKIP: ${{ inputs.skip }}
     steps:
