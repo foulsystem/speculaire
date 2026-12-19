@@ -151,14 +151,14 @@ fn main() -> ExitCode {
     }
 }
 
-/// D203: no transparent huge pages under the heap, unless `MIMALLOC_ALLOW_THP` is set, in any case, as mimalloc reads
+/// D203, D311: no transparent huge pages under the heap, unless `MIMALLOC_ALLOW_THP` is set, in any case, as mimalloc reads
 /// it: then mimalloc, which read it before `main`, does as it says. `PR_SET_THP_DISABLE` is the process's, and holds for
 /// the later faults of what was mapped before it; a kernel without it (before 3.15) keeps them.
 #[cfg(target_os = "linux")]
 fn huge_pages_off() {
     let set = std::env::vars_os().any(|(name, _)| name.eq_ignore_ascii_case("MIMALLOC_ALLOW_THP"));
     if !set {
-        let _ = nix::sys::prctl::set_thp_disable(true);
+        let _ = rustix::thread::disable_transparent_huge_pages(true);
     }
 }
 

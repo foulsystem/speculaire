@@ -93,13 +93,14 @@ regex-automata = { version = "0.4.18", default-features = false, features = [
 ] }
 regex-syntax = "0.8.11"
 # D121: inotify on CRI-O's image directory; D188: statvfs of the image filesystem; D204: the open-file limit; D233: the host
-# name. Already in the tree through tempfile.
+# name; D311: `PR_SET_THP_DISABLE`. Already in the tree through tempfile.
 rustix = { version = "1.1.6", default-features = false, features = [
   "event",
   "fs",
   "process",
   "std",
   "system",
+  "thread",
 ] }
 # D37: every credential and header value is a `SecretString`: it never prints, in `Debug` or in a log.
 secrecy = { version = "0.10.3", features = ["serde"] }
@@ -197,9 +198,6 @@ hashbrown = { version = "0.17.1", default-features = false }
 shuttle = "0.9.10"
 # D46, D217: the global allocator of the musl binaries, plain: no `secure` feature.
 mimalloc = "0.1.52"
-# D203: `PR_SET_THP_DISABLE`, the heap without transparent huge pages; rustix has no such call, and `unsafe_code`
-# stays `deny`.
-nix = { version = "0.32.0", default-features = false, features = ["process"] }
 # D107: fixed binary layouts, such as D105's frame length, read and written as typed bytes.
 zerocopy = "0.8.63"
 
