@@ -77,8 +77,9 @@
             "versioning": "regex:^qemu-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
         },
         {
-            "description": "The toolchain pin (the rust-toolchain manager's `rust`) and the build image's tag move together (D57).",
+            "description": "The toolchain pin (the rust-toolchain manager's `rust`) and the build image's tag move together (D57), and a person merges them. A new digest of the same tag, Docker's rebuild of the same toolchain, merges itself (D265).",
             "matchDepNames": ["rust", "docker.io/library/rust"],
+            "matchUpdateTypes": ["major", "minor", "patch"],
             "groupName": "rust",
             "automerge": false,
         },
