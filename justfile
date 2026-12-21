@@ -67,7 +67,7 @@ benchmark_version := "0.0.7"
 # renovate: datasource=github-releases depName=spegel-org/spegel
 spegel_version := "0.8.3"
 # renovate: datasource=docker depName=docker.io/library/debian
-bench_node := "trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747"
+bench_node := "trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
 bench_dir := justfile_directory() / "target/bench-tools"
 bench_path := bench_dir / "benchmark-" + benchmark_version
 # How the e2e and bench tools' releases name this host's OS and architecture.
