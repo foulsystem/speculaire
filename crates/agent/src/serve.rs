@@ -1260,13 +1260,19 @@ mod tests {
                 resolve_tags: false,
             });
             let clearance = Arc::new(Clearance::new(
-                Arc::new(ContainerdRegistries::new(dir.path().join("config.toml"))),
+                Arc::new(ContainerdRegistries::new(
+                    &speculaire_runtime::paths::Paths::under(dir.path()),
+                    dir.path().join("config.toml"),
+                )),
                 String::new(),
             ));
             let relay = Arc::new(Relay::new(
                 Cache::open(dir.path(), Space::new(1 << 30)).unwrap(),
                 fetcher.clone(),
-                Arc::new(ContainerdRegistries::new(dir.path().join("config.toml"))),
+                Arc::new(ContainerdRegistries::new(
+                    &speculaire_runtime::paths::Paths::under(dir.path()),
+                    dir.path().join("config.toml"),
+                )),
                 Arc::new(speculaire_runtime::crio::CriO::new(
                     speculaire_runtime::paths::Paths::under(dir.path()),
                     dir.path().join("crio.sock"),

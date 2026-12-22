@@ -24,7 +24,8 @@ use super::{
     ClientCert, Credentials, Endpoint, Error, Reference, Registries, Reloaded, Source, Tls,
     read_ca, read_client, split_name,
 };
-use crate::containerd::config_missing;
+use crate::containerd::{config_missing, default_roots};
+use crate::paths::Paths;
 use crate::settings::chain;
 
 /// What `config.toml`, the host directories and the certificate files they name held.
@@ -98,16 +99,19 @@ impl Certificates {
 /// The registry config of a node that runs containerd, as `reload` last read it.
 pub struct ContainerdRegistries {
     config: PathBuf,
+    /// The directories of `config_path` when `config` is missing.
+    defaults: Vec<PathBuf>,
     live: Live<Snapshot>,
 }
 
 impl ContainerdRegistries {
-    /// The registry config of the containerd whose `config.toml` is `config`. Nothing is read until
-    /// [`reload`](Registries::reload).
+    /// The registry config of the containerd of the node at `paths` whose `config.toml` is `config`. Nothing is read
+    /// until [`reload`](Registries::reload).
     #[must_use]
-    pub fn new(config: impl Into<PathBuf>) -> Self {
+    pub fn new(paths: &Paths, config: impl Into<PathBuf>) -> Self {
         Self {
             config: config.into(),
+            defaults: default_roots(paths),
             live: Live::new(),
         }
     }
@@ -116,13 +120,17 @@ impl ContainerdRegistries {
 /// `config.toml`, its imports, every host directory and the certificate files they name, and the paths they were read
 /// from. A login or certificate file that cannot be used does not fail the read: `problems` says which, and the hosts
 /// it is for are anonymous or without it (D92).
-fn read(config: &Path, problems: &mut Vec<String>) -> (Vec<PathBuf>, Result<Snapshot, Error>) {
+fn read(
+    config: &Path,
+    defaults: &[PathBuf],
+    problems: &mut Vec<String>,
+) -> (Vec<PathBuf>, Result<Snapshot, Error>) {
     let (registry, mut paths) = match config::load_with_files(config) {
         Ok(read) => read,
-        // No `config.toml`: containerd runs on its defaults, which have no `config_path`.
+        // No `config.toml`: containerd runs on its defaults.
         Err(err) if config_missing(&err, config) => (
             Registry {
-                hosts: Hosts::ConfigPath(Vec::new()),
+                hosts: Hosts::ConfigPath(defaults.to_vec()),
                 configs: std::collections::BTreeMap::new(),
                 headers: Headers::default(),
             },
@@ -193,12 +201,16 @@ impl Registries for ContainerdRegistries {
     }
 
     fn poll(&self) -> Option<Result<Reloaded, Error>> {
-        let problems = self.live.poll(|problems| read(&self.config, problems))?;
+        let problems = self
+            .live
+            .poll(|problems| read(&self.config, &self.defaults, problems))?;
         Some(problems.map(|problems| Reloaded { problems }))
     }
 
     fn reload(&self) -> Result<Reloaded, Error> {
-        let problems = self.live.reload(|problems| read(&self.config, problems))?;
+        let problems = self
+            .live
+            .reload(|problems| read(&self.config, &self.defaults, problems))?;
         Ok(Reloaded { problems })
     }
 }

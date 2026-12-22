@@ -42,7 +42,10 @@ impl Node {
     }
 
     fn unread(&self) -> ContainerdRegistries {
-        ContainerdRegistries::new(self.dir.path().join("config.toml"))
+        ContainerdRegistries::new(
+            &Paths::under(self.dir.path()),
+            self.dir.path().join("config.toml"),
+        )
     }
 }
 
@@ -441,7 +444,8 @@ fn the_deprecated_mirrors_table_is_a_config_error() {
         ),
     )
     .unwrap();
-    let registries = ContainerdRegistries::new(dir.path().join("config.toml"));
+    let registries =
+        ContainerdRegistries::new(&Paths::under(dir.path()), dir.path().join("config.toml"));
     registries.reload().unwrap();
     let err = registries
         .sources("docker.io/library/busybox", tag("1"))
@@ -455,17 +459,34 @@ fn the_deprecated_mirrors_table_is_a_config_error() {
 #[test]
 fn nothing_is_answered_before_a_read_and_no_config_is_the_defaults() {
     let dir = tempfile::tempdir().unwrap();
-    let registries = ContainerdRegistries::new(dir.path().join("config.toml"));
+    let registries =
+        ContainerdRegistries::new(&Paths::under(dir.path()), dir.path().join("config.toml"));
     assert!(matches!(
         registries.sources("quay.io/org/app", tag("1")),
         Err(Error::Config(_))
     ));
-    // containerd with no `config.toml` runs on its defaults: no `config_path`, the registry itself.
+    // containerd with no `config.toml` runs on its defaults: `config_path` is its default list, empty here.
     registries.reload().unwrap();
     let sources = registries.sources("quay.io/org/app", tag("1")).unwrap();
     assert_eq!(endpoints(&sources), [[("quay.io".to_owned(), true)]]);
-    // A file that appears is a change.
+    // A hosts.toml in either default directory is watched and read, the first directory's before the second's.
     assert!(registries.poll().is_none());
+    for (root, mirror) in [
+        ("etc/docker/certs.d", "two.corp"),
+        ("etc/containerd/certs.d", "one.corp"),
+    ] {
+        let host = dir.path().join(root).join("quay.io");
+        std::fs::create_dir_all(&host).unwrap();
+        std::fs::write(
+            host.join("hosts.toml"),
+            format!("[host.\"https://{mirror}\"]\n"),
+        )
+        .unwrap();
+        registries.poll().expect("a change").unwrap();
+        let sources = registries.sources("quay.io/org/app", tag("1")).unwrap();
+        assert_eq!(endpoints(&sources)[0], [(mirror.to_owned(), true)]);
+    }
+    // A file that appears is a change.
     std::fs::write(dir.path().join("config.toml"), "version = 3\n").unwrap();
     assert!(registries.poll().is_some());
 }
@@ -528,10 +549,10 @@ fn a_file_that_is_not_valid_keeps_the_config_held_and_names_the_file_and_the_pla
 fn a_config_toml_that_cannot_be_read_is_an_error_and_a_missing_one_is_not() {
     let dir = tempfile::tempdir().unwrap();
     // A directory where the file should be: not `NotFound`, so not the defaults.
-    let registries = ContainerdRegistries::new(dir.path());
+    let registries = ContainerdRegistries::new(&Paths::under(dir.path()), dir.path());
     assert!(registries.reload().is_err());
     assert!(
-        ContainerdRegistries::new(dir.path().join("gone.toml"))
+        ContainerdRegistries::new(&Paths::under(dir.path()), dir.path().join("gone.toml"))
             .reload()
             .is_ok()
     );
@@ -558,7 +579,7 @@ fn a_missing_import_is_an_error_and_keeps_the_config_held() {
 fn a_config_toml_that_is_not_valid_is_an_error_naming_it() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("config.toml"), "version = [").unwrap();
-    let err = ContainerdRegistries::new(dir.path().join("config.toml"))
+    let err = ContainerdRegistries::new(&Paths::under(dir.path()), dir.path().join("config.toml"))
         .reload()
         .unwrap_err();
     assert!(

@@ -185,9 +185,10 @@ impl Node {
     #[must_use]
     pub fn registries(&self) -> Arc<dyn Registries> {
         match &self.kind {
-            Kind::Containerd(containerd) => {
-                Arc::new(ContainerdRegistries::new(containerd.config()))
-            }
+            Kind::Containerd(containerd) => Arc::new(ContainerdRegistries::new(
+                &containerd.paths,
+                containerd.config(),
+            )),
             Kind::CriO(crio) => Arc::new(CrioRegistries::new(
                 crio.context(),
                 crio.socket(),
