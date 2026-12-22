@@ -143,6 +143,12 @@ repository:
         rulesets: [.github/zizmor.yml]
         integration: { adhoc: true, ci: true, release: false }
         results: {}
+      - name: poutine
+        type: SAST
+        comment: Workflow supply-chain audits, in code scanning (lint.yml).
+        rulesets: [default]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
       - name: Renovate
         type: other
         comment: Dependency and pinned digest updates (renovate.json5, D256, D265).

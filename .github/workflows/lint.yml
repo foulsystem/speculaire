@@ -1,8 +1,9 @@
 # Ported from dedens `.github/workflows/lint.yml` at v0.1.0-131-gfd00747.
 name: lint-workflows
 
-# actionlint and zizmor on the workflows and actions when a pull request or a push to main changes them; configured
-# by .github/actionlint.yaml and .github/zizmor.yml.
+# actionlint, zizmor and poutine on the workflows and actions when a pull request or a push to main changes them;
+# configured by .github/actionlint.yaml and .github/zizmor.yml, and `.poutine.yml` when there is one. poutine's findings go
+# to code scanning.
 on:
   push:
     branches:
@@ -23,4 +24,5 @@ jobs:
   lint:
     permissions:
       contents: read
-    uses: foulsystem/.github/.github/workflows/lint-workflows.yml@5965a00788520d3f59d799c39b36f87f389f1005 # main
+      security-events: write
+    uses: foulsystem/.github/.github/workflows/lint-workflows.yml@84ed176e8f9cfc4fa1730ff2cd74464bf5e08073 # main
