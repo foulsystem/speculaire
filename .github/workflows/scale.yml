@@ -50,6 +50,7 @@ jobs:
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
+          fallback: none
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: speculaire-x86_64-unknown-linux-musl

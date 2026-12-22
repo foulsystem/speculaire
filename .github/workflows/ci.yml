@@ -66,17 +66,17 @@ jobs:
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: taplo@${{ env.TAPLO_VERSION }},typos@${{ env.TYPOS_VERSION }},cargo-shear@${{ env.CARGO_SHEAR_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+          fallback: none
       - run: just check
 
-  # Line coverage, in the log and for the ruleset's `code_coverage` rule: pushes to main upload the baseline, pull
-  # requests the coverage it compares. The rule does not wait for an upload, so `required` needs this job (D72). Under
-  # 80 % of lines the job fails, the rule getting no report (D289).
+  # Line coverage, in the log: under 80 % of lines the job fails, the ruleset's `code_coverage` rule getting no report
+  # (D289). It uploads the report as an artifact; `coverage-upload` sends it, so the job that runs the repository's code
+  # holds no write permission (D72).
   coverage:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
-      code-quality: write
     env:
       # renovate: datasource=crate depName=cargo-nextest
       CARGO_NEXTEST_VERSION: "0.9.152"
@@ -105,12 +105,37 @@ jobs:
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},cargo-llvm-cov@${{ env.CARGO_LLVM_COV_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+          fallback: none
       - run: just cov --cobertura --output-path target/cobertura.xml
-      # Pull requests from forks get no upload: the action skips them. The upload API answers 404 to this repository
-      # (D72): a failed upload warns, until it accepts reports.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cobertura
+          path: target/cobertura.xml
+          if-no-files-found: error
+          retention-days: 1
+
+  # Pushes to main upload the baseline, pull requests the coverage it compares, for the ruleset's `code_coverage` rule,
+  # which does not wait for an upload: `required` needs this job (D72). It runs no repository code: it downloads the
+  # report and holds the only `code-quality: write`. Pull requests from forks get no upload: the action skips them. The
+  # upload API answers 404 to this repository (D72): a failed upload warns, until it accepts reports.
+  coverage-upload:
+    needs: coverage
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      code-quality: write
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cobertura
       - uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
         with:
-          file: target/cobertura.xml
+          file: cobertura.xml
           language: Rust
           label: code-coverage/llvm-cov
           fail-on-error: false
@@ -166,6 +191,7 @@ jobs:
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-hack@${{ env.CARGO_HACK_VERSION }},cargo-deny@${{ env.CARGO_DENY_VERSION }},cargo-vet@${{ env.CARGO_VET_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+          fallback: none
       - env:
           RECIPE: ${{ matrix.recipe }}
         run: just "$RECIPE"
@@ -232,13 +258,14 @@ jobs:
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
+          fallback: none
       - run: just oracle
 
   # The one check the ruleset requires (D48): matrix legs are named after their values, so requiring them would break
   # whenever a matrix changes.
   required:
     if: always()
-    needs: [check, coverage, musl, deps, oracle, e2e, e2e-daemonset]
+    needs: [check, coverage, coverage-upload, musl, deps, oracle, e2e, e2e-daemonset]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}

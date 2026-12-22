@@ -222,7 +222,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Measured** (M1 step 00, Docker Desktop on arm64): `just dev check`, `just hack`, `just msrv`, `just minimal-versions` and `just deny` pass; `just musl aarch64-unknown-linux-musl` gives a `static-pie linked` binary that runs in a `scratch` image, lists its 23 crates through `rust-audit-info`, holds no machine path, and has the same SHA-256 from two clean target directories.
 - **Revisit when:** a contributor builds on a machine without a container engine.
 
-## D58: CI runs the check on the runner, and the musl build in the build image (amends D27, D57; amended by D246)
+## D58: CI runs the check on the runner, and the musl build in the build image (amends D27, D57; amended by D246, D317)
 
 - **Decision:**
   - The `check` and `deps` jobs of `ci` run their recipes on the runner, with the pinned toolchains (`just toolchains`), `Swatinem/rust-cache`, and tools from `taiki-e/install-action` at `build/Containerfile`'s versions. The `musl` jobs run `just musl` in the build image.
@@ -355,7 +355,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - In CI, PR #20's `deps (deny)` passes; a throwaway PR adding `bytesize` fails it on `just vet`, with the same message.
 - **Revisit when:** exemption renewals pass one a week, or the repository gains a write token for automation.
 
-## D72: Coverage gates through `required`, and nextest runs the tests (amends D27, D48; amended by D289)
+## D72: Coverage gates through `required`, and nextest runs the tests (amends D27, D48; amended by D289, D317)
 
 - **Decision:**
   - `just cov` runs `cargo llvm-cov nextest` on the workspace without `e2e`, whose code runs only against a kind cluster. It prints a summary, and writes the report its arguments ask for. `rust-toolchain.toml` lists `llvm-tools`. `apps/speculaire/tests/agent.rs` counts the binary it starts.
@@ -365,7 +365,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - In the build image, `just cov` cancels the path remapping of the musl rustflags (D46), which would hide from llvm-cov which files are the workspace's.
 - **Because:**
   - The `code_coverage` rule does not wait for an upload: unless `required` waits for `coverage`, a pull request could merge before its coverage is known.
-  - A job of its own keeps `code-quality: write` away from the tools `check` installs.
+  - A job of its own keeps `code-quality: write` away from the tools `check` installs (and, D317, from the one that runs the tests).
   - The rule compares the pull request's head with `main`, so the report's lines must be the head's, not those of the merge commit.
   - A hung test otherwise holds the job until its 30-minute timeout, without saying which test hangs.
 - **Measured (2026-11-11):**
@@ -1560,3 +1560,15 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - A job in `block` fails on a host its audits did not see, e.g. a registry used only by one matrix leg; the failure names the host, and the fix is one line.
   - About 2 s a job.
 - **Revisit when:** StepSecurity's agent breaks a runner image, or the audits show a job whose endpoints change from run to run, which only `audit` can serve.
+
+## D317: The coverage upload is a job of its own, and install-action has no fallback (amends D58, D72)
+
+- **Decision:**
+  - `coverage` holds `contents: read` only and uploads `target/cobertura.xml` as the artifact `cobertura` (1 day). `coverage-upload` needs it, runs no repository code (no checkout), downloads the artifact and holds the only `code-quality: write`. Its `fail-on-error: false` stays (D72's 404). `required.needs` gains it.
+  - Every `taiki-e/install-action` step sets `fallback: none`.
+- **Because:**
+  - `coverage` runs the repository's code and its dependencies' build scripts under instrumentation; with the write permission in the same job, a hijacked crate's build script could hold a token that writes to the repository's code quality data. The token now exists only in a job that runs one pinned action on a file.
+  - The upload action resolves the commit and the pull request from the event, not from a checkout (`resolve_upload_context.py`, at v1.4.4).
+  - install-action's default falls back to `cargo binstall` and then `cargo install` when a tool has no pinned manifest entry or its download fails: it fetches unverified binaries or builds from crates.io on a runner. `none` makes that a failure the pull request shows.
+- **Cost:** a tool install-action cannot fetch from its manifest fails the job until the manifest has it, where it was installed by another route. One more job and an artifact round trip (about 20 s).
+- **Revisit when:** the upload API accepts the repository's reports: `fail-on-error` goes, and the job is checked on a coverage drop (D72).
