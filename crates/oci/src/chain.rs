@@ -7,7 +7,7 @@
 use serde::Deserialize;
 
 use crate::hash;
-use crate::reference::{Digest, ReferenceError};
+use crate::reference::{Algorithm, Digest, ReferenceError};
 
 /// An image config whose chain ID cannot be known.
 #[derive(Debug, thiserror::Error)]
@@ -54,16 +54,12 @@ pub fn of_config(bytes: &[u8]) -> Result<Digest, Error> {
 
 /// The chain ID of `diff_ids`, applied in order: the first, then the SHA-256 of `<chain> <next>` for each next one.
 /// `None` for no layer.
-///
-/// # Panics
-///
-/// Never: SHA-256 is an algorithm a digest is made by.
 #[must_use]
 pub fn chain_id(diff_ids: &[Digest]) -> Option<Digest> {
     let (first, rest) = diff_ids.split_first()?;
     Some(rest.iter().fold(first.clone(), |chain, next| {
         hash::of_parts(
-            "sha256",
+            Algorithm::Sha256,
             &[
                 chain.algorithm().as_bytes(),
                 b":",
@@ -74,7 +70,6 @@ pub fn chain_id(diff_ids: &[Digest]) -> Option<Digest> {
                 next.encoded().as_bytes(),
             ],
         )
-        .expect("SHA-256 is an algorithm a digest is made by")
     }))
 }
 

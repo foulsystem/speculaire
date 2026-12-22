@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::reference::{Digest, Reference};
+use crate::reference::{Algorithm, Digest, Reference};
 
 /// What a tag key hashes before the name, so that no tag key is the digest of content a node holds.
 const DOMAIN: &[u8] = b"speculaire tag\0";
@@ -28,9 +28,9 @@ impl Tagged {
         }
         let tag = reference.tag()?;
         let key = crate::hash::of_parts(
-            "sha256",
+            Algorithm::Sha256,
             &[DOMAIN, reference.name().as_bytes(), b":", tag.as_bytes()],
-        )?;
+        );
         Some(Self { reference, key })
     }
 

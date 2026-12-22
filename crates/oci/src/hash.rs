@@ -3,7 +3,7 @@
 
 use aws_lc_rs::digest::{self, Context};
 
-use crate::reference::Digest;
+use crate::reference::{Algorithm, Digest};
 
 /// What has arrived of the content of `expected`, hashed.
 #[derive(Clone)]
@@ -14,16 +14,10 @@ pub struct Hash {
 
 impl Hash {
     /// A hash of nothing yet.
-    ///
-    /// # Panics
-    ///
-    /// Never: a digest parses only for an algorithm this hashes.
     #[must_use]
     pub fn new(expected: &Digest) -> Self {
-        let algorithm = algorithm(expected.algorithm())
-            .expect("a digest parses only for sha256, sha384 or sha512");
         Self {
-            context: Context::new(algorithm),
+            context: Context::new(algorithm(expected.algorithm)),
             expected: expected.clone(),
         }
     }
@@ -43,36 +37,33 @@ impl Hash {
     #[must_use]
     pub fn matches(&self) -> bool {
         Digest::from_hash(
-            self.expected.algorithm(),
+            self.expected.algorithm,
             self.context.clone().finish().as_ref(),
-        )
-        .as_ref()
-            == Some(&self.expected)
+        ) == self.expected
     }
 }
 
-fn algorithm(name: &str) -> Option<&'static digest::Algorithm> {
-    match name {
-        "sha256" => Some(&digest::SHA256),
-        "sha384" => Some(&digest::SHA384),
-        "sha512" => Some(&digest::SHA512),
-        _ => None,
+fn algorithm(algorithm: Algorithm) -> &'static digest::Algorithm {
+    match algorithm {
+        Algorithm::Sha256 => &digest::SHA256,
+        Algorithm::Sha384 => &digest::SHA384,
+        Algorithm::Sha512 => &digest::SHA512,
     }
 }
 
 /// The digest of `bytes` under the algorithm `name`.
 #[must_use]
 pub fn of(name: &str, bytes: &[u8]) -> Option<Digest> {
-    of_parts(name, &[bytes])
+    Some(of_parts(Algorithm::parse(name)?, &[bytes]))
 }
 
-/// The digest of `parts`, one after the other, under the algorithm `name`.
-pub(crate) fn of_parts(name: &str, parts: &[&[u8]]) -> Option<Digest> {
-    let mut context = Context::new(algorithm(name)?);
+/// The digest of `parts`, one after the other, under `algorithm`.
+pub(crate) fn of_parts(algorithm: Algorithm, parts: &[&[u8]]) -> Digest {
+    let mut context = Context::new(self::algorithm(algorithm));
     for part in parts {
         context.update(part);
     }
-    Digest::from_hash(name, context.finish().as_ref())
+    Digest::from_hash(algorithm, context.finish().as_ref())
 }
 
 #[cfg(test)]
