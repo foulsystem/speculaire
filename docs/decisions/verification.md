@@ -137,7 +137,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - The mirror sees the index: containerd requests it by digest through the mirror before the platform manifest (D22, M0 spike 05), so discovery reads it from the artifact store.
 - **Revisit when:** BuildKit attaches its attestations as Sigstore bundle referrers.
 
-## D121: The image list starts discovery at M4; each root is asked of its repositories in list order, for Sigstore bundles and `.sig` only (amends D17, D22, D50, D90, D99; amended by D126, D127, D128, D131, D133, D134, D146, D150, D151, D152, D207, D240, D262)
+## D121: The image list starts discovery at M4; each root is asked of its repositories in list order, for Sigstore bundles and `.sig` only (amends D17, D22, D50, D90, D99; amended by D126, D127, D128, D131, D133, D134, D146, D150, D151, D152, D207, D240, D262, D322)
 
 - **Decision:**
   - **Trait:** `Images` is the sixth trait a `Node` hands out. It sends the runtime's image list, each image as its ID and its repository digests, then each image listed or removed. containerd: CRI `ListImages`, read again at each `/images/create|update|delete` event in `k8s.io`. CRI-O: CRI `ListImages`, read again at each inotify event on the directory of `images.json` (D65). Both list in full every 60 s and whenever the event stream ends, and read the list once more 1 s after a watch starts: no answer tells when containerd holds the subscription, and an image pulled in between waited 60 s in CI. Once the agent stops, a follower that loses the runtime ends without a warning: the agent's own teardown cut it. The CRI-O relay protects the listed images from eviction through it.
@@ -177,7 +177,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Measured (M4 step 04, locally on Docker Desktop arm64, kind, `just e2e containerd 2.4` and `just e2e crio 1.37`):** with zot as upstream, one node pulled and discovered the signed test image (3 bundles: signature, SLSA, SPDX; its `.sig`); the worker, its agent stopped, pulled the image, was cut off from zot and started its agent. Its store held every artifact 2.8 s after the agent started on containerd (agent start and first reflector stream included) and 0.26 s on CRI-O; each digest counted `source="peer",result="ok"`; zot logged no request from the worker after its agent started, and no request for the `.att` tag over the whole test. Each full local leg, cluster up and down included, took 318 s on containerd and 374 s on CRI-O.
 - **Revisit when:** nodes that hold an image often lack its artifacts, then announce a key per target's referrers; or M5 finds peers withholding artifacts upstream has.
 
-## D128: A refusal pauses its host for every discovery; the root waits for `retry_at` and the journal says why (amends D38, D121; amended by D207)
+## D128: A refusal pauses its host for every discovery; the root waits for `retry_at` and the journal says why (amends D38, D121; amended by D207, D322)
 
 - **Decision:**
   - **Refusal:** `speculaire-registry` reads a refusal off a response: a `429`, with its `Retry-After` when that parses, or a `503` with a `Retry-After` that parses. `Retry-After` is whole seconds or an HTTP date (RFC 9110 §10.2.3), a date in the past being 0 s. The fuzz target `retry_after` covers the parser.
@@ -545,3 +545,16 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - No change beyond noise: on kind the whole backlog ends 5 s after the start, a root a peer holds in about 5 ms. The journal shows the yield: a backlog root ended at +3.5 s, the pull at +3.1 s, its pulled-lane root at +3.9 s, the backlog resumed at +4.2 s. A first baseline run while other builds loaded the Docker VM read 1.5 to 5.4 s per pull and 0.65 to 1.8 s of CPU for both, which is why the rounds alternate.
 - **Cost:** a node that pulls without a 1 s gap for long, as a CI node can, discovers the roots already on it only after; its gate still asks for each root it waits on (D174).
 - **Revisit when:** a benchmark on a real cluster (D35) shows pulls slowed by start-up discovery despite this, or the backlog waiting long enough that verdicts of running containers come late (D155).
+
+
+## D322: An upstream request that fails mid-discovery ends it `artifacts unreachable`, nothing recorded (amends D121, D128)
+
+- **Decision:**
+  - **Ends:** once a source serves the root, a request for a referrers page, a tag, a manifest or a blob ends the root's discovery when no candidate answers it, it answers a 5xx that is no refusal, or its body breaks off, or, for a manifest or a referrers index, passes 4 MiB. Nothing is recorded, and the outcome is `Unverifiable { reason: "artifacts unreachable", retry_at: now + 10 min }`, as when no source serves the root (D121, D128).
+  - **Left out, as before:** an artifact whose manifest or blob answers 404 or another 4xx, does not match its digest, or grows beyond `sbom.max_size`. A referrers API that answers a 4xx other than 404 lists nothing. The root is recorded with the rest.
+  - **Engine unchanged:** when D151's discovery once more fails, the rejection stands, now weighed on a whole record.
+- **Because:**
+  - A recorded root is never asked again (D121). An outage of one request recorded the root without what that request would have brought, and its policy failed for good: `Rejected`, which D20 keeps for what asking again does not change. D128's Because already said so for refusals.
+  - A 5xx, no answer or a broken body say nothing about the artifact. A 4xx is the registry's answer: a registry without the referrers API answers 404 by the distribution spec, some 400 or 405, and ending on those would leave every image of such a registry `Unverifiable`.
+- **Cost:** a registry that answers 5xx for long to one request of a root's discovery leaves the root `Unverifiable` until it heals, where its other artifacts could have passed it before.
+- **Revisit when:** a registry answers a lasting 5xx, as for an API it lacks.
