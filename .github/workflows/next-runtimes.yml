@@ -1,6 +1,5 @@
 # The unit install's suites on the newest commit of containerd's main and of CRI-O's main, on Kubernetes' newest
-# minor, on x86_64, weekly (D249). Outside `required`. A failed run opens one issue labelled `next-runtimes`, or
-# comments on the open one.
+# minor, on x86_64, weekly (D249). Outside `required`. A failed run is reported by alert.yml (D314).
 name: next-runtimes
 
 on:
@@ -81,30 +80,3 @@ jobs:
             target/e2e/scrapes
           if-no-files-found: ignore
           retention-days: 7
-
-  # e2e-nightly.yml's, on the default branch only: a run dispatched from another branch tests that branch.
-  report:
-    needs: e2e
-    if: failure() && github.ref_name == github.event.repository.default_branch
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      issues: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      RUN_ID: ${{ github.run_id }}
-    steps:
-      - name: Open or comment on the next-runtimes issue
-        run: |
-          failed=$(gh run view "$RUN_ID" --json jobs --jq '.jobs[] | select(.conclusion == "failure") | "- \(.name)"')
-          body=$(printf 'The next-runtimes run %s failed:\n\n%s\n' "$RUN" "$failed")
-          gh label create next-runtimes --color B60205 --description "A failed next-runtimes.yml run" --force
-          issue=$(gh issue list --label next-runtimes --state open --limit 1 --json number --jq '.[0].number // empty')
-          if [ -n "$issue" ]; then
-            gh issue comment "$issue" --body "$body"
-          else
-            gh issue create --title "next-runtimes fails" --label next-runtimes --body "$body"
-          fi

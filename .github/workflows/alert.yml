@@ -1,0 +1,46 @@
+# Keeps one issue open per scheduled workflow that fails (D314): a failed scheduled run of `advisories`, `bench`,
+# `e2e-nightly`, `fuzz`, `load`, `next-runtimes`, `rapx` or `scale` opens it, or comments on it, and the next passing
+# scheduled run closes it. The run's page links its artifacts, the crashing inputs of `fuzz` among them. It reads the
+# run's metadata only and checks out nothing. A new scheduled workflow joins the list below.
+name: alert
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] runs no code and reads no artifact of the run it follows
+    workflows: [advisories, bench, e2e-nightly, fuzz, load, next-runtimes, rapx, scale]
+    types: [completed]
+
+# One update at a time per workflow, so two runs never open two issues; none is cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.name }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  issue:
+    # A cancelled or skipped run says nothing about the code.
+    if: >-
+      github.event.workflow_run.event == 'schedule' &&
+      contains(fromJSON('["success", "failure", "timed_out"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      WORKFLOW: ${{ github.event.workflow_run.name }}
+      CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      - run: |
+          title="Scheduled $WORKFLOW fails"
+          issue="$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            | jq -r --arg title "$title" 'map(select(.title == $title)) | first | .number // empty')"
+          if [ "$CONCLUSION" = success ]; then
+            if [ -n "$issue" ]; then gh issue close "$issue" --comment "Passes again: $RUN_URL"; fi
+          elif [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "Fails again ($CONCLUSION): $RUN_URL"
+          else
+            gh issue create --title "$title" --body "The scheduled run fails ($CONCLUSION): $RUN_URL"
+          fi

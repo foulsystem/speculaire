@@ -7,3 +7,4 @@ Ported from dedens `.github/AGENTS.md` at v0.1.0-131-gfd00747.
 - Every workflow opens with a comment saying what it runs and when, sets `permissions: {}` and grants per job, and has a `concurrency` group that cancels only pull request runs. Every job running steps has `timeout-minutes`; every checkout has `persist-credentials: false`.
 - `ci.yml`'s `required` is the one check the `main` ruleset requires (D48). A new `ci` job joins `required.needs`, whose results it checks.
 - `actionlint` and `zizmor` lint these files (`lint.yml`); run both locally before pushing.
+- A workflow with a `schedule` joins the list of `alert.yml`, which keeps one issue open per failing scheduled workflow (D314).
