@@ -423,8 +423,8 @@ async fn follow(
 
 /// One request, and the redirects it gets. The `Authorization` goes to the endpoint's own host only, as [`owned`] says.
 /// A `301`, `302` or `303` to a request other than `GET` or `HEAD` is followed as a `GET` without its body and headers,
-/// as Go's client does (go1.27.4 `src/net/http/client.go:514-527,830-835`), so a token endpoint's form goes nowhere
-/// else.
+/// as Go's client does (go1.27.4 `src/net/http/client.go:514-527,830-835`); a `307` or `308` that would carry the form
+/// to another host fails, so a token endpoint's form goes nowhere else (D319).
 async fn follow_uri(
     client: &HyperClient,
     endpoint: &Endpoint,
@@ -483,6 +483,10 @@ async fn follow_uri(
                 resolve(&uri, location).ok_or_else(|| failed("a redirect to no URL".to_owned()))?;
             if parts.status.as_u16() <= 303 && method != Method::GET && method != Method::HEAD {
                 (method, headers, body) = (Method::GET, &[], Bytes::new());
+            }
+            // A `307` or `308` keeps the form, which goes to no other host (D319).
+            if !body.is_empty() && !owned(endpoint, &uri) {
+                return Err(failed("a redirect of a form to another host".to_owned()));
             }
             continue;
         }

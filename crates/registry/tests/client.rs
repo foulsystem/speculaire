@@ -415,6 +415,41 @@ async fn a_form_redirected_by_a_302_is_not_sent_again() {
     assert_eq!(seen.headers.get("content-type"), None);
 }
 
+/// A `307` or `308` keeps a request's method and body, so a token endpoint's form redirected to another host is not
+/// followed: the identity token goes to the realm's host only (D319).
+#[tokio::test]
+async fn a_form_redirected_by_a_307_or_308_to_another_host_is_not_followed() {
+    for status in [307, 308] {
+        let elsewhere = serve(None, Box::new(|_| respond(200, &[], r#"{"token":"tok1"}"#))).await;
+        let to = format!("http://{}/token", elsewhere.authority());
+        let auth = serve(
+            None,
+            Box::new(move |_| respond(status, &[("location", &to)], "")),
+        )
+        .await;
+        let realm = format!(r#"Bearer realm="http://{}/token""#, auth.authority());
+        let registry = serve(
+            None,
+            Box::new(move |_| respond(401, &[(WWW_AUTHENTICATE.as_str(), &realm)], "")),
+        )
+        .await;
+        let result = Client::new()
+            .send(
+                &endpoint(&registry),
+                &Credentials::Login {
+                    username: "alice".to_owned(),
+                    password: SecretString::from("s3cret".to_owned()),
+                    identity_token: Some(SecretString::from("refresh me".to_owned())),
+                },
+                &get("/app/web/manifests/1", "app/web"),
+            )
+            .await;
+        assert!(result.is_err(), "{status}");
+        assert!(auth.last().form.contains("refresh_token=refresh%20me"));
+        assert_eq!(elsewhere.paths(), Vec::<String>::new(), "{status}");
+    }
+}
+
 #[tokio::test]
 async fn a_token_the_registry_stops_accepting_is_replaced_once() {
     let issued = Arc::new(Mutex::new(vec!["old"]));
