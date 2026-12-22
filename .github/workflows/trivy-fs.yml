@@ -1,0 +1,25 @@
+# Trivy on the checkout (D314), on each pull request, each push to main and by hand: `trivy fs` for vulnerable
+# dependencies in the lockfiles (Cargo.lock, the oracle's go.sum), `trivy config` for misconfigurations; High and
+# Critical findings in code scanning. It fails on a High or Critical vulnerability with a fixed version, outside
+# `required` (D48). `.trivyignore.yaml` lists what the design needs, each with its reason.
+name: trivy-fs
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  trivy-fs:
+    permissions:
+      contents: read
+      security-events: write
+    uses: foulsystem/.github/.github/workflows/trivy-fs.yml@5965a00788520d3f59d799c39b36f87f389f1005 # main

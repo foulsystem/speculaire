@@ -1,0 +1,27 @@
+# Every commit of a pull request follows Conventional Commits (AGENTS.md, "Rules"), and its title the commit rules
+# (D314): checked when the pull request opens, gets commits or is edited. The branch name is not checked: ours,
+# `m3/05-fetch`, `build/…` and `docs/…`, are not Conventional Branch's.
+name: commit-check
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  commit-check:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: foulsystem/.github/.github/workflows/commit-check.yml@5965a00788520d3f59d799c39b36f87f389f1005 # main
+    with:
+      branch: false

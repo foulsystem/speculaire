@@ -1,0 +1,21 @@
+# Validates security-insights.yml, the OpenSSF Security Insights description of this project, against its schema
+# (D314), when a pull request changes it or this workflow.
+name: security-insights
+
+on:
+  pull_request:
+    paths:
+      - security-insights.yml
+      - .github/workflows/security-insights.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  security-insights:
+    permissions:
+      contents: read
+    uses: foulsystem/.github/.github/workflows/security-insights.yml@5965a00788520d3f59d799c39b36f87f389f1005 # main

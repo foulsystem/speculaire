@@ -1,0 +1,151 @@
+# OpenSSF Security Insights (https://github.com/ossf/security-insights) of this repository. CI validates it against
+# the schema (security-insights.yml workflow, D314). Update `last-updated` with any change, `last-reviewed` with every
+# review, even one changing nothing.
+
+header:
+  schema-version: 2.2.0
+  last-updated: "2026-12-22"
+  last-reviewed: "2026-12-22"
+  url: https://raw.githubusercontent.com/spnngl/speculaire/main/security-insights.yml
+
+project:
+  name: speculaire
+  administrators:
+    - name: Lola Delannoy
+      social: https://github.com/spnngl
+      primary: true
+  repositories:
+    - name: speculaire
+      url: https://github.com/spnngl/speculaire
+      comment: |
+        A peer-to-peer container image mirror and supply-chain gate for the CRI runtimes containerd and CRI-O, in
+        Rust.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    policy: https://github.com/spnngl/speculaire/blob/main/SECURITY.md
+    comment: |
+      Report privately through GitHub's private vulnerability reporting:
+      https://github.com/spnngl/speculaire/security/advisories/new
+  documentation:
+    detailed-guide: https://github.com/spnngl/speculaire/blob/main/README.md
+
+repository:
+  # Releases stay 0.x (D251).
+  status: active
+  url: https://github.com/spnngl/speculaire
+  accepts-change-request: true
+  # Renovate.
+  accepts-automated-change-request: true
+  core-team:
+    - name: Lola Delannoy
+      social: https://github.com/spnngl
+      primary: true
+  license:
+    url: https://github.com/spnngl/speculaire/blob/main/LICENSE
+    expression: Apache-2.0
+  documentation:
+    security-policy: https://github.com/spnngl/speculaire/blob/main/SECURITY.md
+  security:
+    assessments:
+      self:
+        name: Threat model
+        comment: Who can attack a node that runs speculaire, through what, and which boundary stops it or accepts the risk.
+        evidence: https://github.com/spnngl/speculaire/blob/main/docs/security.md
+    # Pull requests and `main` (`just check` in ci.yml, D27, D48), the slow checks of pull requests (deep.yml) and the
+    # scheduled runs alert.yml watches (D314).
+    tools:
+      - name: Clippy
+        type: SAST
+        comment: Every warning fails (`just check`).
+        rulesets: [default]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: cargo-deny
+        type: SCA
+        comment: |
+          Licenses, bans and sources on pull requests; RustSec advisories daily and when Cargo.lock changes
+          (advisories.yml).
+        rulesets: [deny.toml]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: cargo-vet
+        type: SCA
+        comment: Every dependency audited, trusted or exempted (`just vet`).
+        rulesets: [supply-chain/]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: cargo-fuzz
+        type: fuzzing
+        comment: libFuzzer on every target nightly (fuzz.yml); stable smoke tests in `just check`.
+        rulesets: [fuzz/fuzz_targets/]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: cargo-llvm-cov
+        type: other
+        comment: Line coverage, gated by `just cov` (ci.yml).
+        rulesets: [default]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: cargo-careful, Shuttle, Kani
+        type: other
+        comment: The slow checks of pull requests, informational (deep.yml).
+        rulesets: [default]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: cargo-mutants
+        type: other
+        comment: Mutation testing of the code a pull request changes, informational (mutants.yml).
+        rulesets: [.cargo/mutants.toml]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: RAPx
+        type: SAST
+        comment: On pull requests that change Rust and weekly (rapx.yml).
+        rulesets: [default]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: CodeQL
+        type: SAST
+        comment: GitHub's default setup.
+        rulesets: [default]
+        integration: { adhoc: false, ci: true, release: false }
+        results: {}
+      - name: betterleaks
+        type: secret
+        comment: |
+          Git history on pull requests and `main` (betterleaks.yml), required; pull requests, issues and comments
+          daily (betterleaks-github.yml).
+        rulesets: [.betterleaks.toml]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: Trivy
+        type: SCA
+        comment: Vulnerable dependencies and misconfigurations (trivy-fs.yml).
+        rulesets: [.trivyignore.yaml]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: dependency-review-action
+        type: SCA
+        comment: Vulnerable dependencies a pull request adds, required (dependency-review.yml).
+        rulesets: [default]
+        integration: { adhoc: false, ci: true, release: false }
+        results: {}
+      - name: actionlint
+        type: other
+        comment: Workflow linter (lint.yml).
+        rulesets: [.github/actionlint.yaml]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: zizmor
+        type: SAST
+        comment: Workflow security audits (lint.yml).
+        rulesets: [.github/zizmor.yml]
+        integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: Renovate
+        type: other
+        comment: Dependency and pinned digest updates (renovate.json5, D256, D265).
+        rulesets: [renovate.json5]
+        integration: { adhoc: false, ci: false, release: false }
+        results: {}

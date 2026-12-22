@@ -73,7 +73,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - We port parts of containerd and NRI (D9, D17, D29), and Apache-2.0 §4 requires keeping their notices.
 - **Revisit when:** —
 
-## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294)
+## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315)
 
 - **Decision:**
   - **Workflow:**
@@ -1295,7 +1295,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** an action input with no `# renovate:` comment goes untracked.
 - **Revisit when:** a workflow passes an action a version with no `# renovate:` comment.
 
-## D265: Renovate automerges every update but majors and the toolchain; crates come weekly in one pull request; `just vet` reads live imports, and Darksonn, ctz and cpu are trusted (amends D71, D256)
+## D265: Renovate automerges every update but majors and the toolchain; crates come weekly in one pull request; `just vet` reads live imports, and Darksonn, ctz and cpu are trusted (amends D71, D256; amended by D315)
 
 - **Decision:**
   - **Automerge:** `renovate.json5` asks GitHub to merge, once the ruleset's checks pass (`required`, betterleaks, Conventional Commits), every digest, pin, patch and minor update: images, actions, tools, the oracle's Go modules and crates. A person merges majors, the shared preset's action majors included, a new Rust minor or major with its build image's tag (D57), and a new release in `PREVIOUS`, whose suite runs only on `main` (D239). A new digest of `PREVIOUS`'s tag merges itself: spnngl/images rebuilds every image each Sunday without its cache and pushes the tag again, with the same binary layer and a newer CA bundle; `main`'s run of the suite still catches a broken one. A Rust patch, toolchain and build image's tag together, merges itself too, and so does a new digest of the image's tag: Docker rebuilds `rust:<version>-alpine` on a new Alpine base with the same toolchain. The pull request's checks build with either; `rust-version` (D57) does not move.
@@ -1526,3 +1526,22 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - A run dispatched by hand no longer reports; those of `e2e-nightly.yml` and `next-runtimes.yml` on `main` did.
   - #547, ``e2e-nightly fails``, predates the title and stays open until a person closes it.
 - **Revisit when:** a failure that deserves a page rather than an issue, or a scheduled workflow whose run the issue cannot link to its cause.
+
+## D315: the shared workflows come from `foulsystem/.github`, pinned by commit SHA; Trivy, dependency review and Security Insights join them (amends D27, D265)
+
+- **Decision:** `lint.yml`, `renovate.yml`, `commit-check.yml`, `betterleaks.yml`, `betterleaks-github.yml`, `dependency-review.yml`, `trivy-fs.yml` and `security-insights.yml` call the reusable workflows of `foulsystem/.github` at the commit SHA of its `main`, with a `# main` comment. `spnngl/.github` is no longer called.
+  - **Renovate** bumps the SHA (`foulsystem/.github` is enabled in `renovate.json5`, against the shared preset), and the pull request merges once the ruleset's checks pass (D265).
+  - **Added:** `betterleaks.yml` runs on pushes to `main` too, so code scanning has the base analysis; `betterleaks-github.yml` scans the pull requests, issues and comments daily (and joins `alert.yml`); `dependency-review.yml` checks the dependencies a pull request adds; `trivy-fs.yml` scans `Cargo.lock`, `oracle/go.sum` and the Containerfiles and manifests, and fails on a High or Critical finding with a fixed version; `security-insights.yml` validates `security-insights.yml` against the OpenSSF schema.
+  - **`commit.yml` is `commit-check.yml`:** it checks every commit and the title of the pull request; the branch name is not checked, `m3/05-fetch` and `build/…` not being Conventional Branch's.
+  - **`.trivyignore.yaml`** lists what the design needs, each entry with its paths and its reason: the root users of the development, build and kind node images, and the privileged node-access pod of the benchmark. Trivy reads the base branch's copy on a pull request.
+  - **Not required yet:** `trivy-fs`, `security-insights` and `betterleaks-github` stay outside the ruleset; `dependency-review` joins it in its own change.
+  - **`.betterleaks.toml`** moves to betterleaks 2's format: its `[[allowlists]]` of three test keys are one `prefilter`, which skips those paths; a scan of the history finds nothing.
+  - **Fixed with it:** `golang.org/x/net` v0.60.0 of the oracle, two High advisories, moved to 0.64.0.
+- **Because:**
+  - foulwaf's repository already runs these checks through the same workflows, each with a blocked egress policy, a pinned tool and its tests: one copy to maintain, not two.
+  - A SHA pin makes a change of the shared workflows a pull request here, run by the checks it changes, where `@main` reached every run at once.
+- **Cost:**
+  - The workflows call actions of `foulsystem/.github` at `@main` inside (`setup-trivy`, `setup-betterleaks`, `betterleaks-sarif`): the SHA pins the workflow, not those. They are the same organisation's code, as `@main` was before.
+  - A new SHA waits no days: a branch has no release timestamp, so the preset's `minimumReleaseAge` does not apply to it.
+  - `trivy-fs` fails a pull request on a fixed High or Critical finding that arrived with the day's database, none of its own.
+- **Revisit when:** the shared workflows' actions are pinned by SHA too, or `foulsystem/.github` is released by tag.
