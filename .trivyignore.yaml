@@ -1,0 +1,47 @@
+# What trivy-fs.yml (D314) reports and the design needs. Every entry names its paths and says why; a finding that a
+# change can fix is not listed. Trivy reads the pull request's base branch's copy, so a pull request cannot list its own.
+
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - packaging/Containerfile
+    statement: >-
+      The development image holds the static binary and nothing else, and runs as root (D27, D194): the agent needs
+      root on the node (D13, D32), and the image has no shell or package to attack.
+
+  - id: DS-0002
+    paths:
+      - build/Containerfile
+    statement: >-
+      The build image runs the toolchain and `just dev` on the developer's checkout as root, in a container
+      (D57). It ships nowhere.
+
+  - id: DS-0002
+    paths:
+      - e2e/node/containerd/Containerfile
+      - e2e/node/crio/Containerfile
+    statement: >-
+      A kind node image: systemd is PID 1, as root, in a privileged container that stands in for a node (D59, D63).
+
+  - id: KSV-0010
+    paths:
+      - bench/node.yaml
+    statement: >-
+      The node-access pod runs each benchmark command in the host's namespaces, on the host's PID namespace (D35).
+
+  - id: KSV-0014
+    paths:
+      - bench/node.yaml
+    statement: >-
+      The node-access pod runs the commands it is given and writes where they write (D35).
+
+  - id: KSV-0017
+    paths:
+      - bench/node.yaml
+    statement: The node-access pod is privileged, in a `privileged` namespace, to run in the host's namespaces (D35).
+
+  - id: KSV-0118
+    paths:
+      - bench/node.yaml
+    statement: >-
+      The node-access pod sets no security context, being privileged (D35).
