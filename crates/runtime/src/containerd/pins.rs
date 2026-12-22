@@ -89,8 +89,10 @@ pub(crate) async fn marked(socket: &Path) -> Result<Vec<Reference>, Error> {
 }
 
 async fn listed(client: &mut Images, socket: &Path) -> Result<Vec<Reference>, Error> {
+    // containerd lists only the marked images: a response holds 4 MiB at most, under which all of a large node's do
+    // not fit. A key with dots is quoted (v2.4.2 `pkg/filters/parser.go:39-48`, as `core/images/archive/importer.go:269`).
     let mut request = Request::new(ListImagesRequest {
-        filters: Vec::new(),
+        filters: vec![format!("labels.\"{MARK}\"=={PINNED_VALUE}")],
     });
     with_namespace(&mut request);
     let images = client
@@ -101,7 +103,6 @@ async fn listed(client: &mut Images, socket: &Path) -> Result<Vec<Reference>, Er
         .images;
     Ok(images
         .into_iter()
-        .filter(|image| has(&image.labels, MARK))
         // The agent marks only the names it pins, which are references in full: an image ID, which a reference would
         // read as `docker.io/library/sha256`, is none.
         .filter_map(|image| {

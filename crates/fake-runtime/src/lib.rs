@@ -766,19 +766,39 @@ fn stored(answers: &Answers, name: &str, digest: &str) -> containerd_client::ser
     }
 }
 
-/// containerd's images `List`: every image of `Answers::image_store`; filters are not applied.
+/// containerd's images `List`: each image of `Answers::image_store` that one of the filters matches, or every image
+/// when there is none. The fake reads only filters of the form `labels."<key>"==<value>` (v2.4.2
+/// `pkg/filters/parser.go:39-48`), and refuses another.
 async fn stored_images(
     answers: Arc<Answers>,
     request: http::Request<hyper::body::Incoming>,
 ) -> http::Response<containerd_client::tonic::body::Body> {
-    let service = tower::service_fn(move |_: Request<ListStoredRequest>| {
+    let service = tower::service_fn(move |request: Request<ListStoredRequest>| {
         let answers = Arc::clone(&answers);
         async move {
+            let filters = request
+                .into_inner()
+                .filters
+                .iter()
+                .map(|filter| {
+                    filter
+                        .strip_prefix("labels.\"")
+                        .and_then(|label| label.split_once("\"=="))
+                        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                        .ok_or_else(|| Status::unimplemented(format!("the filter {filter}")))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             Ok::<_, Status>(Response::new(ListStoredResponse {
                 images: answers
                     .image_store
                     .iter()
                     .map(|(name, digest)| stored(&answers, name, digest))
+                    .filter(|image| {
+                        filters.is_empty()
+                            || filters
+                                .iter()
+                                .any(|(key, value)| image.labels.get(key) == Some(value))
+                    })
                     .collect(),
             }))
         }
