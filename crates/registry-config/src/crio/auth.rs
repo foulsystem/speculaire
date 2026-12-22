@@ -442,8 +442,9 @@ fn find_in_parsed(
 
 /// `authPath.parse`: a missing file is an empty one.
 fn read_auth_file(path: &AuthPath) -> Result<AuthFile, Error> {
+    // The file holds passwords: its bytes are wiped.
     let bytes = match std::fs::read(&path.path) {
-        Ok(bytes) => bytes,
+        Ok(bytes) => Zeroizing::new(bytes),
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(AuthFile::default()),
         Err(source) => {
             return Err(Error::Read {

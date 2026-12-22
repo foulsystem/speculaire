@@ -9,6 +9,8 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use secrecy::zeroize::Zeroizing;
+
 use super::Context;
 use super::configfile::{self, Wanted};
 
@@ -143,12 +145,14 @@ pub fn setup(dir: &Path) -> Result<Certs, Error> {
                 });
             }
             let (cert, key) = (dir.join(name), dir.join(&key));
-            // `tls.LoadX509KeyPair` reads both, and fails on a file that is gone.
+            // `tls.LoadX509KeyPair` reads both, and fails on a file that is gone; the key's bytes are wiped.
             for path in [&cert, &key] {
-                std::fs::read(path).map_err(|source| Error::Read {
-                    path: path.clone(),
-                    source,
-                })?;
+                std::fs::read(path)
+                    .map(Zeroizing::new)
+                    .map_err(|source| Error::Read {
+                        path: path.clone(),
+                        source,
+                    })?;
             }
             certs.client.push(ClientCert { cert, key });
         }
