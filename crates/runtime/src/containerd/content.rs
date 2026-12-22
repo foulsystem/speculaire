@@ -5,7 +5,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use containerd_client::services::v1::content_client::ContentClient;
-use containerd_client::services::v1::{InfoRequest, WriteAction, WriteContentRequest};
+use containerd_client::services::v1::{
+    AbortRequest, InfoRequest, WriteAction, WriteContentRequest,
+};
 use containerd_client::tonic::transport::Channel;
 use containerd_client::tonic::{Code, Request, Status};
 use futures_util::StreamExt as _;
@@ -54,8 +56,7 @@ impl Containerd {
     ///
     /// # Errors
     ///
-    /// When containerd is out of reach or refuses the blob, or `chunks` fails: the write is then left uncommitted, and
-    /// containerd drops it.
+    /// When containerd is out of reach or refuses the blob, or `chunks` fails: the write is then aborted.
     pub async fn write(&self, digest: &Digest, mut chunks: Chunks) -> Result<(), Error> {
         let Some(channel) = self.channel().await else {
             return Err(Error::Grpc(Status::unavailable(
@@ -67,9 +68,10 @@ impl Containerd {
             taken.recv().await.map(|message| (message, taken))
         }));
         with_namespace(&mut request);
+        let r#ref = format!("speculaire-{digest}");
         let message = |action: WriteAction, offset: i64, data: Vec<u8>| WriteContentRequest {
             action: action.into(),
-            r#ref: format!("speculaire-{digest}"),
+            r#ref: r#ref.clone(),
             expected: digest.to_string(),
             offset,
             data,
@@ -102,7 +104,7 @@ impl Containerd {
             Ok(())
         };
         let answers = async {
-            let mut answers = ContentClient::new(channel)
+            let mut answers = ContentClient::new(channel.clone())
                 .write(request)
                 .await?
                 .into_inner();
@@ -110,7 +112,15 @@ impl Containerd {
             Ok::<_, Status>(())
         };
         match tokio::join!(answers, feed) {
-            (_, Err(err)) => Err(err),
+            (_, Err(err)) => {
+                // containerd keeps an uncommitted write for a day (v2.4.2 `core/metadata/content.go:458`), and does
+                // not abort it when the stream ends (`plugins/services/content/contentserver/contentserver.go:437`).
+                // An abort that fails leaves it to that expiry.
+                let mut abort = Request::new(AbortRequest { r#ref });
+                with_namespace(&mut abort);
+                let _ = ContentClient::new(channel).abort(abort).await;
+                Err(err)
+            }
             (Err(status), Ok(())) if status.code() == Code::AlreadyExists => Ok(()),
             (Err(status), Ok(())) => Err(Error::Grpc(status)),
             (Ok(()), Ok(())) => Ok(()),
