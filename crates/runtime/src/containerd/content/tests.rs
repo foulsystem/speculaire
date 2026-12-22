@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use containerd_client::services::v1::{
-    Info, InfoRequest, InfoResponse, ReadContentRequest, ReadContentResponse, WriteAction,
-    WriteContentRequest, WriteContentResponse,
+    AbortRequest, Info, InfoRequest, InfoResponse, ReadContentRequest, ReadContentResponse,
+    WriteAction, WriteContentRequest, WriteContentResponse,
 };
 use containerd_client::tonic::server::Grpc;
 use containerd_client::tonic::{Code, Request, Response, Status, Streaming};
@@ -190,6 +190,8 @@ struct Behaviour {
     connections: AtomicUsize,
     /// The messages of each `Write`.
     written: Mutex<Vec<Vec<WriteContentRequest>>>,
+    /// The ref of each `Abort`.
+    aborted: Mutex<Vec<String>>,
 }
 
 impl Behaviour {
@@ -238,11 +240,37 @@ fn namespaced<T>(request: &Request<T>) -> Result<(), Status> {
     }
 }
 
+/// The content service's `Abort`, which records the ref.
+async fn abort(
+    behaviour: &Arc<Behaviour>,
+    request: hyper::Request<hyper::body::Incoming>,
+) -> hyper::Response<containerd_client::tonic::body::Body> {
+    let behaviour = Arc::clone(behaviour);
+    let svc = tower::service_fn(move |request: Request<AbortRequest>| {
+        let behaviour = Arc::clone(&behaviour);
+        async move {
+            namespaced(&request)?;
+            behaviour
+                .aborted
+                .lock()
+                .unwrap()
+                .push(request.into_inner().r#ref);
+            Ok(Response::new(()))
+        }
+    });
+    Grpc::new(ProstCodec::<(), AbortRequest>::default())
+        .unary(svc, request)
+        .await
+}
+
 async fn content_service(
     blobs: &Blobs,
     behaviour: &Arc<Behaviour>,
     request: hyper::Request<hyper::body::Incoming>,
 ) -> hyper::Response<containerd_client::tonic::body::Body> {
+    if request.uri().path() == "/containerd.services.content.v1.Content/Abort" {
+        return abort(behaviour, request).await;
+    }
     let blobs = Arc::clone(blobs);
     let behaviour = Arc::clone(behaviour);
     let mut grpc_info = Grpc::new(ProstCodec::<InfoResponse, InfoRequest>::default());
@@ -527,7 +555,7 @@ async fn a_blob_is_written_in_messages_of_a_mebibyte_and_committed_under_its_dig
 }
 
 #[tokio::test]
-async fn a_blob_containerd_holds_is_left_and_a_failed_read_commits_nothing() {
+async fn a_blob_containerd_holds_is_left_and_a_failed_read_commits_nothing_and_is_aborted() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("containerd.sock");
     let held = pattern(10);
@@ -554,6 +582,11 @@ async fn a_blob_containerd_holds_is_left_and_a_failed_read_commits_nothing() {
             .all(|message| message.action != i32::from(WriteAction::Commit)),
         "{:?}",
         shapes(&written)
+    );
+    // containerd would keep the uncommitted write for a day.
+    assert_eq!(
+        *service.aborted.lock().unwrap(),
+        [format!("speculaire-{other}")]
     );
 
     // A write containerd refuses other than as held is an error.
