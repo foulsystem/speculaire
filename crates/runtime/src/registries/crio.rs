@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use speculaire_registry_config::crio::auth::{self, Lookup};
 use speculaire_registry_config::crio::registries::{self, Config};
@@ -30,6 +31,8 @@ struct Snapshot {
     auth: auth::Files,
     /// The trust of each host that has a directory in `certs.d`, by the name of the directory (D92).
     tls: BTreeMap<String, Tls>,
+    /// Whether a request reached a credential helper, which warns once per read.
+    helper_seen: AtomicBool,
 }
 
 /// The registry config of a node that runs CRI-O, as `reload` last read it.
@@ -90,7 +93,12 @@ impl CrioRegistries {
                 )
             }));
             let tls = read_trust(&context, problems);
-            Ok(Snapshot { config, auth, tls })
+            Ok(Snapshot {
+                config,
+                auth,
+                tls,
+                helper_seen: AtomicBool::new(false),
+            })
         };
         let snapshot = snapshot();
         (paths, snapshot)
@@ -174,7 +182,7 @@ fn source(snapshot: &Snapshot, reference: &str, insecure: bool) -> Option<Source
         _ => (authority, authority),
     };
     let key = format!("{host}/{repository}");
-    let credentials = credentials(&snapshot.config, &snapshot.auth, &key, reference);
+    let credentials = credentials(snapshot, &key, reference);
     let trust = snapshot.tls.get(host).cloned().unwrap_or_default();
     let candidates = if insecure {
         vec![
@@ -240,8 +248,11 @@ fn read_trust(context: &Context, problems: &mut Vec<String>) -> BTreeMap<String,
 
 /// Who to be at a registry: the first login of the credential files for the repository, its namespaces and its
 /// registry. A credential helper is not run (D80): its registry is reached anonymously, and logged.
-fn credentials(config: &Config, auth: &auth::Files, key: &str, reference: &str) -> Credentials {
-    match auth.credentials(&config.credential_helpers, key) {
+fn credentials(snapshot: &Snapshot, key: &str, reference: &str) -> Credentials {
+    match snapshot
+        .auth
+        .credentials(&snapshot.config.credential_helpers, key)
+    {
         Ok(Lookup::Found(found)) => {
             use secrecy::ExposeSecret as _;
             let has_token = !found.identity_token.expose_secret().is_empty();
@@ -252,8 +263,16 @@ fn credentials(config: &Config, auth: &auth::Files, key: &str, reference: &str) 
             }
         }
         Ok(Lookup::NotFound) => Credentials::Anonymous,
-        Ok(Lookup::Helper(helper)) => {
+        // Warned at the first request of a read, as each request reaches it.
+        Ok(Lookup::Helper(helper)) if !snapshot.helper_seen.swap(true, Ordering::Relaxed) => {
             warn!(
+                reference,
+                helper, "the login is in a credential helper, which the agent does not run"
+            );
+            Credentials::Anonymous
+        }
+        Ok(Lookup::Helper(helper)) => {
+            debug!(
                 reference,
                 helper, "the login is in a credential helper, which the agent does not run"
             );

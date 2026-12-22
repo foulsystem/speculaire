@@ -292,17 +292,25 @@ fn an_identity_token_beside_the_login_is_kept_for_the_token_endpoint() {
 }
 
 #[test]
-fn a_credential_helper_or_an_unreadable_file_means_anonymous() {
+fn a_credential_helper_means_anonymous_and_warns_once_per_read() {
+    const HELPER: &str = "the login is in a credential helper";
+    let capture = crate::fixture::Capture::default();
+    let _guard = capture.install();
     let node = Node::new();
     node.put(
         "/etc/containers/registries.conf",
         "credential-helpers = [\"ecr-login\"]\n",
     );
-    let sources = node
-        .registries()
-        .sources("quay.io/org/app", tag("1"))
-        .unwrap();
-    assert!(matches!(sources[0].credentials, Credentials::Anonymous));
+    let registries = node.registries();
+    for _ in 0..3 {
+        let sources = registries.sources("quay.io/org/app", tag("1")).unwrap();
+        assert!(matches!(sources[0].credentials, Credentials::Anonymous));
+    }
+    assert_eq!(capture.count(tracing::Level::WARN, HELPER), 1);
+    assert_eq!(capture.count(tracing::Level::DEBUG, HELPER), 2);
+    registries.reload().unwrap();
+    registries.sources("quay.io/org/app", tag("1")).unwrap();
+    assert_eq!(capture.count(tracing::Level::WARN, HELPER), 2);
 }
 
 /// The user name of the login for `name`, none for an anonymous source.
