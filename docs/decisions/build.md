@@ -910,7 +910,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** `just bench` (D35) shows a pull slower for it, or mimalloc stops asking for huge pages by default.
 
 
-## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225, D269, D272)
+## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225, D269, D272, D314)
 
 - **Decision:**
   - **Mode:** `SPECULAIRE_E2E_INSTALL=daemonset` (`unit` by default) makes every `just e2e*` recipe act on a cluster whose name and scrape directory end in `-ds`. `e2e-up` writes each node's `/etc/speculaire/config.toml` and copies the binary as for the unit, since the suites run the CLI on nodes; then labels the control plane and the first worker `speculaire.e2e/reflector`, the reflectors' nodes of D94, Envoy kept, and runs `helm install --wait` of spnngl/charts' `charts/speculaire` with `e2e/chart/values.yaml`: `config.source: host`, the node's trust store, which holds the public upstream's CA, and the reflectors' label. On CRI-O, `e2e/chart/crio.yaml` mounts the private upstream's auth file, and each node sets `auto_reload_registries = true` in `/etc/crio/crio.conf.d/10-e2e-auto-reload.conf` (D201).
@@ -1162,7 +1162,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - An external audit costs more than the project's size bears; the user chose a self review.
 - **Revisit when:** a report misses one of the times, or a second maintainer joins.
 
-## D249: The unit install's suites run weekly on containerd's and CRI-O's main (amends D63, D113)
+## D249: The unit install's suites run weekly on containerd's and CRI-O's main (amends D63, D113; amended by D314)
 
 - **Decision:**
   - `next-runtimes.yml` runs every Monday and by `workflow_dispatch`, outside `required`: two legs, containerd's main and CRI-O's main, each on Kubernetes' newest minor, on `ubuntu-26.04` (x86_64), the unit install's IPv4 pass with the catalog check (D182). A failed run on the default branch opens one issue labelled `next-runtimes`, or comments on the open one, as `e2e-nightly.yml` does.
@@ -1179,7 +1179,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - CRI-O's main at `2eb61527`, version 1.38.0 on NRI v0.12.5: every suite but `gate` passes. `gate` fails on D180's tripwire, `gate.rs:1415`: its NRI drops a closed plugin before the validator counts it (containerd/nri#338), and the first container created after the agent stops is rejected. The upstream fix closes D180's gap on CRI-O; the steps after the tripwire, D198's among them, did not run.
 - **Revisit when:** containerd publishes builds of main, or a break on one architecture alone gets past this run to a release.
 
-## D250: Scheduled workflows pass 7 runs in a row before a minor release; CodeQL is GitHub's default setup (amends D27; amended by D256, D257)
+## D250: Scheduled workflows pass 7 runs in a row before a minor release; CodeQL is GitHub's default setup (amends D27; amended by D256, D257, D314)
 
 - **Decision:**
   - `just ci-streak` lists the last 7 scheduled runs on `main` of each workflow with a schedule, and fails unless all 7 of each passed. It runs by hand before a minor release; no workflow runs it.
@@ -1509,3 +1509,20 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **rayon:** a batch shows in a profile.
   - **verifiers:** one verifies async Rust on stable, or a pure function too large for Kani's bound needs a proof.
   - **fearless_simd:** a loop of ours shows in a profile.
+
+
+## D314: `alert.yml` keeps one issue per failing scheduled workflow (amends D208, D249, D250)
+
+- **Decision:** `alert.yml` runs when a scheduled run of `advisories`, `bench`, `e2e-nightly`, `fuzz`, `load`, `next-runtimes`, `rapx` or `scale` completes. A run that failed or timed out opens the issue ``Scheduled <workflow> fails``, or comments on the open one; a run that passed closes it. A cancelled or skipped run, and a run another trigger started, does nothing.
+  - **Job:** `issues: write` alone, nothing checked out, no artifact read; the trigger carries zizmor's `dangerous-triggers` ignore with that reason.
+  - **Gone:** the `report` jobs of `e2e-nightly.yml` and `next-runtimes.yml`, and their `e2e-nightly` and `next-runtimes` labels. The run's page lists the failed jobs.
+  - **A new scheduled workflow** joins `alert.yml`'s list in the change that adds it.
+- **Because:**
+  - Two workflows opened an issue and none closed it; a nightly that failed once and passed since stayed open until a person closed it. The other six scheduled workflows told nobody: `just ci-streak` (D250) shows a streak only when someone runs it.
+  - One workflow for all of them is one place to read and one rule: the issue follows the schedule's last result.
+  - It is foulwaf's `alert.yml` (D94, D96), with the list of workflows spnngl/speculaire has.
+- **Cost:**
+  - `workflow_run` runs the file as the default branch has it, so a change to `alert.yml` reports from its merge on.
+  - A run dispatched by hand no longer reports; those of `e2e-nightly.yml` and `next-runtimes.yml` on `main` did.
+  - #547, ``e2e-nightly fails``, predates the title and stays open until a person closes it.
+- **Revisit when:** a failure that deserves a page rather than an issue, or a scheduled workflow whose run the issue cannot link to its cause.
