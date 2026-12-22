@@ -56,6 +56,21 @@ impl ParseError {
     }
 }
 
+/// A serde message without the value it quotes: a password where a table belongs gives `invalid type: string "…",
+/// expected struct Auth`, of which only `invalid type, expected struct Auth` is kept (D37).
+pub(crate) fn unquoted(message: &str) -> String {
+    let Some(kind) = ["invalid type", "invalid value", "unknown variant"]
+        .into_iter()
+        .find(|kind| message.starts_with(kind))
+    else {
+        return message.to_owned();
+    };
+    match message.rsplit_once(", expected ") {
+        Some((_, expected)) => format!("{kind}, expected {expected}"),
+        None => kind.to_owned(),
+    }
+}
+
 /// The line and column of a byte span's start in `text`.
 fn position(text: &str, span: Option<Range<usize>>) -> Option<(usize, usize)> {
     span.map(|span| {
@@ -92,7 +107,7 @@ pub(crate) fn from_toml<T: DeserializeOwned>(
         ParseError {
             key,
             position: position(text, e.span()),
-            message: e.message().to_owned(),
+            message: unquoted(e.message()),
         }
     })
 }
@@ -101,7 +116,7 @@ pub(crate) fn from_toml<T: DeserializeOwned>(
 pub(crate) fn from_value<T: DeserializeOwned>(value: toml::Value) -> Result<T, ParseError> {
     serde_path_to_error::deserialize(value).map_err(|e| {
         let key = e.path().to_string();
-        ParseError::new(key, e.into_inner().to_string())
+        ParseError::new(key, unquoted(&e.into_inner().to_string()))
     })
 }
 

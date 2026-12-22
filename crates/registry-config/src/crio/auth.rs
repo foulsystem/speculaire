@@ -24,6 +24,7 @@ use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use super::Context;
 use super::registries::AUTHENTICATION_FILE_HELPER;
 use crate::ParseError;
+use crate::error::unquoted;
 
 /// A registry login.
 #[derive(Clone, Debug)]
@@ -260,7 +261,7 @@ pub fn parse_auth_file(text: &str, legacy: bool) -> Result<AuthFile, ParseError>
         fields(&mut json)
     };
     file.and_then(|file| json.end().map(|()| file))
-        .map_err(|e| ParseError::new("", e.to_string()).at(e.line(), e.column()))
+        .map_err(|e| ParseError::new("", unquoted(&e.to_string())).at(e.line(), e.column()))
 }
 
 /// `getPathToAuth` on Linux, without `$XDG_RUNTIME_DIR` (D235): the file `ctx` names and whether it was named, or the

@@ -1,4 +1,4 @@
-//! Tracing a config at `trace` level prints no secret (D37).
+//! Tracing a config at `trace` level, or the error of a malformed one, prints no secret (D37).
 //!
 //! A test binary of its own: tracing caches whether a callsite is enabled, so a test that installs a subscriber must run
 //! in a process where no other test has already hit the callsites without one.
@@ -8,12 +8,29 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use speculaire_registry_config::containerd::config;
+use speculaire_registry_config::crio::auth;
 
-fn registry_of(text: &str) -> config::Registry {
+fn load(text: &str) -> Result<config::Registry, config::LoadError> {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let path: &Path = &dir.path().join("config.toml");
     std::fs::write(path, text).expect("a file");
-    config::load(path).expect("a config")
+    config::load(path)
+}
+
+fn registry_of(text: &str) -> config::Registry {
+    load(text).expect("a config")
+}
+
+/// An error and its sources, as the agent logs them.
+fn chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(next) = source {
+        text.push_str(": ");
+        text.push_str(&next.to_string());
+        source = next.source();
+    }
+    text
 }
 
 /// A writer that keeps what the subscriber prints.
@@ -66,5 +83,39 @@ Authorization = ["Bearer hunter2-header"]
         // The message leaves the secret out: a failing run would otherwise log it.
         assert!(!printed.contains(secret), "a secret is printed: {printed}");
         assert!(!format!("{registry:?}").contains(secret));
+    }
+}
+
+/// A secret where a table belongs, a common slip, fails the parse with the key and the position, never the value.
+#[test]
+fn a_malformed_file_names_no_secret_in_its_error() {
+    let containerd = load(
+        r#"version = 3
+[plugins."io.containerd.cri.v1.images".registry.configs."a.io"]
+auth = "aHVudGVyMi1hdXRo"
+"#,
+    )
+    .expect_err("a type error");
+    let containerd = chain(&containerd);
+    assert!(
+        containerd.contains("a.io"),
+        "the key is named: {containerd}"
+    );
+    let errors = [
+        containerd,
+        chain(
+            &auth::parse_auth_file(r#"{"auths":{"a.io":"aHVudGVyMi1hdXRo"}}"#, false)
+                .expect_err("a type error"),
+        ),
+        chain(
+            &auth::parse_auth_file(r#"{"a.io":"aHVudGVyMi1hdXRo"}"#, true)
+                .expect_err("a type error"),
+        ),
+    ];
+    for error in errors {
+        assert!(
+            !error.contains("aHVudGVyMi1hdXRo"),
+            "a secret is printed: {error}"
+        );
     }
 }
