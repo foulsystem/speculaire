@@ -4,3 +4,14 @@ rules:
   # actionlint rejects the `$/...` self-repository syntax.
   self-repository:
     disable: true
+  # foulsystem/.github has no release: its workflows are pinned by the SHA of `main`, which the comment names (D315).
+  ref-version-mismatch:
+    ignore:
+      - betterleaks-github.yml
+      - betterleaks.yml
+      - commit-check.yml
+      - dependency-review.yml
+      - lint.yml
+      - renovate.yml
+      - security-insights.yml
+      - trivy-fs.yml
