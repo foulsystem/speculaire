@@ -50,6 +50,7 @@ jobs:
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
+          fallback: none
       # Caches ~/.cargo/bin, so `rapx-install` skips the build until the pin changes.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

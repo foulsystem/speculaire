@@ -46,6 +46,7 @@ jobs:
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+          fallback: none
       # A failure prints the shrunk case and its seed: add the seed to the test's proptest-regressions/ file.
       - run: just properties
 
@@ -107,6 +108,7 @@ jobs:
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-fuzz@${{ env.CARGO_FUZZ_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+          fallback: none
       # Each run grows its target's corpus from the last one: a key per run, restored from the newest.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
