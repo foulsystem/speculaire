@@ -3283,6 +3283,7 @@ dependencies = [
  "tonic-prost",
  "tower",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

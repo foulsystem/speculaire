@@ -15,7 +15,7 @@ use speculaire_oci::reference::Digest;
 use speculaire_oci::tagged::Tagged;
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::cri::{self, ListedImage};
 use crate::node::Stopping;
@@ -190,11 +190,13 @@ pub(crate) async fn follow<W, F>(
     W: FnMut(mpsc::Sender<()>) -> F,
     F: Future<Output = Lost>,
 {
+    // A runtime out of reach warns at the first loss after a list was read, and the retries log at debug.
+    let mut listed = true;
     loop {
         let (hint, hints) = mpsc::channel(1);
         let lost = tokio::select! {
             () = updates.closed() => return,
-            lost = relist(socket, updates, every, hints, watch(hint)) => lost,
+            lost = relist(socket, updates, every, hints, watch(hint), &mut listed) => lost,
         };
         // The agent's own teardown cut the connection: that is no failure to report.
         if stopping.is_set() {
@@ -202,11 +204,15 @@ pub(crate) async fn follow<W, F>(
         }
         match lost {
             Lost::Closed => return,
-            Lost::Unreachable(error) => {
+            Lost::Unreachable(error) if listed => {
                 warn!(%error, "{runtime}'s image list cannot be followed: reading it again");
+            }
+            Lost::Unreachable(error) => {
+                debug!(%error, "{runtime}'s image list cannot be followed: reading it again");
             }
             Lost::Ended => warn!("{runtime}'s image hints stopped: reading its image list again"),
         }
+        listed = false;
         tokio::select! {
             () = updates.closed() => return,
             () = tokio::time::sleep(RETRY) => {}
@@ -222,13 +228,14 @@ pub(crate) async fn follow<W, F>(
 const SETTLE: Duration = Duration::from_secs(1);
 
 /// Reads the list at the start, [`SETTLE`] after the start and after the last hint, every `every` and at each hint,
-/// and sends it or what changed, until `watching` ends.
+/// and sends it or what changed, until `watching` ends. Each read sets `listed`.
 async fn relist(
     socket: &Path,
     updates: &mpsc::Sender<Update>,
     every: Duration,
     mut hints: mpsc::Receiver<()>,
     watching: impl Future<Output = Lost>,
+    listed: &mut bool,
 ) -> Lost {
     let mut watching = std::pin::pin!(watching);
     let mut tick = tokio::time::interval(every);
@@ -250,11 +257,11 @@ async fn relist(
                 false
             }
         };
-        let listed = match cri::list_images(socket).await {
-            Ok(listed) => listed,
+        let images: Vec<Image> = match cri::list_images(socket).await {
+            Ok(images) => images.iter().filter_map(Image::from_listed).collect(),
             Err(e) => return Lost::Unreachable(e.to_string()),
         };
-        let images: Vec<Image> = listed.iter().filter_map(Image::from_listed).collect();
+        *listed = true;
         let sent = if whole {
             known = images
                 .iter()
