@@ -38,7 +38,7 @@ jobs:
       # The e2e suites' cosign (D112) and regctl.
       COSIGN_IMAGE: "ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d"
       REGCTL_IMAGE: "ghcr.io/regclient/regctl:v0.12.0-alpine@sha256:9e642a78893563b4c1d067b7bd2b633a49159811558028ac96218519eb211a24"
-      REGISTRY_IMAGE: "docker.io/library/registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a"
+      REGISTRY_IMAGE: "docker.io/library/registry:3.1.5@sha256:4462e9291b968e7103f505f94c7613450e6939a5e74809470b3984353f116e8e"
       SYFT_IMAGE: "ghcr.io/anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03"
       BUILDKIT_IMAGE: "docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c"
       SCANNER_IMAGE: "docker.io/docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430"
