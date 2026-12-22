@@ -51,6 +51,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/docker-hub-mirrors
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           # renovate: datasource=crate depName=just
@@ -80,8 +81,8 @@ jobs:
           tool regctl "$REGCTL_IMAGE regctl"
           tool syft "$SYFT_IMAGE"
           echo "$bin" >> "$GITHUB_PATH"
-          # BuildKit pulls its SBOM scanner from Docker Hub's mirror (D122).
-          printf '[registry."docker.io"]\n  mirrors = ["mirror.gcr.io"]\n' > "$RUNNER_TEMP/buildkitd.toml"
+          # BuildKit pulls its SBOM scanner from Docker Hub's mirrors (D122, D318).
+          printf '[registry."docker.io"]\n  mirrors = ["mirror.gcr.io", "public.ecr.aws/docker"]\n' > "$RUNNER_TEMP/buildkitd.toml"
           docker buildx create --name fixtures --driver docker-container \
             --driver-opt "image=$(just hub-pull "$BUILDKIT_IMAGE")" --buildkitd-config "$RUNNER_TEMP/buildkitd.toml"
       # One `FROM scratch` image per case, each with one file of its own, so each has its own digest. The file is an

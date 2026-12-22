@@ -644,7 +644,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Because:**
   - CI's musl, conformance and oracle jobs, the mutants shards and the load, deep and bench workflows pull these images, under the same anonymous limit as e2e.
   - Each source serves the digest's bytes or none: two clean builds of the musl binary on the base pulled from mirror.gcr.io have the same SHA-256 (D57).
-- **Cost:** `docker build` of `build/Containerfile` without `just image` still pulls its base from Docker Hub.
+- **Cost:** `docker build` of `build/Containerfile` without `just image` still pulls its base from Docker Hub, off CI (D318).
 - **Revisit when:** D120 is revisited.
 
 ## D125: Off Linux, `just mutants` runs in the dev image and builds in the volume (amends D57, D74, D118; amended by D293)
@@ -1572,3 +1572,12 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - install-action's default falls back to `cargo binstall` and then `cargo install` when a tool has no pinned manifest entry or its download fails: it fetches unverified binaries or builds from crates.io on a runner. `none` makes that a failure the pull request shows.
 - **Cost:** a tool install-action cannot fetch from its manifest fails the job until the manifest has it, where it was installed by another route. One more job and an artifact round trip (about 20 s).
 - **Revisit when:** the upload API accepts the repository's reports: `fail-on-error` goes, and the job is checked on a coverage drop (D72).
+
+## D318: CI's runners pull Docker Hub's images from mirrors for every `docker pull` (amends D122)
+
+- **Decision:**
+  - The local action `.github/actions/docker-hub-mirrors` writes `/etc/docker/certs.d/docker.io/hosts.toml`: mirror.gcr.io, then `public.ecr.aws/docker` (`override_path`, `library/*` only), then Docker Hub, each with `pull`, `resolve` and `referrers`. dockerd's containerd image store reads it at each pull.
+  - `e2e`, `image`, `bench`, `load`, `scale` and `fixtures` use it after their checkout. `musl` writes the same file in a step before its checkout: it checks out its caller's tag, and poutine's `untrusted_checkout_exec` flags a local action run after a checkout of a ref the workflow does not choose. `fixtures`' BuildKit mirrors list both hosts too (BuildKit takes a path in a mirror).
+- **Because:** `just hub-pull` covers the recipes' images only; a plain `docker pull`, `docker run` or a `FROM` a recipe forgot, and an action's own image, counted against the runner's anonymous Docker Hub limit. The runner's dockerd now applies the order to all of them, as `foulsystem/.github`'s `rust-ci.yml` does at 84ed176.
+- **Cost:** `musl.yml` holds a copy of the action's file, which a change to one must make to the other. The file is a runner's dockerd setting, so a job that pulls through another client (kind's nodes, BuildKit in its container) keeps its own mirror list (D120).
+- **Revisit when:** D122 or D120 is.

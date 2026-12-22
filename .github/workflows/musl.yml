@@ -39,6 +39,20 @@ jobs:
         with:
           egress-policy: audit
 
+      # Docker Hub's pull limits: `.github/actions/docker-hub-mirrors`' file, written here before the checkout of the
+      # caller's tag, after which poutine refuses a local action (D318). Keep the two the same.
+      - name: Pull Docker Hub images from mirrors
+        run: |
+          sudo install -D -m 0644 /dev/stdin /etc/docker/certs.d/docker.io/hosts.toml <<'EOF'
+          server = "https://registry-1.docker.io"
+
+          [host."https://mirror.gcr.io"]
+            capabilities = ["pull", "resolve", "referrers"]
+
+          [host."https://public.ecr.aws/v2/docker"]
+            capabilities = ["pull", "resolve", "referrers"]
+            override_path = true
+          EOF
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
