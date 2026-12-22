@@ -317,7 +317,7 @@ mod tests {
     use clap::{CommandFactory, Parser as _};
     use speculaire_runtime::detect::{Runtime, Sockets};
 
-    use super::{Cli, Command, RuntimeArg, node, version};
+    use super::{Cli, Command, node, version};
 
     #[test]
     fn cli_is_consistent() {
@@ -342,9 +342,6 @@ mod tests {
             Command::Unconfigure { force: true, .. }
         ));
         assert!(Cli::try_parse_from(["speculaire", "configure", "--runtime", "docker"]).is_err());
-        let none = RuntimeArg { runtime: None };
-        // The sockets of the machine running the tests answer nothing, or one runtime.
-        let _ = none.resolve(&Sockets::system());
     }
 
     #[test]
