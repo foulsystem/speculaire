@@ -2,17 +2,18 @@
 title = "Speculaire"
 minVersion = "1.9.0"
 
+# Keys made for the tests and the fixtures, which protect nothing:
+# - crates/registry-config/tests/data/test-key.pem: a throwaway key the oracle tests write to disk for Go to load;
+# - fixtures/node/*: the mirror's keys a release's `configure` made in a container for `just node-fixtures`;
+# - crates/pki/tests/fixtures/kubelet-client.pem: kubelet's ML-DSA-65 pair, which
+#   `crates/pki/tests/fixtures/kubelet.go` made with Go.
+prefilter = '''
+matchesAny(attributes["path"], [
+    `^crates/registry-config/tests/data/test-key\.pem$`,
+    `^fixtures/node/.+/(server\.key|client\.pem|client\.key)$`,
+    `^crates/pki/tests/fixtures/kubelet-client\.pem$`,
+])
+'''
+
 [extend]
 useDefault = true
-
-[[allowlists]]
-description = "A throwaway key made for the tests: the oracle tests write it to disk for Go to load. It protects nothing."
-paths = ["""crates/registry-config/tests/data/test-key\\.pem"""]
-
-[[allowlists]]
-description = "The mirror's keys a release's `configure` made in a container for `just node-fixtures`. They protect nothing."
-paths = ["""fixtures/node/.+/(server\\.key|client\\.pem|client\\.key)"""]
-
-[[allowlists]]
-description = "kubelet's ML-DSA-65 pair, which `crates/pki/tests/fixtures/kubelet.go` made with Go for the tests. It protects nothing."
-paths = ["""crates/pki/tests/fixtures/kubelet-client\\.pem"""]
