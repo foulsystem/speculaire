@@ -306,7 +306,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Limit:** the artifacts of a root removed while its own discovery runs stay until that discovery ends.
 - **Revisit when:** discoveries of different roots run in parallel, or a root's own discovery outlasts the 2 s often.
 
-## D145: A bundle is verified once per trust root, with any identity, then matched to each authority (amends D8, D20, D43, D143; amended by D147)
+## D145: A bundle is verified once per trust root, with any identity, then matched to each authority (amends D8, D20, D43, D143; amended by D147, D323)
 
 - **Decision:**
   - `speculaire_verify::Signatures::check` reads each `Kind::Bundle` artifact whose subject is the image, its bundle the manifest's last blob, and returns one result per authority of the policy: who signed the bundle that satisfies it, or why none does. The policy's signature check passes when one authority passes (D11).
@@ -393,7 +393,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** SPDX 3 or CycloneDX 2 JSON shows up in attestations, or content rules (D12's later) need the packages themselves.
 
 
-## D151: The engine keeps verdicts in memory, per listed root, retried 10 s doubling to 5 min by its own discovery (amends D20, D121, D126; amended by D152, D154)
+## D151: The engine keeps verdicts in memory, per listed root, retried 10 s doubling to 5 min by its own discovery (amends D20, D121, D126; amended by D152, D154, D323)
 
 - **Decision:**
   - **Feed:** `speculaire_artifacts::follow` tells the engine, on an unbounded channel, each change of the listed roots and their names (`Found::Listed`) and the end of each discovery or a root found recorded (`Found::Ended`). The engine in `speculaire_verify::engine` verifies one root at a time in its own task.
@@ -558,3 +558,16 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - A 5xx, no answer or a broken body say nothing about the artifact. A 4xx is the registry's answer: a registry without the referrers API answers 404 by the distribution spec, some 400 or 405, and ending on those would leave every image of such a registry `Unverifiable`.
 - **Cost:** a registry that answers 5xx for long to one request of a root's discovery leaves the root `Unverifiable` until it heals, where its other artifacts could have passed it before.
 - **Revisit when:** a registry answers a lasting 5xx, as for an API it lacks.
+
+## D323: A torn blob drops the records naming it, and a retry discovers a root no longer recorded (amends D145, D151)
+
+- **Decision:**
+  - **Store:** `Store::read` of a held blob whose bytes no longer match its digest deletes the blob, as before, and the record of each root that is the blob or whose artifacts name it.
+  - **Engine:** a due retry of a root discovered before verifies it only while the store still records it; otherwise it starts its own discovery, as for a root never discovered (D151).
+  - The policy reading the torn blob stays `Unverifiable` (D145) until that discovery records the root again.
+- **Because:**
+  - A record is never discovered again (D121): with the blob gone and the record kept, the policy stayed `Unverifiable` until the root left the list, and `Store::read`'s claim that discovery fetches the blob again held for no caller.
+  - Dropping the record reuses the path a root without record already takes. Reading an absent bundle as no signature instead would turn a local fault into `Rejected`, which D145 and D20 forbid, and would still never fetch the blob.
+  - The store syncs a blob before linking it, so only a disk fault or a hand tears one: a rare path, read only by verification.
+- **Cost:** a torn blob costs the root's whole discovery, not that one blob.
+- **Revisit when:** blobs tear often enough that refetching one blob alone pays.

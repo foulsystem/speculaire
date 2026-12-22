@@ -258,12 +258,12 @@ impl Store {
         Discovering { store: self, id }
     }
 
-    /// The content of the blob `digest`, if held. A blob whose bytes no longer match `digest`, torn by a crash or
-    /// changed by hand, is deleted and absent: discovery fetches it again.
+    /// The content of the blob `digest`, if held. A blob whose bytes no longer match `digest`, changed by hand or by the
+    /// disk, is deleted and absent, and so is the record of each root naming it: discovery fetches it again (D323).
     ///
     /// # Errors
     ///
-    /// When the blob is held but cannot be read, or, no longer matching, deleted.
+    /// When the blob is held but cannot be read, or, no longer matching, it or a record naming it cannot be deleted.
     pub async fn read(&self, digest: &Digest) -> Result<Option<Vec<u8>>, Error> {
         let path = self.path(digest);
         let mut hash = Hash::new(digest);
@@ -288,11 +288,38 @@ impl Store {
             Ok((bytes, false)) => {
                 warn!(%digest, "a blob that no longer matches its digest is deleted");
                 self.removed(digest.clone(), bytes.len() as u64);
+                self.forget(digest).await?;
                 Ok(None)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(io_error(&path, e)),
         }
+    }
+
+    /// Deletes the record of each root that is the blob `digest` or names it, so that discovery runs for the root again.
+    async fn forget(&self, digest: &Digest) -> Result<(), Error> {
+        let naming: Vec<Digest> = self
+            .roots()
+            .iter()
+            .filter(|(root, artifacts)| {
+                *root == digest
+                    || artifacts.iter().any(|artifact| {
+                        artifact.manifest == *digest || artifact.blobs.contains(digest)
+                    })
+            })
+            .map(|(root, _)| root.clone())
+            .collect();
+        for root in naming {
+            let path = self.record_path(&root);
+            match tokio::fs::remove_file(&path).await {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io_error(&path, e)),
+            }
+            self.roots().remove(&root);
+            info!(%root, "the record of a root naming a deleted blob is deleted");
+        }
+        Ok(())
     }
 
     /// Counts the blob `digest` of `size` bytes as deleted.

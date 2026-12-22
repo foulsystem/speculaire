@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use metrics_exporter_prometheus::PrometheusBuilder;
-use speculaire_artifacts::Store;
 use speculaire_artifacts::discover::{Error, Reason};
 use speculaire_artifacts::follow::{Found, Roots, roots};
 use speculaire_artifacts::testing::{FIXTURES, Fixture};
+use speculaire_artifacts::{Artifact, Kind, Store};
 use speculaire_oci::reference::Digest;
 use speculaire_runtime::identity::Identified;
 use speculaire_runtime::images::{Image, List, RepoDigest, Update};
@@ -362,6 +362,46 @@ async fn an_unverifiable_key_is_tried_again_after_10_s_doubling_up_to_5_min() {
     assert_eq!(&*reason, "artifacts unreachable");
     assert_eq!(retry_at, start + Duration::from_secs(910) + RETRY_MAX);
     assert_eq!(RETRY_FIRST, Duration::from_secs(10));
+}
+
+/// A bundle the store finds torn drops the root's record: the retry discovers the root again (D151, D323).
+#[tokio::test(start_paused = true)]
+async fn a_root_whose_bundle_is_torn_is_discovered_again_at_its_retry() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let store = Arc::new(Store::open(dir.path()).expect("the store opens"));
+    let root = digest(10);
+    let bundle = speculaire_oci::hash::of("sha256", b"bundle").expect("sha256 hashes");
+    store
+        .keep(&bundle, b"bundle")
+        .await
+        .expect("the bundle is kept");
+    let artifact = Artifact {
+        target: root.clone(),
+        manifest: digest(11),
+        kind: Kind::Bundle,
+        blobs: vec![bundle.clone()],
+    };
+    store
+        .record(&root, &[artifact])
+        .await
+        .expect("the root is recorded");
+    let torn = dir.path().join("blobs/sha256").join(bundle.encoded());
+    std::fs::write(torn, b"torn").expect("the bundle is torn");
+    let policies = policies(&[("a", "reg.test/a", SAN)]);
+    let list = list(&[(&digest(1), &[("reg.test/a", &root)])]);
+    let run = Run::start(&store, policies, true, Ok(pinned()));
+
+    run.listed(&list, &root, Ok(()));
+    tokio::time::sleep(Duration::from_secs(60)).await;
+
+    assert_eq!(store.recorded(&root), None);
+    assert!(
+        !run.discovery
+            .discovered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    );
 }
 
 #[tokio::test]
