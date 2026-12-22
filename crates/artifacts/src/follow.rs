@@ -213,7 +213,8 @@ struct Unlisted {
     roots: Roots,
     /// When the first grace the store keeps ends (D153).
     ends: Option<SystemTime>,
-    /// The manifests each root names, once read: those an index names are its own to discover (D22).
+    /// The manifests each root names, once read: those an index names are its own to discover (D22). A root held
+    /// nowhere names none until its discovery ends, which may keep it.
     children: HashMap<Digest, Vec<Digest>>,
 }
 
@@ -232,9 +233,8 @@ impl Unlisted {
             return false;
         }
         for root in listed.keys().chain(self.roots.keys()) {
-            if !self.children.contains_key(root)
-                && let Some(children) = discovery.children(root).await
-            {
+            if !self.children.contains_key(root) {
+                let children = discovery.children(root).await.unwrap_or_default();
                 self.children.insert(root.clone(), children);
             }
         }
@@ -379,6 +379,8 @@ pub async fn follow(
         };
         // Recorded after it left the list or its grace: collected at the next turn.
         stale |= !unlisted.known(&listed, &root);
+        // The discovery may have kept the root's manifest: read again at the next fetch.
+        unlisted.children.remove(&root);
         let ended = soon.ended(&root, started, &discovered);
         done.insert(root.clone(), ended);
         let _ = found.send(Found::Ended {
