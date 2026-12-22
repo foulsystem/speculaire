@@ -39,6 +39,7 @@ serde_json.workspace = true
 speculaire-fake-runtime.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 tower.workspace = true
+tracing-subscriber.workspace = true
 
 [[bench]]
 name = "micro"

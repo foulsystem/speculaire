@@ -307,3 +307,42 @@ async fn an_unreachable_runtime_is_asked_again() {
     );
     follower.abort();
 }
+
+/// A runtime out of reach warns once, its retries log at debug, and a loss after a list warns again.
+#[tokio::test]
+async fn an_unreachable_runtime_warns_once_until_it_is_listed_again() {
+    const LOST: &str = "image list cannot be followed";
+    let capture = crate::fixture::Capture::default();
+    let _guard = capture.install();
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("runtime.sock");
+    let (sender, mut updates) = mpsc::channel(16);
+    let follower = tokio::spawn({
+        let socket = socket.clone();
+        async move {
+            follow(
+                &socket,
+                &sender,
+                Duration::from_secs(3600),
+                "fake",
+                &Stopping::default(),
+                // The watch is cut 200 ms after it starts.
+                |_hint| async {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    Lost::Unreachable("cut".to_owned())
+                },
+            )
+            .await;
+        }
+    });
+    // Three tries, one second apart, all out of reach.
+    tokio::time::sleep(RETRY * 2 + Duration::from_millis(500)).await;
+    assert_eq!(capture.count(tracing::Level::WARN, LOST), 1);
+    assert_eq!(capture.count(tracing::Level::DEBUG, LOST), 2);
+    let _fake = Fake::start(&socket, Answers::crio("1.37.0")).unwrap();
+    assert_eq!(next(&mut updates).await, Update::Listing(Vec::new()));
+    // The cut after that list warns.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(capture.count(tracing::Level::WARN, LOST), 2);
+    follower.abort();
+}
