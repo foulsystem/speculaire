@@ -1,0 +1,30 @@
+# Ported from foulsystem/.github `.github/workflows/rust-ci.yml` at 84ed176 (the "Pull Docker Hub images from mirrors" step).
+name: Docker Hub mirrors
+description: >-
+  Makes dockerd pull docker.io images from public mirrors first, then from Docker Hub, against Docker Hub's pull limits
+  (D122, D318).
+
+runs:
+  using: composite
+  steps:
+    # containerd tries the next host when one fails or does not have the image.
+    # - mirror.gcr.io: Google's cache of Docker Hub, any repository it has.
+    # - public.ecr.aws/docker: AWS' copy of the Docker official images (library/*) only, under its own path
+    #   (override_path).
+    # - referrers: dockerd also looks up an image's signatures, from Docker Hub unless a mirror has this capability.
+    # dockerd reads the file at each pull: its containerd image store, Docker 29's default, honors hosts.toml.
+    # Docs: https://github.com/containerd/containerd/blob/main/docs/hosts.md
+    # musl.yml writes the same file itself (D318): keep the two the same.
+    - name: Write Docker Hub's hosts.toml
+      shell: bash
+      run: |
+        sudo install -D -m 0644 /dev/stdin /etc/docker/certs.d/docker.io/hosts.toml <<'EOF'
+        server = "https://registry-1.docker.io"
+
+        [host."https://mirror.gcr.io"]
+          capabilities = ["pull", "resolve", "referrers"]
+
+        [host."https://public.ecr.aws/v2/docker"]
+          capabilities = ["pull", "resolve", "referrers"]
+          override_path = true
+        EOF
