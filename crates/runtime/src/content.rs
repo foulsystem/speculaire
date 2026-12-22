@@ -6,7 +6,8 @@
 //! serves what its own blob cache holds (D67), which the mirror makes into [`Blob`]s.
 
 use std::future::Future;
-use std::io::{self, Read as _, Seek as _};
+use std::io;
+use std::os::unix::fs::FileExt as _;
 use std::pin::Pin;
 
 use bytes::Bytes;
@@ -208,11 +209,24 @@ impl Blob {
     }
 }
 
-/// `length` bytes of `file` from offset `first`, wherever its offset was, or fewer where the file ends.
-fn read_span(mut file: &std::fs::File, first: u64, length: u64) -> io::Result<Vec<u8>> {
-    file.seek(io::SeekFrom::Start(first))?;
-    let mut read = Vec::with_capacity(usize::try_from(length).unwrap_or_default());
-    file.take(length).read_to_end(&mut read)?;
+/// `length` bytes of `file` from offset `first`, wherever its offset was, or fewer where the file ends. A positional
+/// read: no `seek` per chunk.
+fn read_span(file: &std::fs::File, first: u64, length: u64) -> io::Result<Vec<u8>> {
+    let mut read = vec![0; usize::try_from(length).unwrap_or_default()];
+    let mut filled = 0;
+    let mut offset = first;
+    while filled < read.len() {
+        match file.read_at(&mut read[filled..], offset) {
+            Ok(0) => break,
+            Ok(count) => {
+                filled += count;
+                offset += u64::try_from(count).unwrap_or(u64::MAX);
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    read.truncate(filled);
     Ok(read)
 }
 
