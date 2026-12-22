@@ -40,6 +40,11 @@ jobs:
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
       PROTOC_VERSION: "37.1"
     steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -80,6 +85,10 @@ jobs:
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
       PROTOC_VERSION: "37.1"
     steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
       # The pull request's head, not the merge commit: the report's lines must be the head's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,6 +145,11 @@ jobs:
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
       PROTOC_VERSION: "37.1"
     steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -199,6 +213,11 @@ jobs:
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
       PROTOC_VERSION: "37.1"
     steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -224,6 +243,11 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - name: Every job passed
         env:
           NEEDS: ${{ toJSON(needs) }}

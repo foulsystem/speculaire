@@ -73,7 +73,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - We port parts of containerd and NRI (D9, D17, D29), and Apache-2.0 §4 requires keeping their notices.
 - **Revisit when:** —
 
-## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315)
+## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316)
 
 - **Decision:**
   - **Workflow:**
@@ -1546,3 +1546,17 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - A new SHA waits no days: a branch has no release timestamp, so the preset's `minimumReleaseAge` does not apply to it.
   - `trivy-fs` fails a pull request on a fixed High or Critical finding that arrived with the day's database, none of its own.
 - **Revisit when:** the shared workflows' actions are pinned by SHA too, or `foulsystem/.github` is released by tag.
+
+## D316: every job of speculaire's workflows starts with harden-runner, in audit mode, until its endpoints are known (amends D27)
+
+- **Decision:** the first step of every job that runs steps, in every workflow of the repository, is `step-security/harden-runner`, pinned by SHA like any action, with `egress-policy: audit`. A job moves to `block` in its own pull request, with the endpoints its audited runs listed and a link to the runs, after about 7 runs of it, in this order: `required` and `alert` (none); `advisories`, `deps` and the coverage upload; `check` and `coverage`; the e2e, bench, load, scale and fixtures jobs last, which pull many images.
+  - **Not in the repository's own workflows:** the jobs that only call a reusable workflow of `foulsystem/.github`, which carries its own step, blocked (D315).
+  - **A rule** in `.github/AGENTS.md`: a new job starts with the step.
+- **Because:**
+  - A job that runs `cargo`, `go`, `docker pull` and `curl` of a pinned tool, as ours do, can reach any host from a compromised dependency or a hijacked action; the runner has the job's token. Blocking egress to the hosts the job needs is the one control that bounds that, and the audit is how the list is learned without breaking a run.
+  - `spnngl/.github` removed it once, and nothing records why; this adds it back, with the reason it is here.
+- **Cost:**
+  - Audit mode sends each job's network activity (hosts, ports, the processes that opened them, and file events) to StepSecurity's API, the Cost `docs/security.md` records. It blocks nothing, so it protects nothing until a job is `block`.
+  - A job in `block` fails on a host its audits did not see, e.g. a registry used only by one matrix leg; the failure names the host, and the fix is one line.
+  - About 2 s a job.
+- **Revisit when:** StepSecurity's agent breaks a runner image, or the audits show a job whose endpoints change from run to run, which only `audit` can serve.
