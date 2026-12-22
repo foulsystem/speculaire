@@ -298,6 +298,13 @@ async fn serve(
             reload(path, &mut config, &logs);
             mirror.apply(&config);
             status.apply(&config.debug);
+            verifier
+                .verdicts
+                .set_stale_max(config.verify.stale_max.get());
+            gate.set(&config.gate);
+            plan.send_replace(config.prewarm.plan());
+            // The zone task reads the node again only on a new source.
+            zones.send_replace(config.peer.zones.into());
         }
         if forced {
             report_registries(registries.reload());
@@ -329,13 +336,6 @@ async fn serve(
             &links,
             &mut sharing,
         );
-        verifier
-            .verdicts
-            .set_stale_max(config.verify.stale_max.get());
-        gate.set(&config.gate);
-        // The waves take an unchanged plan as a no-op; the zone task reads the node again only on a new source.
-        plan.send_replace(config.prewarm.plan());
-        zones.send_replace(config.peer.zones.into());
         zone::replace(&source, zone_source(&config, &identity));
         if let Some(sharing) = &sharing {
             sharing.prewarm.set_limit(config.prewarm.max_disk_percent);

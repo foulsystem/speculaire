@@ -173,7 +173,8 @@ fn pinned(path: &Path) -> anyhow::Result<Held> {
     Ok(Ok(Arc::new(TrustRoot::load(path)?)))
 }
 
-/// Swaps `fetched` in for `held` unless it failed while a root is held; whether the root's hash changed.
+/// Swaps `fetched` in for `held` unless it failed while a root is held; whether the root's hash, or the reason none is
+/// held, changed.
 fn refreshed(held: &mut Held, fetched: Held) -> bool {
     match fetched {
         Err(reason) if held.is_ok() => {
@@ -184,6 +185,7 @@ fn refreshed(held: &mut Held, fetched: Held) -> bool {
             report(&fetched, "TUF");
             let changed = match (&*held, &fetched) {
                 (Ok(before), Ok(now)) => before.hash() != now.hash(),
+                (Err(before), Err(now)) => before != now,
                 _ => true,
             };
             *held = fetched;
@@ -313,6 +315,10 @@ mod tests {
         let mut held = Err(Absent::new("not fetched from TUF yet"));
 
         assert!(refreshed(&mut held, Err(Absent::new("unreachable"))));
+        assert!(
+            !refreshed(&mut held, Err(Absent::new("unreachable"))),
+            "the same failure"
+        );
         assert!(refreshed(&mut held, Ok(root())));
         assert!(!refreshed(&mut held, Ok(root())), "the same hash");
         assert!(!refreshed(&mut held, Err(Absent::new("unreachable"))));
