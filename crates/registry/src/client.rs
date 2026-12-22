@@ -39,13 +39,6 @@ const AGENT: &str = concat!("speculaire/", env!("CARGO_PKG_VERSION"));
 /// `client_id` of the token requests that carry an identity token.
 const CLIENT_ID: &str = "speculaire";
 
-/// What a query value keeps unescaped: Go's `url.QueryEscape` leaves these (and alphanumerics) alone.
-const QUERY_VALUE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'.')
-    .remove(b'_')
-    .remove(b'~');
-
 type HyperClient = Hyper<Connector, Full<Bytes>>;
 
 /// How long a hyper client no request used is kept once a client for another key is made. Longer than the pools'
@@ -241,9 +234,9 @@ impl Client {
             } => {
                 let body = format!(
                     "grant_type=refresh_token&service={}&scope={}&client_id={CLIENT_ID}&refresh_token={}",
-                    form(service),
-                    form(scope),
-                    form(identity.expose_secret())
+                    token::encode(service),
+                    token::encode(scope),
+                    token::encode(identity.expose_secret())
                 );
                 (
                     Method::POST,
@@ -365,11 +358,6 @@ fn challenges_of(headers: &HeaderMap) -> Vec<Challenge> {
     challenge::parse(&joined)
 }
 
-/// `text` as a field of an `application/x-www-form-urlencoded` body.
-fn form(text: &str) -> String {
-    percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC).to_string()
-}
-
 /// An `Authorization: Bearer` value, marked sensitive so that no debug output of it prints.
 fn bearer(token: &SecretString) -> HeaderValue {
     sensitive(&format!("Bearer {}", token.expose_secret()))
@@ -403,10 +391,7 @@ async fn follow(
     let mut path = format!("{}{}", endpoint.root, request.path);
     if let Some(namespace) = &endpoint.namespace {
         let separator = if path.contains('?') { '&' } else { '?' };
-        path = format!(
-            "{path}{separator}ns={}",
-            percent_encoding::utf8_percent_encode(namespace, QUERY_VALUE)
-        );
+        path = format!("{path}{separator}ns={}", token::encode(namespace));
     }
     let uri: Uri = format!("{scheme}://{}{path}", endpoint.authority)
         .parse()
