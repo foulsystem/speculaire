@@ -14,7 +14,8 @@ pub const MAX_SIZE: u64 = 4 << 20;
 /// The `Accept` of a manifest request: the OCI and Docker v2 indexes and image manifests.
 pub const ACCEPT: &str = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json";
 
-/// The most descriptors a manifest may list: [`MAX_SIZE`] is under this at the shortest descriptor.
+/// The most descriptors a manifest may list, counted once the parse has read them all: within [`MAX_SIZE`], the
+/// shortest descriptor, `{"digest":"sha256:…"}` and its comma in 85 bytes, fits about 49 000 times.
 pub(crate) const MAX_DESCRIPTORS: usize = 20_000;
 
 /// The digests a manifest points to.
