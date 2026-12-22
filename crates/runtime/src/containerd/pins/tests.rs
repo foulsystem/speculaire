@@ -95,12 +95,15 @@ async fn a_pin_is_marked_and_an_unpin_takes_only_a_marked_pin_off() {
 }
 
 #[tokio::test]
-async fn marked_names_only_references_with_the_mark() {
+async fn marked_names_only_references_with_the_mark_and_lists_no_other_image() {
+    // Over the 4 MiB a response may hold, as the images of a large node are: containerd leaves it out.
+    let large = "a".repeat(5 << 20);
     let tree = holding(&[
         (APP, &[(PINNED, "pinned"), (MARK, "pinned")]),
         // containerd names an image by its ID too; the agent marks none.
         (DIGEST, &[(PINNED, "pinned"), (MARK, "pinned")]),
         ("registry.test/team/other:1.0", &[(MARK, "no")]),
+        ("registry.test/team/large:1.0", &[("large", &large)]),
     ]);
     assert_eq!(tree.node.pull().marked().await.unwrap(), [reference(APP)]);
 }
