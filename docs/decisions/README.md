@@ -305,7 +305,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D306 [distribution](distribution.md): a peer's body that brings less than 64 KiB per `peer.stall_timeout` waited has stalled; on CRI-O a peer whose size is not its manifest's is denied, peers are asked only for a blob whose size a manifest gave, and a relayed blob or cache write past that size fails (amends D73, D205)
 - D307 [agent](agent.md): the status listener closes a connection without a request's head in 10 s and serves 64 at once; the peer API, the mirror and a reflector run 1024 TLS handshakes at once; past a cap, connections wait in the backlog (amends D42, D97)
 - D308 [agent](agent.md): the blob cache and the artifact store are 0700, blobs 0600, and the unit's state directory 0700; the four paths `unconfigure` removes lie two directories below `/`, three below `/etc`, `/usr` and `/var`, without `..` (amends D53, D88, D276)
-- D309 [distribution](distribution.md): a redirect gets the `Authorization` and the endpoint's headers only on the endpoint's `host:port`, and over HTTPS when the endpoint speaks it; a realm in clear of an HTTPS endpoint is asked anonymously (amends D88)
+- D309 [distribution](distribution.md): a redirect gets the `Authorization` and the endpoint's headers only on the endpoint's `host:port`, and over HTTPS when the endpoint speaks it; a realm in clear of an HTTPS endpoint is asked anonymously (amends D88; amended by D319)
 - D310 [distribution](distribution.md): D298's `HEAD` starts once the reflectors name peers to ask, beside the request to them, and the runtime gets nothing until it answers; `mirror.check_access = false`, live, serves every manifest unchecked, logged at `info` (amends D298)
 - D311 [build](build.md): rustix, not nix, sets D203's `PR_SET_THP_DISABLE`; nix 0.32 leaves the tree (amends D203)
 - D312 [build](build.md): Kani also proves ttrpc's header and the reflector's frame length, each refused over its limit before allocating; `just kani` runs every package with a proof (amends D163)
@@ -315,5 +315,5 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D316 [build](build.md): every job of the repository's workflows starts with harden-runner in `audit` mode, and moves to `block` one workflow at a time with its listed endpoints (amends D27)
 - D317 [build](build.md): the coverage upload is the job `coverage-upload`, the only one with `code-quality: write`, and every `taiki-e/install-action` step has `fallback: none` (amends D58, D72)
 - D318 [build](build.md): the runners' dockerd pulls Docker Hub's images through mirror.gcr.io and `public.ecr.aws` for every `docker pull` in CI, by a local action (amends D122)
-
+- D319 [distribution](distribution.md): a token form that a `307` or `308` redirects to another host is not followed, and the token fetch fails (amends D309)
 - D325 [agent](agent.md): without a `config.toml`, containerd's `config_path` is its default list `/etc/containerd/certs.d:/etc/docker/certs.d`, for the registry config, `configure` and the preflight alike (amends D91)

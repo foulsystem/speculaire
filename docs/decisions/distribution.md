@@ -591,7 +591,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** a peer slower than 13 KB/s is dropped for the next peer or upstream; on CRI-O, a blob whose descriptor gives no size comes from upstream only.
 - **Revisit when:** a node that is busy rather than bad brings less than 64 KiB per `peer.stall_timeout`, or containerd's path learns manifest sizes.
 
-## D309: A redirect or a realm in clear gets no credentials of an HTTPS registry (amends D88)
+## D309: A redirect or a realm in clear gets no credentials of an HTTPS registry (amends D88; amended by D319)
 
 - **Decision:**
   - The upstream client sends the `Authorization` and the endpoint's own headers to a redirect's target only when it has the endpoint's `host:port` and, for an endpoint that speaks HTTPS, the `https` scheme (`speculaire_registry::client::owned`). A redirect to plain HTTP on the same host is still followed, without them.
@@ -612,3 +612,10 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** a pull whose peers are asked but fail sends a `HEAD` it did not need, perhaps half sent. Off, any pod creator runs, by tag or by digest, any image another pod pulled with a pull secret (`docs/security.md`).
 - **Measured:** the kind `bench` workflow, 4 rounds, on 2026-12-15, run 49531789522 from `3224076` against run 49531823811 of main at `722f0e3`: speculaire's p50 over the 16 cells, geo-mean ratio 0.96 to main (create 0.92, update 1.00); update p50 −0.02 s median (−0.49 to +0.36 s), within the runs' noise. On kind a peer answers a manifest in milliseconds, the `HEAD` to ghcr.io in 0.25–0.75 s (D298): the longer of the two is the check, and running them side by side saves the peer's milliseconds. Off (run 49538411642 of the same code, `check_access = false` in the bench's agent config, no check counted): geo-mean ratio 0.93 to main (create 0.93, update 0.94); update p50 −0.09 s median (−0.36 to +0.17 s). Measured beside main within the hour, D298's check costs about 0.09 s of update p50, not the +0.52 s of D298's Measured, between runs of another day.
 - **Revisit when:** D298's Revisit when holds, or the reflectors answer a lookup slower than upstream a `HEAD`.
+
+## D319: A token form redirected to another host by a `307` or `308` is not followed (amends D309)
+
+- **Decision:** a `307` or `308` from a token `realm`, which keeps the `POST` and its form with the identity token, is followed only to the realm's own host, by D309's rule (`speculaire_registry::client::owned`); to another, the token fetch fails. A `301`, `302` or `303` still turns the form into a `GET` without it.
+- **Because:** D309 kept the `Authorization` and the endpoint's headers on the endpoint's host, but the identity token travels in the form's body, which a `307` or `308` carried to whatever host its `Location` named, in clear too (security review). Go's client re-posts the body there (go1.26.1 `src/net/http/client.go:526-529,674`), so containerd and go.podman.io/image give no rule to match.
+- **Cost:** a realm that sends its token form to another host by a `307` or `308` gives no token, and the pull fails if the registry needs one.
+- **Revisit when:** a registry's realm needs such a redirect.
