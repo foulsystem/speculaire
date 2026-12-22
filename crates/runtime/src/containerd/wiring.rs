@@ -7,7 +7,7 @@ use speculaire_pki::mirror::Part;
 use speculaire_registry_config::containerd::config as containerd_config;
 use speculaire_registry_config::containerd::config::Hosts;
 
-use super::{Containerd, config_missing, hosts, pins};
+use super::{Containerd, config_missing, default_roots, hosts, pins};
 use crate::wiring::{Error, Problem, Reload, Report, Target, Wiring, io_at};
 use crate::{certificates, files};
 
@@ -31,10 +31,7 @@ impl Containerd {
                 Hosts::Mirrors(_) => Err(Error::LegacyMirrors(config)),
             },
             // containerd without a config file runs on its defaults.
-            Err(e) if config_missing(&e, &config) => Ok(vec![
-                self.paths.at("/etc/containerd/certs.d"),
-                self.paths.at("/etc/docker/certs.d"),
-            ]),
+            Err(e) if config_missing(&e, &config) => Ok(default_roots(&self.paths)),
             Err(source) => Err(Error::Containerd {
                 path: config,
                 source: Box::new(source),

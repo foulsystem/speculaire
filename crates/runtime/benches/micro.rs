@@ -47,7 +47,7 @@ fn registries() -> (tempfile::TempDir, ContainerdRegistries) {
         certs.display().to_string()
     );
     std::fs::write(&config, text).expect("a config.toml");
-    let registries = ContainerdRegistries::new(config);
+    let registries = ContainerdRegistries::new(&Paths::under(dir.path()), config);
     registries.reload().expect("a read");
     (dir, registries)
 }

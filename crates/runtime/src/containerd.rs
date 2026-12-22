@@ -48,7 +48,7 @@ pub(crate) fn with_namespace<T>(request: &mut containerd_client::tonic::Request<
 /// A node that runs containerd: the files it reads, its socket and its content (D90).
 #[derive(Clone, Debug)]
 pub struct Containerd {
-    paths: Paths,
+    pub(crate) paths: Paths,
     socket: PathBuf,
     config: Option<PathBuf>,
     content_directory: PathBuf,
@@ -119,6 +119,15 @@ fn root(file: &Path) -> String {
 pub(crate) fn config_missing(error: &containerd_config::LoadError, config: &Path) -> bool {
     matches!(error, containerd_config::LoadError::Read { path, source }
         if path == config && source.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// The directories of `config_path` when containerd runs without a config file: its default list (v2.4.2
+/// `plugins/cri/images/plugin.go:71`).
+pub(crate) fn default_roots(paths: &Paths) -> Vec<PathBuf> {
+    containerd_config::DEFAULT_CONFIG_PATH
+        .split(':')
+        .map(|dir| paths.at(dir))
+        .collect()
 }
 
 const PLUGINS_METHOD: &str = "containerd.services.introspection.v1.Introspection/Plugins";

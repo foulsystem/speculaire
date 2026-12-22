@@ -235,7 +235,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Cost:** a `Node` carries both runtimes' paths whichever it is; `Required` names its runtime so that the refusal's text is unchanged.
 - **Revisit when:** a third runtime comes, or `Fallback` has a third value.
 
-## D91: The registry config is read into a snapshot that a reload swaps, and the request path never reads it from disk (amends D47, D89; amended by D92, D93)
+## D91: The registry config is read into a snapshot that a reload swaps, and the request path never reads it from disk (amends D47, D89; amended by D92, D93, D325)
 
 - **Decision:**
   - **Snapshots:** `Registries::reload` (D89) parses everything a source needs into one value held in an `arc_swap::ArcSwap`: containerd's `config.toml`, its imports and every `hosts.toml` under `config_path`; CRI-O's `registries.conf`, drop-ins, `certs.d` list and credential files, with `global_auth_file` read from `crio.sock`. `sources` loads the snapshot, takes no lock and reads no file, certificate files included (D92).
@@ -633,3 +633,9 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - D276 runs `remove_dir_all` on each of the four: a mistake such as `blob_cache.directory = "/"` or `"/var/lib"` would delete the node's system, and `ProtectSystem=strict` guards only the unit, not the chart (security review, L4). The rule is the smallest that refuses `/` and the system directories one level below it, and keeps every default and every path below `/var/lib`, `/opt` or `/srv`.
 - **Cost:** a cache configured directly below `/`, `/var` or `/etc`, such as `/var/blobs`, is refused: move it one level down. A home directory, two levels below `/`, is still accepted.
 - **Revisit when:** a node needs a cache readable by another user, or a mistake on an accepted path is reported.
+
+## D325: Without a `config.toml`, containerd's `config_path` is its default list (amends D91)
+
+- **Decision:** when containerd's `config.toml` is missing, the registry config's snapshot, `configure` and the preflight take `config_path` to be containerd's default, `/etc/containerd/certs.d:/etc/docker/certs.d`, from one function (`containerd::default_roots`). The snapshot reads the `hosts.toml` of both directories, the first one's before the second's, and watches both. D91's "no `config_path`: the registry itself" no longer holds.
+- **Because:** containerd sets that default whenever neither `config_path` nor `mirrors` is set, a missing file included (v2.4.2 `plugins/cri/images/plugin.go:71`). `configure` already wrote the mirror entry there, while `sources` ignored the admin's mirrors, `ca`, client certificates, `header`, `skip_verify` and capabilities, and a poll watched neither directory (runtime audit).
+- **Revisit when:** containerd changes that default.

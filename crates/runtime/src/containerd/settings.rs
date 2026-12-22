@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use speculaire_registry_config::containerd::config::{
-    self as containerd_config, DEFAULT_CONFIG_PATH, Hosts, Nri, Plugins, Pull,
+    self as containerd_config, Hosts, Nri, Plugins, Pull,
 };
 
-use super::{Containerd, config_missing, image_exports};
+use super::{Containerd, config_missing, default_roots, image_exports};
 use crate::detect::Runtime;
 use crate::settings::{self, Required, Settings, chain, check_version};
 use crate::version::Release;
@@ -102,17 +102,13 @@ impl Settings for Containerd {
             }
         } else if release.is_some() {
             images(plugins.discard_unpacked_layers, &at_config, &mut problems);
-            let path = match containerd_config::load(&config) {
+            let roots = match containerd_config::load(&config) {
                 Ok(registry) => match registry.hosts {
-                    Hosts::ConfigPath(roots) => roots
-                        .iter()
-                        .map(|root| root.to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join(":"),
-                    Hosts::Mirrors(_) => String::new(),
+                    Hosts::ConfigPath(roots) => roots,
+                    Hosts::Mirrors(_) => Vec::new(),
                 },
                 // The config file is missing: containerd runs on its defaults.
-                Err(containerd_config::LoadError::Read { .. }) => DEFAULT_CONFIG_PATH.to_owned(),
+                Err(e) if config_missing(&e, &config) => default_roots(&self.paths),
                 Err(e) => {
                     problems.push(at_config(format!(
                         "the registry section is invalid: {}",
@@ -121,6 +117,11 @@ impl Settings for Containerd {
                     return problems;
                 }
             };
+            let path = roots
+                .iter()
+                .map(|root| root.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(":");
             registry_path(&path, plugins.pull, &at_config, &mut problems);
         }
         problems
