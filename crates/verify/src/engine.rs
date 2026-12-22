@@ -783,7 +783,8 @@ impl<D: Discover> Engine<D> {
         for (digest, root) in &mut self.roots {
             if root.retry_at.is_some_and(|at| at <= now) {
                 root.retry_at = None;
-                if root.discovered {
+                // A record dropped since, for a torn blob, is discovered again (D323).
+                if root.discovered && self.discovery.store().recorded(digest).is_some() {
                     due.push(digest.clone());
                 } else {
                     root.asking = true;

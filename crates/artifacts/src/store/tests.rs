@@ -43,20 +43,69 @@ async fn a_blob_that_does_not_match_its_digest_is_refused_and_leaves_nothing() {
     );
 }
 
-/// A blob torn by a crash, or changed by hand: discovery fetches it again rather than verify reading it.
+/// A blob torn by hand or by the disk: the roots naming it lose their record, so that discovery fetches it again
+/// rather than verify reading it (D323).
 #[tokio::test]
-async fn a_held_blob_that_no_longer_matches_its_digest_reads_as_absent_and_is_deleted() {
+async fn a_held_blob_that_no_longer_matches_its_digest_reads_as_absent_and_is_deleted_with_its_records()
+ {
     let dir = tempfile::tempdir().unwrap();
     let digest = digest_of(b"{}");
+    let (blob, manifest, other) = (
+        digest_of(b"blob"),
+        digest_of(b"manifest"),
+        digest_of(b"other"),
+    );
+    let artifact = |manifest: &Digest, blob: &Digest| Artifact {
+        target: other.clone(),
+        manifest: manifest.clone(),
+        kind: Kind::Bundle,
+        blobs: vec![blob.clone()],
+    };
     let store = Store::open(dir.path()).unwrap();
     store.keep(&digest, b"{}").await.unwrap();
+    // The torn blob is a root's own, the manifest of one's artifact, a blob of one's, or none of these.
+    store.record(&digest, &[]).await.unwrap();
+    store
+        .record(&manifest, &[artifact(&digest, &other)])
+        .await
+        .unwrap();
+    store
+        .record(&blob, &[artifact(&other, &digest)])
+        .await
+        .unwrap();
+    store
+        .record(&other, &[artifact(&other, &other)])
+        .await
+        .unwrap();
     std::fs::write(store.path(&digest), b"{").unwrap();
     let store = Store::open(dir.path()).unwrap();
+    // Deleted meanwhile, as by a collection: gone all the same.
+    std::fs::remove_file(store.record_path(&blob)).unwrap();
     let mut changes = store.changes.subscribe();
     assert_eq!(store.read(&digest).await.unwrap(), None);
     assert!(!store.contains(&digest));
     assert_eq!(store.bytes(), 0);
-    assert_eq!(changes.try_recv().unwrap(), Change::Removed(digest));
+    assert_eq!(changes.try_recv().unwrap(), Change::Removed(digest.clone()));
+    for store in [store, Store::open(dir.path()).unwrap()] {
+        for root in [&digest, &manifest, &blob] {
+            assert_eq!(store.recorded(root), None);
+        }
+        assert_eq!(store.recorded(&other), Some(vec![artifact(&other, &other)]));
+    }
+}
+
+#[tokio::test]
+async fn a_torn_blob_whose_naming_record_cannot_be_deleted_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let digest = digest_of(b"{}");
+    let store = Store::open(dir.path()).unwrap();
+    store.keep(&digest, b"{}").await.unwrap();
+    store.record(&digest, &[]).await.unwrap();
+    std::fs::write(store.path(&digest), b"{").unwrap();
+    let record = store.record_path(&digest);
+    std::fs::remove_file(&record).unwrap();
+    std::fs::create_dir_all(record.join("held")).unwrap();
+    assert!(store.read(&digest).await.is_err());
 }
 
 #[tokio::test]
