@@ -838,6 +838,60 @@ async fn a_manifest_fetched_is_a_root_kept_until_listed_unless_listed_fetched_or
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_root_held_nowhere_is_read_once_for_its_children_until_its_discovery_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(dir.path()).unwrap());
+    let index = format!(
+        r#"{{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"{}","size":2,"platform":{{"architecture":"amd64","os":"linux"}}}}]}}"#,
+        digest(50)
+    );
+    let index_root = speculaire_oci::hash::of("sha256", index.as_bytes()).unwrap();
+    let asked = Arc::new(Asked::default());
+    let (release, released) = oneshot::channel();
+    *asked.2.lock().unwrap() = Some((index_root.clone(), released));
+    let (script, followed, _found, fetched) = start_found(
+        Arc::clone(&store),
+        &asked,
+        std::future::ready(()),
+        None,
+        Duration::from_secs(3600),
+        idle(),
+    );
+    let settle = || tokio::time::sleep(Duration::from_millis(10));
+    let marked = |root: &Digest| {
+        let algorithm = dir.path().join("fetched").join(root.algorithm());
+        algorithm.join(root.encoded()).exists()
+    };
+
+    // The index is held nowhere yet, and its discovery waits; the roots after it queue behind it.
+    fetched
+        .send(Fetched {
+            digest: index_root.clone(),
+            name: "reg.test/i".to_owned(),
+        })
+        .unwrap();
+    settle().await;
+    asked.1.store(0, Ordering::Relaxed);
+    for n in [70, 71] {
+        fetched.send(fetch(n, "reg.test/r")).unwrap();
+        settle().await;
+    }
+    assert_eq!(asked.1.load(Ordering::Relaxed), 2, "one read per root");
+
+    // Its discovery keeps it: the next fetch reads it again, and finds the manifest it names.
+    store.keep(&index_root, index.as_bytes()).await.unwrap();
+    release.send(()).unwrap();
+    settle().await;
+    fetched.send(fetch(50, "reg.test/i")).unwrap();
+    settle().await;
+    assert!(marked(&digest(70)));
+    assert!(!marked(&digest(50)));
+
+    drop(script);
+    followed.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_root_fetched_and_not_listed_is_collected_as_its_grace_ends_but_not_before_the_first_listing()
  {
     let dir = tempfile::tempdir().unwrap();
