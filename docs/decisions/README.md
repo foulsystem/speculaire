@@ -34,7 +34,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D24 [distribution](distribution.md): the peer API caps concurrent uploads and answers `503` beyond the cap (amended by D100, D102)
 - D25 [build](build.md): the license is Apache-2.0; ported code names its upstream file, and `NOTICE` keeps upstream copyrights
 - D26 [verification](verification.md): the policy and trust root are local files; the reflector pushes only the prewarm list (amended by D210)
-- D27 [build](build.md): CI and release copy dedens' conventions, plus a kind e2e matrix (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315)
+- D27 [build](build.md): CI and release copy dedens' conventions, plus a kind e2e matrix (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316)
 - D28 [build](build.md): release images carry provenance and an SBOM, and e2e checks them with the gate (amended by D157, D194, D199, D252)
 - D29 [build](build.md): Go is a test oracle, never shipped: a fake NRI runtime, and upstream's own code to check our hosts, config, reference, platform and NRI-version ports (amended by D48, D70, D79, D162, D246)
 - D30 [agent](agent.md): one strict config file, reloaded on SIGHUP and when a poll finds a watched file changed; a bad reload keeps the old config (amended by D37, D47, D93, D154, D210, D241, D248, D259)
@@ -312,3 +312,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D313 [build](build.md): crossbeam, rayon, Prusti, Creusot, Aeneas with Charon, anneal and a direct fearless_simd evaluated on 2026-12-19 and rejected
 - D314 [build](build.md): `alert.yml` keeps one issue per scheduled workflow that fails, closes it on the next pass, and replaces the reports of `e2e-nightly.yml` and `next-runtimes.yml` (amends D208, D249, D250)
 - D315 [build](build.md): the shared workflows come from `foulsystem/.github`, pinned by commit SHA; Trivy, dependency review, the daily scan of pull requests and issues, and Security Insights join them (amends D27, D265)
+- D316 [build](build.md): every job of the repository's workflows starts with harden-runner in `audit` mode, and moves to `block` one workflow at a time with its listed endpoints (amends D27)

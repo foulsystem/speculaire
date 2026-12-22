@@ -33,6 +33,11 @@ jobs:
       CONCLUSION: ${{ github.event.workflow_run.conclusion }}
       RUN_URL: ${{ github.event.workflow_run.html_url }}
     steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - run: |
           title="Scheduled $WORKFLOW fails"
           issue="$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
