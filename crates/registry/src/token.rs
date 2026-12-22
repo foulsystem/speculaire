@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
@@ -97,9 +97,20 @@ pub fn parse_answer(body: &[u8]) -> Option<(SecretString, Duration)> {
     Some((token, lifetime))
 }
 
+/// What a query or form value keeps unescaped: Go's `url.QueryEscape` leaves these (and alphanumerics) alone.
+const VALUE: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// `text` as a value of a query or of an `application/x-www-form-urlencoded` body.
+pub(crate) fn encode(text: &str) -> String {
+    utf8_percent_encode(text, VALUE).to_string()
+}
+
 /// The query of a token request: `service` and `scope`, percent-encoded.
 pub(crate) fn query(service: &str, scope: &str) -> String {
-    let encode = |text: &str| utf8_percent_encode(text, NON_ALPHANUMERIC).to_string();
     let mut parts = Vec::new();
     if !service.is_empty() {
         parts.push(format!("service={}", encode(service)));
@@ -229,7 +240,7 @@ mod tests {
     fn the_query_names_what_is_set_and_encodes_it() {
         assert_eq!(
             query("registry.docker.io", "repository:library/busybox:pull"),
-            "service=registry%2Edocker%2Eio&scope=repository%3Alibrary%2Fbusybox%3Apull"
+            "service=registry.docker.io&scope=repository%3Alibrary%2Fbusybox%3Apull"
         );
         assert_eq!(
             query("", "repository:a:pull"),

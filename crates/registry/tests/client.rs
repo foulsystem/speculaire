@@ -248,7 +248,7 @@ async fn a_bearer_challenge_is_answered_with_a_token_that_later_requests_reuse()
     let paths = fake.paths();
     let token_request = paths.iter().find(|p| p.starts_with("/token")).unwrap();
     assert!(
-        token_request.contains("service=registry%2Etest"),
+        token_request.contains("service=registry.test"),
         "{token_request}"
     );
     assert!(
@@ -369,7 +369,7 @@ async fn an_identity_token_is_traded_at_the_token_endpoint_by_a_form() {
     assert_eq!(token.path, "/token");
     assert_eq!(
         token.form,
-        "grant_type=refresh_token&service=registry%2Etest&scope=repository%3Aapp%2Fweb%3Apull&client_id=speculaire&refresh_token=refresh%20me"
+        "grant_type=refresh_token&service=registry.test&scope=repository%3Aapp%2Fweb%3Apull&client_id=speculaire&refresh_token=refresh%20me"
     );
 }
 
