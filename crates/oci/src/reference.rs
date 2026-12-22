@@ -58,7 +58,7 @@ pub enum ReferenceError {
 /// algorithm, then hash.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Digest {
-    algorithm: Algorithm,
+    pub(crate) algorithm: Algorithm,
     /// The hash in lower-case hex, then zeros up to the longest algorithm's size.
     hex: [u8; HEX_MAX],
 }
@@ -68,14 +68,14 @@ const HEX_MAX: usize = 128;
 
 /// One of the algorithms go-digest registers by default.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum Algorithm {
+pub(crate) enum Algorithm {
     Sha256,
     Sha384,
     Sha512,
 }
 
 impl Algorithm {
-    fn parse(name: &str) -> Option<Self> {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
         match name {
             "sha256" => Some(Self::Sha256),
             "sha384" => Some(Self::Sha384),
@@ -131,20 +131,15 @@ impl Digest {
         Ok(Self { algorithm, hex })
     }
 
-    /// The digest of `hash`, made by the algorithm `name`; `None` when go-digest does not register `name` or `hash`
-    /// is not its size.
-    pub(crate) fn from_hash(name: &str, hash: &[u8]) -> Option<Self> {
+    /// The digest of `hash`, which `algorithm` made, so of its size.
+    pub(crate) fn from_hash(algorithm: Algorithm, hash: &[u8]) -> Self {
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
-        let algorithm = Algorithm::parse(name)?;
-        if hash.len() * 2 != algorithm.size() {
-            return None;
-        }
         let mut hex = [0; HEX_MAX];
         for ([high, low], byte) in hex.as_chunks_mut::<2>().0.iter_mut().zip(hash) {
             *high = DIGITS[usize::from(byte >> 4)];
             *low = DIGITS[usize::from(byte & 0xf)];
         }
-        Some(Self { algorithm, hex })
+        Self { algorithm, hex }
     }
 
     /// The algorithm, such as `sha256`.
