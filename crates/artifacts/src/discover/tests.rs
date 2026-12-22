@@ -672,6 +672,67 @@ async fn a_401_from_every_source_leaves_the_artifacts_unreachable() {
     assert_eq!(test.discovery.store().recorded(&root), None);
 }
 
+/// A request on the way that fails ends discovery as when no source serves the root, and records nothing (D322).
+#[tokio::test]
+async fn a_request_that_fails_on_the_way_records_nothing_and_leaves_the_artifacts_unreachable() {
+    for (failing, status) in [
+        ("page", 500),
+        ("manifest", 503),
+        ("blob", 502),
+        ("sig", 500),
+    ] {
+        let test = Test::start().await;
+        let root = test.root();
+        let (bundle, listed) = test.bundle(&root, BUNDLE, b"bundle");
+        let next = format!("/app/referrers/{root}?n=1&last=x");
+        test.referrers(
+            &format!("/app/referrers/{root}"),
+            &[listed],
+            Some(&format!("/v2{next}")),
+        );
+        test.referrers(&next, &[], None);
+        test.signature(&root);
+        let path = match failing {
+            "page" => next,
+            "manifest" => format!("/app/manifests/{bundle}"),
+            "blob" => format!("/app/blobs/{}", digest_of(b"bundle")),
+            _ => format!("/app/manifests/{}", referrers::signature_tag(&root)),
+        };
+        test.registry.put(&path, status, "");
+
+        let discovered = test.discover(&root).await;
+
+        assert!(
+            matches!(
+                discovered,
+                Err(Error::Unverifiable {
+                    reason: Reason::Unreachable,
+                    ..
+                })
+            ),
+            "{failing}: {discovered:?}"
+        );
+        assert_eq!(test.discovery.store().recorded(&root), None, "{failing}");
+    }
+}
+
+/// A 4xx other than 404 is an answer, not an outage: the artifact it serves no part of is left out (D322).
+#[tokio::test]
+async fn an_artifact_a_4xx_refuses_is_left_out_and_the_rest_recorded() {
+    let test = Test::start().await;
+    let root = test.root();
+    let (bundle, listed) = test.bundle(&root, BUNDLE, b"bundle");
+    test.referrers(&format!("/app/referrers/{root}"), &[listed], None);
+    test.signature(&root);
+    test.registry
+        .put(&format!("/app/blobs/{}", digest_of(b"payload")), 403, "");
+
+    let artifacts = test.discover(&root).await.unwrap();
+
+    assert_eq!(kinds(&artifacts), [(Kind::Bundle, bundle)]);
+    assert_eq!(test.discovery.store().recorded(&root), Some(artifacts));
+}
+
 /// What a test's subscriber writes.
 #[derive(Clone, Default)]
 struct Capture(Arc<Mutex<Vec<u8>>>);
@@ -907,8 +968,14 @@ async fn a_503_limits_only_with_retry_after() {
     let referrers = format!("/app/referrers/{root}");
     test.registry.put(&referrers, 503, "");
 
-    // An outage of the referrers API: discovery goes on to the `.sig` tag, and ends.
-    assert_eq!(test.discover(&root).await.unwrap(), Vec::new());
+    // An outage of the referrers API: the artifacts are unreachable for now, the host not paused (D322).
+    assert!(matches!(
+        test.discover(&root).await,
+        Err(Error::Unverifiable {
+            reason: Reason::Unreachable,
+            ..
+        })
+    ));
 
     test.registry.put_with(
         &referrers,

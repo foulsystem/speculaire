@@ -9,7 +9,9 @@
 //! tag. A tag is asked by `HEAD` first and fetched only when it exists (D38).
 //!
 //! A host that refuses to serve more for now is paused, for every root, and the discovery it refused ends
-//! [`Reason::RateLimited`] (D38, D128).
+//! [`Reason::RateLimited`] (D38, D128). A request on the way that gets no answer, a 5xx or a body cut short ends it
+//! [`Reason::Unreachable`]; a 404 or another 4xx leaves out what it names (D322). Either way an ended discovery records
+//! nothing, as a recorded root is not asked again (D121).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -137,8 +139,21 @@ enum Origin<'a> {
 /// What one request came to.
 enum Fetched<T> {
     Got(T),
+    /// Not there: a 404, another 4xx, or not what was asked.
     Missing,
+    /// No answer, a 5xx or a body cut short: asking again may serve it.
     Failed,
+}
+
+impl<T> Fetched<T> {
+    /// What discovery takes it as: `None` when missing, and an end [`Reason::Unreachable`] when it failed (D322).
+    fn found(self) -> Result<Option<T>, Error> {
+        match self {
+            Self::Got(value) => Ok(Some(value)),
+            Self::Missing => Ok(None),
+            Self::Failed => Err(unreachable()),
+        }
+    }
 }
 
 impl Discovery {
@@ -210,8 +225,8 @@ impl Discovery {
     ///
     /// # Errors
     ///
-    /// When peers give no artifact and no source serves the root's manifest, a host refuses to serve more for now, or
-    /// the store fails.
+    /// When peers give no artifact and no source serves the root's manifest, a request upstream on the way fails, a host
+    /// refuses to serve more for now, or the store fails.
     pub async fn discover(&self, root: &Digest, names: &[String]) -> Result<Vec<Artifact>, Error> {
         self.run(root, names, false).await
     }
@@ -365,13 +380,7 @@ impl Discovery {
                 }
             }
         }
-        Err(limited.map_or_else(
-            || Error::Unverifiable {
-                reason: Reason::Unreachable,
-                retry_at: Instant::now() + RETRY,
-            },
-            Error::from,
-        ))
+        Err(limited.map_or_else(unreachable, Error::from))
     }
 
     /// Whether `upstream` serves the root's manifest at `path`, and the manifest when it is an index: `held` when given.
@@ -421,10 +430,7 @@ impl Discovery {
         Ok(match origin {
             Origin::Upstream(upstream) => {
                 let path = format!("/{}/manifests/{digest}", upstream.source.repository);
-                match self.manifest(upstream, path, Some(digest)).await? {
-                    Fetched::Got(bytes) => Some(bytes),
-                    Fetched::Missing | Fetched::Failed => None,
-                }
+                self.manifest(upstream, path, Some(digest)).await?.found()?
             }
             Origin::Peers => {
                 self.nearby_bytes(Wanted::Manifest, digest, self.limits.manifest)
@@ -521,7 +527,7 @@ impl Discovery {
         &self,
         upstream: &Upstream,
         target: &Digest,
-    ) -> Result<Vec<Descriptor>, Paused> {
+    ) -> Result<Vec<Descriptor>, Error> {
         let repository = &upstream.source.repository;
         let mut descriptors = Vec::new();
         let mut path = format!("/{repository}/referrers/{target}");
@@ -530,7 +536,7 @@ impl Discovery {
                 .send(upstream, Method::GET, &path, referrers::INDEX)
                 .await?
             else {
-                return Ok(descriptors);
+                return Err(unreachable());
             };
             if page == 0 && response.status == StatusCode::NOT_FOUND {
                 metrics::fetched(&upstream.label, Outcome::NotFound);
@@ -543,7 +549,7 @@ impl Discovery {
                 .filter_map(|value| value.to_str().ok())
                 .find_map(link::next)
                 .and_then(|next| below(next, &answered.root));
-            let Some(bytes) = self.body(upstream, response, None).await else {
+            let Some(bytes) = self.body(upstream, response, None).await.found()? else {
                 return Ok(descriptors);
             };
             match referrers::index(&bytes) {
@@ -567,13 +573,13 @@ impl Discovery {
         &self,
         upstream: &Upstream,
         target: &Digest,
-    ) -> Result<Vec<Descriptor>, Paused> {
+    ) -> Result<Vec<Descriptor>, Error> {
         let path = format!(
             "/{}/manifests/{}",
             upstream.source.repository,
             referrers::fallback_tag(target)
         );
-        let Fetched::Got(bytes) = self.tag(upstream, path).await? else {
+        let Some(bytes) = self.tag(upstream, path).await?.found()? else {
             return Ok(Vec::new());
         };
         Ok(referrers::index(&bytes).unwrap_or_else(|e| {
@@ -594,7 +600,7 @@ impl Discovery {
             upstream.source.repository,
             referrers::signature_tag(target)
         );
-        let Fetched::Got(bytes) = self.tag(upstream, path).await? else {
+        let Some(bytes) = self.tag(upstream, path).await?.found()? else {
             return Ok(None);
         };
         let digest = speculaire_oci::hash::of("sha256", &bytes)
@@ -613,7 +619,7 @@ impl Discovery {
             .await
     }
 
-    /// Keeps `artifact`, `bytes` being its manifest, with its blobs: `None` when a blob cannot be had, which drops the
+    /// Keeps `artifact`, `bytes` being its manifest, with its blobs: `None` when a blob is not there, which drops the
     /// artifact. A blob its manifest lists above `sbom.max_size` is left out unfetched, its artifact kept, for the
     /// verifier to reject by that size (D150).
     async fn keep(
@@ -670,10 +676,11 @@ impl Discovery {
     ) -> Result<bool, Error> {
         let path = format!("/{}/blobs/{digest}", upstream.source.repository);
         let Some((response, _)) = self.send(upstream, Method::GET, &path, "*/*").await? else {
-            return Ok(false);
+            return Err(unreachable());
         };
         if response.status != StatusCode::OK {
             metrics::fetched(&upstream.label, outcome(response.status));
+            unserved::<()>(response.status).found()?;
             return Ok(false);
         }
         let mut writer = self.store.writer(digest).await?;
@@ -681,7 +688,7 @@ impl Discovery {
         while let Some(frame) = body.frame().await {
             let Ok(frame) = frame else {
                 metrics::fetched(&upstream.label, Outcome::Error);
-                return Ok(false);
+                return Err(unreachable());
             };
             if let Ok(data) = frame.into_data() {
                 writer.write(&data).await?;
@@ -719,7 +726,9 @@ impl Discovery {
         match result {
             Outcome::Ok => self.manifest(upstream, path, None).await,
             Outcome::NotFound => Ok(Fetched::Missing),
-            Outcome::DigestMismatch | Outcome::RateLimited | Outcome::Error => Ok(Fetched::Failed),
+            Outcome::DigestMismatch | Outcome::RateLimited | Outcome::Error => {
+                Ok(unserved(response.status))
+            }
         }
     }
 
@@ -737,10 +746,7 @@ impl Discovery {
             return Ok(Fetched::Failed);
         };
         Ok(match outcome(response.status) {
-            Outcome::Ok => match self.body(upstream, response, digest).await {
-                Some(bytes) => Fetched::Got(bytes),
-                None => Fetched::Failed,
-            },
+            Outcome::Ok => self.body(upstream, response, digest).await,
             Outcome::NotFound => {
                 metrics::fetched(&upstream.label, Outcome::NotFound);
                 Fetched::Missing
@@ -748,35 +754,36 @@ impl Discovery {
             other => {
                 debug!(path, status = %response.status, "upstream refused a manifest");
                 metrics::fetched(&upstream.label, other);
-                Fetched::Failed
+                unserved(response.status)
             }
         })
     }
 
-    /// The body of a 200, up to the manifest limit and checked against `digest`, counted.
+    /// The body of a 200, up to the manifest limit and checked against `digest`, counted; one that does not match is
+    /// missing.
     async fn body(
         &self,
         upstream: &Upstream,
         response: Response,
         digest: Option<&Digest>,
-    ) -> Option<Bytes> {
+    ) -> Fetched<Bytes> {
         if response.status != StatusCode::OK {
             metrics::fetched(&upstream.label, outcome(response.status));
-            return None;
+            return unserved(response.status);
         }
         let Some(bytes) = read(response.body, self.limits.manifest).await else {
             metrics::fetched(&upstream.label, Outcome::Error);
-            return None;
+            return Fetched::Failed;
         };
         if let Some(digest) = digest
             && speculaire_oci::hash::of(digest.algorithm(), &bytes).as_ref() != Some(digest)
         {
             warn!(%digest, "an artifact manifest does not match its digest");
             metrics::fetched(&upstream.label, Outcome::DigestMismatch);
-            return None;
+            return Fetched::Missing;
         }
         metrics::fetched(&upstream.label, Outcome::Ok);
-        Some(bytes)
+        Fetched::Got(bytes)
     }
 
     /// Asks each candidate of the upstream's source in turn, its paused hosts passed: the first answer that is no
@@ -867,6 +874,23 @@ impl From<Paused> for Error {
             reason: Reason::RateLimited { host: paused.host },
             retry_at: paused.until,
         }
+    }
+}
+
+/// Discovery's end when a source cannot serve for now: asked again after [`RETRY`] (D121, D322).
+fn unreachable() -> Error {
+    Error::Unverifiable {
+        reason: Reason::Unreachable,
+        retry_at: Instant::now() + RETRY,
+    }
+}
+
+/// What a status other than 200 or a refusal says of what was asked: failed on a 5xx, else missing (D322).
+fn unserved<T>(status: StatusCode) -> Fetched<T> {
+    if status.is_server_error() {
+        Fetched::Failed
+    } else {
+        Fetched::Missing
     }
 }
 
