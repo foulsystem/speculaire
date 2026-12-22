@@ -1,13 +1,16 @@
-# Ported from dedens `.github/workflows/betterleaks.yml` at v0.1.0-131-gfd00747.
-# Secret scanning of the git history, on each pull request and by hand; findings in code scanning.
+# Secret scanning of the git history (D314), on each pull request, each push to main and by hand; findings in code
+# scanning. The pushes to main upload the analysis code scanning compares a pull request's with.
 name: betterleaks
 
 on:
+  push:
+    branches:
+      - main
   pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
@@ -17,4 +20,4 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: spnngl/.github/.github/workflows/betterleaks.yml@main
+    uses: foulsystem/.github/.github/workflows/betterleaks.yml@5965a00788520d3f59d799c39b36f87f389f1005 # main

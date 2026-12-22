@@ -5,7 +5,8 @@
 {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
     // The shared preset at HEAD of main.
-    "extends": ["github>spnngl/.github:renovate.default.json5"],
+    "extends": ["github>foulsystem/.github:renovate.default.json5"],
+    "timezone": "Europe/Paris",
     "customManagers": [
         {
             "customType": "regex",
@@ -42,6 +43,12 @@
         },
     ],
     "packageRules": [
+        {
+            "description": "The shared workflows are pinned by commit SHA with a `# main` comment (D315), which the preset's `enabled: false` for `foulsystem/.github` would leave stale: a bump of the pin is a pull request, merged once the ruleset's checks pass (D265). A branch has no release timestamp, so the preset's `minimumReleaseAge` does not apply.",
+            "matchDepNames": ["foulsystem/.github"],
+            "enabled": true,
+            "minimumReleaseAge": null,
+        },
         {
             "description": "Every version a workflow passes an action is a `# renovate:`-annotated pin, which the shared preset tracks; the github-actions manager's reading of the same `with:` inputs splits `protoc@3.${{ env.PROTOC_VERSION }}` into version `3.${{` and rewrote the expression (#431, D264).",
             "matchManagers": ["github-actions"],

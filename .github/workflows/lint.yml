@@ -23,4 +23,4 @@ jobs:
   lint:
     permissions:
       contents: read
-    uses: spnngl/.github/.github/workflows/lint-workflows.yml@main
+    uses: foulsystem/.github/.github/workflows/lint-workflows.yml@5965a00788520d3f59d799c39b36f87f389f1005 # main

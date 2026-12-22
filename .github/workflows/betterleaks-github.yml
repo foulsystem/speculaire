@@ -1,0 +1,23 @@
+# Secret scanning of the pull requests, issues and issue comments (D314), every day and by hand; findings in code
+# scanning. The git history is betterleaks.yml's. A failed scheduled run opens an issue (alert.yml).
+name: betterleaks-github
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  betterleaks-github:
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      security-events: write
+    uses: foulsystem/.github/.github/workflows/betterleaks-github.yml@5965a00788520d3f59d799c39b36f87f389f1005 # main

@@ -1,0 +1,18 @@
+# The dependencies a pull request adds or changes, checked against the GitHub Advisory Database (D314). No path
+# filter: the ruleset requires its check on every pull request.
+name: dependency-review
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  dependency-review:
+    permissions:
+      contents: read
+    uses: foulsystem/.github/.github/workflows/dependency-review.yml@5965a00788520d3f59d799c39b36f87f389f1005 # main

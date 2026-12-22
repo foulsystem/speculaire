@@ -24,4 +24,4 @@ jobs:
   renovate:
     permissions:
       contents: read
-    uses: spnngl/.github/.github/workflows/renovate.yml@main
+    uses: foulsystem/.github/.github/workflows/renovate-config.yml@5965a00788520d3f59d799c39b36f87f389f1005 # main
