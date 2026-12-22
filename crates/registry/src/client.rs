@@ -310,17 +310,16 @@ impl Client {
     /// The hyper client for the trust and dial timeout of `endpoint`, made on first use.
     fn hyper(&self, endpoint: &Endpoint, now: Instant) -> Result<HyperClient, Error> {
         let key = (connect::fingerprint(&endpoint.tls), endpoint.dial_timeout);
-        let mut clients = self
-            .clients
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((client, used)) = clients.get_mut(&key) {
+        let lock = || {
+            self.clients
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if let Some((client, used)) = lock().get_mut(&key) {
             *used = now;
             return Ok(client.clone());
         }
-        // A reload that changes a trust or a dial timeout leaves the old key unused: without this, a rotated client
-        // certificate would add a client for the agent's life. A request in flight holds its own clone.
-        clients.retain(|_, (_, used)| now.saturating_duration_since(*used) < UNUSED);
+        // Built outside the lock, which every request takes.
         let config = connect::config(&endpoint.tls).map_err(|source| Error::Tls {
             authority: endpoint.authority.clone(),
             source,
@@ -328,8 +327,14 @@ impl Client {
         let client = Hyper::builder(TokioExecutor::new())
             .pool_idle_timeout(Duration::from_secs(30))
             .build(Connector::new(config, endpoint.dial_timeout));
-        clients.insert(key, (client.clone(), now));
-        Ok(client)
+        let mut clients = lock();
+        // A reload that changes a trust or a dial timeout leaves the old key unused: without this, a rotated client
+        // certificate would add a client for the agent's life. A request in flight holds its own clone.
+        clients.retain(|_, (_, used)| now.saturating_duration_since(*used) < UNUSED);
+        // A request that raced this one may have made the client first.
+        let (client, used) = clients.entry(key).or_insert((client, now));
+        *used = now;
+        Ok(client.clone())
     }
 }
 

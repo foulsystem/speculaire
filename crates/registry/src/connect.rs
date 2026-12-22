@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -82,11 +82,16 @@ pub(crate) fn config(tls: &Tls) -> Result<ClientConfig, io::Error> {
     Ok(config)
 }
 
-fn root_store(tls: &Tls) -> io::Result<RootCertStore> {
+/// The system's roots, read from disk once rather than for each trust. A node without a system store trusts each
+/// endpoint's own CA alone.
+static NATIVE: LazyLock<RootCertStore> = LazyLock::new(|| {
     let mut roots = RootCertStore::empty();
-    // A node without a system store trusts the endpoint's own CA alone.
-    let native = rustls_native_certs::load_native_certs();
-    roots.add_parsable_certificates(native.certs);
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    roots
+});
+
+fn root_store(tls: &Tls) -> io::Result<RootCertStore> {
+    let mut roots = NATIVE.clone();
     for pem in &tls.roots {
         for certificate in CertificateDer::pem_slice_iter(pem) {
             let certificate =
