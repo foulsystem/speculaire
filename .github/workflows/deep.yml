@@ -6,8 +6,10 @@ name: deep
 # reflector's index and the NRI multiplexer's queues under Shuttle's random schedules (`just shuttle`, D97, D163); `kani`
 # proves the frame decoders of the NRI multiplexer, ttrpc and the reflector (`just kani`, D163, D312); `valgrind` runs
 # the reflector under a short load in Valgrind's memcheck and DHAT, then a peer pull in DHAT (`just valgrind`, D104,
-# D116).
+# D116); `properties` runs the property tests at the nightly's case count on one slice of the tests (`just properties`,
+# D340). Also by hand.
 on:
+  workflow_dispatch:
   pull_request:
     # Only what can change what the tests do.
     paths:
@@ -21,8 +23,8 @@ on:
 
 # A new push cancels the running check.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Each job grants only what it needs.
 permissions: {}
@@ -140,6 +142,47 @@ jobs:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
           fallback: none
       - run: just kani
+
+  # The slice is the run ID's, so pull requests take the slices in turn; the seed is the run ID too, so the log alone
+  # replays a failure (D340).
+  properties:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # The slices: the whole run takes up to about 6.5 minutes; raise it when a run nears 10 (D340).
+      SLICES: "1"
+      # renovate: datasource=crate depName=cargo-nextest
+      CARGO_NEXTEST_VERSION: "0.9.152"
+      # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
+      # renovate: datasource=github-releases depName=protocolbuffers/protobuf
+      PROTOC_VERSION: "37.1"
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+        with:
+          # renovate: datasource=crate depName=just
+          just-version: "1.59.0"
+      - run: just toolchains
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+          fallback: none
+      - name: 65 536 cases on slice k of n, seeded with the run ID
+        run: |
+          partition="hash:$((GITHUB_RUN_ID % SLICES + 1))/$SLICES"
+          echo "k/n: $partition, seed: $GITHUB_RUN_ID, commit: $GITHUB_SHA"
+          echo "Replay: git fetch origin $GITHUB_SHA && git checkout FETCH_HEAD && PROPTEST_RNG_SEED=$GITHUB_RUN_ID just properties 65536 $partition"
+          PROPTEST_RNG_SEED="$GITHUB_RUN_ID" just properties 65536 "$partition"
 
   # In the profile image of build/Containerfile, which has protoc and Valgrind (D116); the build starts cold each run.
   valgrind:

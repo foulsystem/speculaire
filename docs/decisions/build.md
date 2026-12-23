@@ -1406,7 +1406,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** the upload API accepts this repository's reports, and the rule gates each pull request against `main` (D72's revisit), or coverage falls within 2 points of 80 %.
 
 
-## D290: Property tests use proptest, 256 cases in `check` and 65 536 nightly (amends D27, D71)
+## D290: Property tests use proptest, 256 cases in `check` and 65 536 nightly (amends D27, D71; amended by D340)
 
 - **Decision:**
   - proptest 1.12 is a workspace dev-dependency with `default-features = false, features = ["std"]`. A property test stays when it finds a bug, kills a mutant the examples miss, or replaces more lines of examples than it adds. Three do:
@@ -1617,3 +1617,22 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Between a RustSec advisory and the next daily run, nothing reports it; the Advisory Database can lag RustSec, and an unmaintained or yanked crate a pull request adds fails a check that does not block the merge.
   - The reusable job blocks egress but for its four hosts. For a dependency whose repository the GitHub API does not know it asks deps.dev, and an unreachable deps.dev fails it with "fetch failed" (`foulsystem/.github` `dependency-review.yml` header, at 0bdb932); a rerun clears it (`docs/operations.md`).
 - **Revisit when:** the Advisory Database stops importing RustSec, or `dependency-review` fails on outages more than about once a month.
+
+## D340: Pull requests run the property tests at the nightly's 65 536 cases on one slice of the tests (amends D290)
+
+- **Decision:**
+  - `just properties [cases] [partition]` passes a `partition` to nextest's `--partition`, e.g. `hash:2/3`; without one it runs as before, and `fuzz.yml`'s nightly job calls it unchanged.
+  - `deep.yml`'s `properties` job runs `just properties 65536 hash:<k>/<n>` on each pull request `deep.yml` runs on, outside `required` (D48): `n` is `SLICES`, 1, and `k` is the run ID mod `n`, plus 1. `PROPTEST_RNG_SEED` is the run ID. The step prints k/n, the seed, the commit and the replay: `git fetch origin <commit> && git checkout FETCH_HEAD && PROPTEST_RNG_SEED=<seed> just properties 65536 hash:<k>/<n>`. A rerun of the job takes the same slice and seed.
+  - `deep.yml` runs by hand too (`workflow_dispatch`), and its concurrency group cancels only pull request runs. It has no schedule, so `alert.yml` does not watch it.
+- **Because:**
+  - At 256 cases a property test finds on a pull request little of what 65 536 find, and the nightly finds it only after the merge. 4 096 cases on every property test was the other way; the nightly's count on part of the tests keeps one count to reason about.
+  - `deep.yml` holds the slow, informational checks of a pull request, behind the path filter a change of the tests needs. `ci.yml` runs on pushes to `main` too, where the nightly already runs these tests.
+  - `hash:` places a test by its name, so a test keeps its slice as others are added; the run ID spreads the slices across pull requests and pushes.
+  - proptest's seed is random and printed nowhere unless a case fails; a seed in the log lets the run alone replay its cases.
+  - **n = 1:** the whole run fits the 10-minute budget, and one test sets its length: a slice holding the blob cache's property takes as long as the whole run, and one without it skips most of what the job is for.
+- **Measured (2026-12-23, `fuzz.yml`'s nightly `properties` job on `ubuntu-26.04`, runs 50467550221, 50604745054, 50776055701, 51026395079, 51298611354):**
+  - **Build:** 2 min 27 s to 2 min 50 s with no cache (4 runs), 1 min 21 s from the cache.
+  - **Tests:** 125–172 s for 1 309–1 331 tests. The blob cache's property takes 103–148 s, `seeds` 20–41 s, `read_head` 3–7 s; the longest of the rest, `apps/speculaire/tests/load.rs`'s, 10–17 s each.
+  - **Job:** 4 min 8 s to 6 min 24 s, setup about 30 s of it.
+- **Cost:** a run of up to about 6 minutes on each pull request changing the code. The job fails, without blocking the merge, on a case the change did not bring. A rerun retries the same cases, not new ones.
+- **Revisit when:** a run nears 10 minutes: raise `SLICES`.
