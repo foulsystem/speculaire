@@ -374,7 +374,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - In PR #22, the upload failed with `Coverage upload failed (HTTP 404): Not Found` on `PUT /repos/spnngl/speculaire/code-coverage/report`, with Code Quality enabled and no code coverage setting in the repository's settings.
 - **Revisit when:** the upload API accepts this repository's reports: make a failed upload fail the job again, and check that a pull request lowering coverage is blocked. Or when the first pull request from a fork arrives.
 
-## D74: cargo-mutants tests the diff of each pull request, in shards, outside `required` (amends D27; amended by D125, D293)
+## D74: cargo-mutants tests the diff of each pull request, in shards, outside `required` (amends D27; amended by D125, D293, D341)
 
 - **Decision:**
   - `just mutants` runs cargo-mutants on a worktree of `HEAD`, with `.cargo/mutants.toml`: nextest as the test tool (D72), every feature, every package's tests for each mutant (`test_workspace`), `e2e/**` excluded. `fuzz/` is a workspace of its own, which cargo-mutants never lists, so it needs no glob (`just mutants-stale` reports one as matching no file). `just mutants-diff` limits the run to the mutants of a diff against `origin/main`; `just mutants-stale` fails on an exclusion that matches no mutant, naming it.
@@ -1636,3 +1636,16 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Job:** 4 min 8 s to 6 min 24 s, setup about 30 s of it.
 - **Cost:** a run of up to about 6 minutes on each pull request changing the code. The job fails, without blocking the merge, on a case the change did not bring. A rerun retries the same cases, not new ones.
 - **Revisit when:** a run nears 10 minutes: raise `SLICES`.
+
+
+## D341: Each mutants shard runs in a cgroup capped at 12 GB without swap (amends D74)
+
+- **Decision:** `mutants.yml`'s shards run `just mutants` under `sudo systemd-run --scope --uid --gid -p MemoryMax=12G -p MemorySwapMax=0 -p OOMPolicy=continue`, as the runner's own user. `env` passes it `PATH`, `HOME`, `CI`, `CARGO_INCREMENTAL`, `CARGO_TERM_COLOR` and `SPECULAIRE_ORACLE`: the runner's sudo is sudo-rs, which resets the environment and ignores a bare `--preserve-env`, and without `SPECULAIRE_ORACLE` the oracle's tests would skip (D79). A mutant whose test allocates without end has that test killed by the kernel, which nextest reports as a failure and cargo-mutants as caught; the shard goes on. It is foulwaf's step (its D96), at v0.2.0.
+  - **Gone:** `.cargo/mutants.toml`'s exclusion of `pace`'s `/` to `*` or `%` and `*` to `+` in `crates/load/src/agents.rs`, whose lookups took the runner's memory before nextest's 2 minutes; the cap now catches them.
+- **Because:**
+  - A mutant that turns a loop's step or a bound into a constant can allocate until the runner dies: foulwaf lost a shard and its runner that way (`Vec::leak` in a loop that no longer advanced). The runner's death loses every outcome of the shard and reports nothing. The cap is under the runner's 16 GB, so the runner's own processes keep the rest, and the kernel kills the largest process of the scope, the leaking test.
+  - `OOMPolicy=continue`: systemd's default, `stop`, ends the whole scope at the first kill.
+  - `MemorySwapMax=0`: with swap, the test would page until the 2-minute nextest timeout (D74) instead of failing at once.
+- **Measured (2026-12-23, `ubuntu-26.04`, PR #605):** the runner has 15 GiB of memory, 2 GiB of swap, 4 CPUs and systemd 259; `sudo` needs no password. In the scope, `memory.max` reads `12884901888`, and a Python allocation of 13 GiB is killed (exit 137) while the scope goes on (exit 0). A throwaway commit put `pace` in the diff: of its 5 mutants, the 3 formerly excluded had `a_small_wave_in_zones_keeps_to_each_zones_rounds` killed by SIGKILL after 54–64 s and counted caught, the other 2 failed their tests; 5 caught in 8 minutes (run 51364493118). The run also showed `sudo: preserving the entire environment is not supported, '--preserve-env' is ignored`; with the variables passed by `env`, the scope printed them and ran `speculaire-oracle version`, and the same 5 were caught in 5 minutes (run 51368843709).
+- **Cost:** a mutant that legitimately needs more than 12 GB counts as caught. The variables a test reads must be listed in the step. `sudo` and `systemd-run` are those of GitHub's hosted Ubuntu runners; a self-hosted runner without them fails the shard.
+- **Revisit when:** the runners change size, or a test of the unmutated tree nears the cap.
