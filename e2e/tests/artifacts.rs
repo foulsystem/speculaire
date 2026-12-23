@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use e2e::balancer::PORT;
 use e2e::logs::tail;
-use e2e::node::{ConfigEdit, PEER_PORT};
+use e2e::node::{ConfigEdit, PEER_PORT, rmi};
 use e2e::reflector::KUBELET;
 use e2e::registry::PASSWORD;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, UNSIGNED, Upstream};
@@ -130,12 +130,7 @@ impl Worker {
     }
 
     fn sh(&self, script: &str) -> String {
-        let output = self
-            .cluster
-            .exec_output(&self.name, &["sh", "-c", script])
-            .unwrap();
-        assert!(output.success, "{script}: {output:?}");
-        output.stdout
+        self.cluster.sh(&self.name, script).unwrap()
     }
 
     /// Sets the agent's `log.filter`; the agent restarts at the next [`Self::forget`].
@@ -159,30 +154,23 @@ impl Worker {
                 )
             })
             .collect();
-        self.cluster.stop_agent(&self.name).unwrap();
-        self.sh(&format!("{}; rm -f {}", self.rmi(), files.join(" ")));
-        self.cluster.start_agent(&self.name).unwrap();
+        self.cluster
+            .forget(&self.name, &self.signed(), &files)
+            .unwrap();
     }
 
-    /// The script that removes the signed image from the runtime, under each upstream's name.
-    fn rmi(&self) -> String {
-        let names: Vec<String> = Kind::ALL
+    /// The signed image, under each upstream's name.
+    fn signed(&self) -> Vec<String> {
+        Kind::ALL
             .iter()
             .map(|kind| format!("{}/{SIGNED}", self.cluster.upstream(*kind).address()))
-            .collect();
-        format!(
-            "for image in {}; do crictl rmi $image >/dev/null 2>&1; done; true",
-            names.join(" ")
-        )
+            .collect()
     }
 
-    /// The script that removes [`COLLECTED`] from the runtime.
-    fn rmi_collected(&self) -> String {
+    /// [`COLLECTED`], under zot's name.
+    fn collected(&self) -> String {
         let zot = self.cluster.upstream(Kind::Referrers);
-        format!(
-            "crictl rmi {}/{COLLECTED} >/dev/null 2>&1; true",
-            zot.address()
-        )
+        format!("{}/{COLLECTED}", zot.address())
     }
 
     /// The time on the nodes' clock, in nanoseconds since the epoch, after `script` ran.
@@ -255,12 +243,9 @@ impl Drop for Worker {
     fn drop(&mut self) {
         drop(self.config.take());
         // The logs stay: `configure.rs` reads CRI-O's entries in the journal, and a graceful stop writes no warning.
-        let script = format!("{}; {}", self.rmi(), self.rmi_collected());
-        let _ = self.cluster.exec_output(&self.name, &["sh", "-c", &script]);
-        let _ = self.cluster.restart_agent(&self.name);
-        if !std::thread::panicking() {
-            self.cluster.wait_ready(&self.name).unwrap();
-        }
+        let mut images = self.signed();
+        images.push(self.collected());
+        self.cluster.put_back(&self.name, &rmi(&images));
     }
 }
 
@@ -818,7 +803,7 @@ fn a_stored_artifact_is_announced_and_withdrawn_with_its_image_within_2_s() {
     ));
     let announced = told(cluster, &reader, &worker.name, &manifest, true, WITHIN);
     worker.listed(&expected.root);
-    let removed = worker.stamped(&worker.rmi());
+    let removed = worker.stamped(&rmi(&worker.signed()));
     let withdrawn = told(cluster, &reader, &worker.name, &manifest, false, WITHIN);
     let ms = |from: u64, to: u64| to.saturating_sub(from) / 1_000_000;
     println!(
@@ -879,7 +864,7 @@ fn a_blob_two_images_name_stays_and_a_restart_collects_the_image_removed_meanwhi
 
     // Removing the signed image keeps the empty config, which the other still names.
     worker.listed(&expected.root);
-    worker.sh(&worker.rmi());
+    worker.sh(&rmi(&worker.signed()));
     for digest in &signed {
         told(cluster, &reader, name, digest, false, WITHIN);
     }
@@ -890,7 +875,7 @@ fn a_blob_two_images_name_stays_and_a_restart_collects_the_image_removed_meanwhi
     worker.pull(&zot, &expected);
     recorded(cluster, name, &expected.root);
     cluster.stop_agent(name).unwrap();
-    worker.sh(&worker.rmi_collected());
+    worker.sh(&rmi(&[worker.collected()]));
     let start = Instant::now();
     cluster.start_agent(name).unwrap();
     let kept: Vec<&Digest> = signed.iter().chain([&empty]).collect();

@@ -36,7 +36,7 @@ impl Nodes {
     }
 
     pub(crate) fn sh(&self, node: &str, script: &str) -> String {
-        self.cluster.exec(node, &["sh", "-c", script]).unwrap()
+        self.cluster.sh(node, script).unwrap()
     }
 
     /// A new image of the upstream with a layer of `size` bytes: no node holds its blobs.

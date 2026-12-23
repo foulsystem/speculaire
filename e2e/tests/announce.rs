@@ -51,9 +51,7 @@ impl Agent {
     }
 
     fn sh(&self, script: &str) -> String {
-        self.cluster
-            .exec(&self.name, &["sh", "-c", script])
-            .unwrap()
+        self.cluster.sh(&self.name, script).unwrap()
     }
 
     /// Edits the agent's config with `sed` scripts, restarts it and waits for its streams.

@@ -113,7 +113,7 @@ impl Tenants {
     }
 
     fn sh(&self, node: &str, script: &str) -> String {
-        self.cluster.exec(node, &["sh", "-c", script]).unwrap()
+        self.cluster.sh(node, script).unwrap()
     }
 
     fn kubectl(&self, args: &[&str]) -> String {

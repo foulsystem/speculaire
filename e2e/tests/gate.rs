@@ -227,9 +227,7 @@ impl Worker {
     }
 
     fn sh(&self, script: &str) -> String {
-        self.cluster
-            .exec(&self.node, &["sh", "-c", script])
-            .unwrap()
+        self.cluster.sh(&self.node, script).unwrap()
     }
 
     /// The agent's `speculaire_build_info` series, each as its labels and value.
