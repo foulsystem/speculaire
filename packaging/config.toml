@@ -93,11 +93,12 @@
 #registries = ["docker.io", "registry.k8s.io", "quay.io", "ghcr.io"]
 # Where `speculaire configure` puts the mirror's CA and certificates, and the agent reads them (D14, D82). Restart.
 #directory = "/var/lib/speculaire/mirror"
-# Whether a tag pull asks the peers that hold the tag before upstream; any node can name any image for a tag (D123).
+# Whether a tag pull asks the peers that hold the tag before upstream; served only when upstream's check names the
+# digest they resolve it to, unless check_access is off (D123, D331).
 #resolve_tags = true
 # Whether a manifest from the node or from peers is served only when upstream gives it to the node's own credentials.
-# Off, any pod runs any image another pod pulled with a pull secret: only where every pod may pull every image
-# (D298, D310).
+# Off, any pod runs any image another pod pulled with a pull secret, and any node can name any image for a tag: only
+# where every pod may pull every image (D298, D310, D331).
 #check_access = true
 
 [peer]

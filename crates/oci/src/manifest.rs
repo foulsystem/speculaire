@@ -166,6 +166,26 @@ mod tests {
         format!("sha256:{}", format!("{n:02x}").repeat(32))
     }
 
+    /// A check of a tag names the digest of what upstream answers this `Accept`, which must be what the runtime gets
+    /// (D331): an index when upstream holds one, as both runtimes accept the OCI and Docker v2 indexes. containerd
+    /// v2.4.3 asks for these four and `*/*` (`core/remotes/docker/resolver.go:173-177`); CRI-O v1.37.5 for these four
+    /// and Docker schema 1, which containerd refuses and no manifest the mirror serves is
+    /// (`vendor/go.podman.io/image/v5/manifest/manifest.go:56-63`).
+    #[test]
+    fn the_accept_of_a_check_takes_every_index_and_image_manifest_both_runtimes_take() {
+        let runtimes = [
+            "application/vnd.docker.distribution.manifest.v2+json",
+            "application/vnd.docker.distribution.manifest.list.v2+json",
+            "application/vnd.oci.image.manifest.v1+json",
+            "application/vnd.oci.image.index.v1+json",
+        ];
+        let mut accepted: Vec<&str> = ACCEPT.split(", ").collect();
+        let mut wanted = runtimes.to_vec();
+        accepted.sort_unstable();
+        wanted.sort_unstable();
+        assert_eq!(accepted, wanted);
+    }
+
     #[test]
     fn an_image_manifest_points_to_its_config_and_layers_in_order() {
         let text = format!(

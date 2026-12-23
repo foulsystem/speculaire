@@ -1,7 +1,7 @@
 //! Whether a pod with no pull secret could pull a manifest itself (D298). The runtime asks the mirror without the pod's
 //! credentials, so the mirror serves a manifest from the node or from peers only when the node's own credentials pull it
-//! from upstream; else the runtime goes upstream, which checks the pod's. `mirror.check_access = false` turns the
-//! checks off (D310).
+//! from upstream; else the runtime goes upstream, which checks the pod's. A tag from peers is served only when it names
+//! the digest upstream's check names (D331). `mirror.check_access = false` turns the checks off (D310).
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::{Either, select};
 use http::header::ACCEPT;
-use http::{HeaderValue, Method, StatusCode};
+use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use metrics::{Counter, counter};
 use speculaire_oci::manifest::{self, Children};
 use speculaire_oci::reference::Digest;
@@ -21,7 +21,7 @@ use speculaire_runtime::registries::{Reference, Registries};
 use tokio::sync::Notify;
 use tracing::{debug, info};
 
-use crate::metrics::CLEARANCES;
+use crate::metrics::{CLEARANCES, TAG_UNCONFIRMED};
 
 /// How long a check holds.
 pub const CHECKED_FOR: Duration = Duration::from_secs(300);
@@ -29,10 +29,14 @@ pub const CHECKED_FOR: Duration = Duration::from_secs(300);
 /// How many checks are kept: references come from pod specs.
 const MAX_SEEN: usize = 4096;
 
+/// The header in which upstream names the digest of the manifest it answers (OCI distribution-spec v1.1.1
+/// `spec.md:213`).
+const CONTENT_DIGEST: &str = "docker-content-digest";
+
 /// What upstream answered a check, over all of a name's endpoints, in rising order: one that serves is enough, else
 /// a refusal, else a `404`; a failure counts only when no endpoint answers, as an insecure registry's HTTPS endpoint
 /// fails before its HTTP one answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Checked {
     /// No answer, or another status.
     Failed,
@@ -40,35 +44,70 @@ enum Checked {
     Absent,
     /// A `401` or a `403`: the node's credentials do not pull it.
     Closed,
-    /// A `200`.
-    Open,
+    /// A `200`, with the digest it names, if a valid one.
+    Open(Option<Digest>),
 }
 
 impl Checked {
-    const ALL: [Self; 4] = [Self::Failed, Self::Absent, Self::Closed, Self::Open];
+    /// The `result` labels, in declaration order.
+    const LABELS: [&'static str; 4] = ["failed", "absent", "closed", "open"];
 
-    /// The `result` label.
-    const fn label(self) -> &'static str {
+    /// The place of the `result` label in [`Self::LABELS`].
+    const fn rank(&self) -> usize {
         match self {
-            Self::Absent => "absent",
-            Self::Closed => "closed",
-            Self::Failed => "failed",
-            Self::Open => "open",
+            Self::Failed => 0,
+            Self::Absent => 1,
+            Self::Closed => 2,
+            Self::Open(_) => 3,
         }
+    }
+
+    const fn label(&self) -> &'static str {
+        Self::LABELS[self.rank()]
     }
 }
 
-/// The last verdict on a reference, and when upstream gave it.
-#[derive(Clone, Copy, Debug)]
+/// Whether the node may serve a reference, as the last check found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Access {
+    /// Upstream does not serve it to the node, or has not said so.
+    Closed,
+    /// Upstream serves it to the node, naming this digest, if it named a valid one; a digest a tag resolved to opens
+    /// with none, as its content proves it.
+    Open(Option<Digest>),
+}
+
+/// The last access to a reference, and when upstream gave it.
+#[derive(Clone, Debug)]
 struct Seen {
-    open: bool,
+    access: Access,
     at: Instant,
 }
 
 impl Seen {
-    /// Whether the verdict still holds at `now`.
-    fn holds(self, now: Instant) -> bool {
+    /// Whether the access still holds at `now`.
+    fn holds(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.at) < CHECKED_FOR
+    }
+}
+
+/// Why a tag peers resolved is not served: the `reason` label of [`TAG_UNCONFIRMED`].
+#[derive(Clone, Copy, Debug)]
+enum Unconfirmed {
+    /// Upstream named another digest: the tag moved, or the peers lie.
+    OtherDigest,
+    /// Upstream named no valid digest, so the peers' cannot be checked.
+    NoDigest,
+}
+
+impl Unconfirmed {
+    const ALL: [Self; 2] = [Self::OtherDigest, Self::NoDigest];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::OtherDigest => "other_digest",
+            Self::NoDigest => "no_digest",
+        }
     }
 }
 
@@ -80,6 +119,8 @@ pub struct Clearance {
     client: Client,
     seen: Mutex<HashMap<String, Seen>>,
     counts: [Counter; 4],
+    /// By [`Unconfirmed`], in [`Unconfirmed::ALL`]'s order.
+    unconfirmed: [Counter; 2],
     /// `mirror.check_access`, live.
     checking: AtomicBool,
 }
@@ -88,13 +129,16 @@ impl Clearance {
     /// Checks through `registries`, leaving out the endpoint `mirror`.
     #[must_use]
     pub fn new(registries: Arc<dyn Registries>, mirror: String) -> Self {
-        let counts = Checked::ALL.map(|checked| counter!(CLEARANCES, "result" => checked.label()));
+        let counts = Checked::LABELS.map(|label| counter!(CLEARANCES, "result" => label));
+        let unconfirmed =
+            Unconfirmed::ALL.map(|reason| counter!(TAG_UNCONFIRMED, "reason" => reason.label()));
         Self {
             registries,
             mirror,
             client: Client::new(),
             seen: Mutex::new(HashMap::new()),
             counts,
+            unconfirmed,
             checking: AtomicBool::new(true),
         }
     }
@@ -123,64 +167,102 @@ impl Clearance {
         self.open_at(name, reference, Instant::now()).await
     }
 
-    /// What `fetch`, a manifest of `name` from peers, brings, when [`Self::open`] finds `reference` open. The check
-    /// starts once `fetch` tells `found` it found peers to ask, and runs beside their answer, which then waits for the
-    /// longer of the two rather than both (D310). A fetch that finds no peer sends no check. `None` once either says no,
-    /// the other then dropped.
+    /// What `fetch`, a manifest of `name` from peers, brings, when [`Self::open`] finds `reference` open and, for a
+    /// tag, when `digest` of it, the digest the mirror computed of the peers' bytes, is the one upstream's check named
+    /// (D331). The check starts once `fetch` tells `found` it found peers to ask, and runs beside their answer, which
+    /// then waits for the longer of the two rather than both (D310). A fetch that finds no peer sends no check. `None`
+    /// once either says no, the other then dropped. While `mirror.check_access` is off, what `fetch` brings, unchecked.
     pub async fn beside<T>(
         &self,
         name: &str,
         reference: Reference<'_>,
         found: &Notify,
         fetch: impl Future<Output = Option<T>>,
+        digest: fn(&T) -> Option<&Digest>,
     ) -> Option<T> {
+        if !self.checking() {
+            return fetch.await;
+        }
         let check = async {
             found.notified().await;
-            self.open(name, reference).await
+            self.access_at(name, reference, Instant::now()).await
         };
-        match select(pin!(fetch), pin!(check)).await {
+        let (fetched, access) = match select(pin!(fetch), pin!(check)).await {
             Either::Left((fetched, check)) => {
                 let fetched = fetched?;
                 // A fetch that never said it asked peers still waits for the check.
                 found.notify_one();
-                check.await.then_some(fetched)
+                (fetched, check.await)
             }
-            Either::Right((open, fetch)) => {
-                if open {
-                    fetch.await
-                } else {
-                    None
-                }
-            }
-        }
+            Either::Right((Access::Closed, _)) => return None,
+            Either::Right((access, fetch)) => (fetch.await?, access),
+        };
+        let Access::Open(named) = access else {
+            return None;
+        };
+        // A digest is its content's: the fetcher checked the bytes against it.
+        let Reference::Tag(tag) = reference else {
+            return Some(fetched);
+        };
+        let resolved = digest(&fetched);
+        let unconfirmed = match (&named, resolved) {
+            (Some(named), Some(resolved)) if named == resolved => return Some(fetched),
+            (Some(_), _) => Unconfirmed::OtherDigest,
+            (None, _) => Unconfirmed::NoDigest,
+        };
+        self.unconfirmed[unconfirmed as usize].increment(1);
+        info!(
+            name,
+            tag,
+            upstream = ?named,
+            peers = ?resolved,
+            reason = unconfirmed.label(),
+            "peers resolved a tag to a digest upstream does not name; the runtime resolves it upstream"
+        );
+        None
+    }
+
+    fn checking(&self) -> bool {
+        self.checking.load(Ordering::Relaxed)
     }
 
     async fn open_at(&self, name: &str, reference: Reference<'_>, now: Instant) -> bool {
-        if !self.checking.load(Ordering::Relaxed) {
-            return true;
-        }
+        !self.checking() || self.access_at(name, reference, now).await != Access::Closed
+    }
+
+    /// What upstream says of `reference` at `now`, kept [`CHECKED_FOR`]: the digest a `200` named is kept with it, and
+    /// compared with until the access is checked again.
+    async fn access_at(&self, name: &str, reference: Reference<'_>, now: Instant) -> Access {
         let (Reference::Tag(text) | Reference::Digest(text)) = reference;
         // No name holds a space.
         let key = format!("{name} {text}");
-        let last = self.seen().get(&key).copied();
-        if let Some(seen) = last
+        let last = self.seen().get(&key).cloned();
+        if let Some(seen) = &last
             && seen.holds(now)
         {
-            return seen.open;
+            return seen.access.clone();
         }
         let checked = self.check(name, reference).await;
-        // `ALL` is in declaration order.
-        self.counts[checked as usize].increment(1);
-        let open = match checked {
-            Checked::Open => Some(true),
-            Checked::Closed => Some(false),
+        self.counts[checked.rank()].increment(1);
+        let access = match checked {
+            Checked::Open(named) => Some(Access::Open(named)),
+            Checked::Closed => Some(Access::Closed),
             Checked::Absent => None,
-            Checked::Failed => last.filter(|seen| seen.open).map(|_| true),
+            Checked::Failed => last
+                .map(|seen| seen.access)
+                .filter(|access| *access != Access::Closed),
         };
-        if let Some(open) = open {
-            self.keep(key, Seen { open, at: now });
-        }
-        open.unwrap_or(false)
+        let Some(access) = access else {
+            return Access::Closed;
+        };
+        self.keep(
+            key,
+            Seen {
+                access: access.clone(),
+                at: now,
+            },
+        );
+        access
     }
 
     /// Opens `digest`, which a tag of `name` that [`Self::open`] found open resolves to, and the manifests it lists
@@ -188,7 +270,7 @@ impl Clearance {
     /// it, so the runtime's next requests need no check. Nothing while `mirror.check_access` is off, when nothing opened
     /// the tag.
     pub fn vouch(&self, name: &str, digest: &Digest, bytes: &[u8]) {
-        if !self.checking.load(Ordering::Relaxed) {
+        if !self.checking() {
             return;
         }
         let at = Instant::now();
@@ -197,7 +279,13 @@ impl Clearance {
             _ => Vec::new(),
         };
         for digest in std::iter::once(digest).chain(&below) {
-            self.keep(format!("{name} {digest}"), Seen { open: true, at });
+            self.keep(
+                format!("{name} {digest}"),
+                Seen {
+                    access: Access::Open(None),
+                    at,
+                },
+            );
         }
     }
 
@@ -224,6 +312,8 @@ impl Clearance {
         };
         let mut telling = Checked::Failed;
         for source in sources {
+            // Both runtimes accept the OCI and the Docker v2 indexes, so upstream answers the form it holds, which
+            // they would get: an index, not one platform's manifest (D331).
             let request = Request {
                 method: Method::HEAD,
                 path: format!("/{}/manifests/{text}", source.repository),
@@ -241,7 +331,7 @@ impl Clearance {
                     .await
                 {
                     Ok(response) => match response.status {
-                        StatusCode::OK => return Checked::Open,
+                        StatusCode::OK => return Checked::Open(named(&response.headers)),
                         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Checked::Closed,
                         StatusCode::NOT_FOUND => Checked::Absent,
                         _ => Checked::Failed,
@@ -266,6 +356,13 @@ impl Clearance {
     fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<String, Seen>> {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The digest the first `Docker-Content-Digest` of `headers` names, when a valid one; registries before OCI distribution-spec v1.1.1 may send
+/// none (`spec.md:211` on main).
+fn named(headers: &HeaderMap) -> Option<Digest> {
+    let value = headers.get(CONTENT_DIGEST)?.to_str().ok()?;
+    Digest::parse(value.trim()).ok()
 }
 
 #[cfg(test)]

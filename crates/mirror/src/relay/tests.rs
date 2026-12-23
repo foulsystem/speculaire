@@ -153,6 +153,15 @@ fn answer(
     let mut body = reply.body.clone();
     let mut status = reply.status;
     let mut headers = reply.headers.clone();
+    // A manifest's 200 names its digest, unless the reply names one.
+    if status == 200
+        && path.contains("/manifests/")
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("docker-content-digest"))
+    {
+        headers.push(("docker-content-digest".to_owned(), sha(&body).to_string()));
+    }
     // A range on a 200 gets what it asks, as a registry that supports ranges answers.
     if status == 200
         && let Some(spec) =
@@ -1706,4 +1715,59 @@ async fn a_blob_that_runs_past_its_manifests_size_is_cut_and_not_kept() {
     assert!(!relay.cache().contains(&layer));
     let tmp = node.dir.path().join("blobs/tmp");
     assert_eq!(std::fs::read_dir(tmp).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_tag_from_peers_that_upstream_does_not_name_comes_from_upstream() {
+    let node = Node::new().await;
+    let index = |seed: u8| {
+        Bytes::from(format!(
+            r#"{{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[],"annotations":{{"seed":"{seed}"}}}}"#
+        ))
+    };
+    let (held, moved) = (index(1), index(2));
+    let mut nodes = Nodes::new();
+    let listed = crate::listed::Listed::of(vec![RuntimeImage {
+        id: sha(b"config"),
+        repo_digests: vec![RepoDigest {
+            repository: "reg.test/app/web".to_owned(),
+            digest: sha(&held),
+        }],
+        tags: vec![speculaire_oci::tagged::Tagged::parse("reg.test/app/web:1.0").unwrap()],
+    }]);
+    let (a, _) = nodes
+        .listing("node-a", &[(&sha(&held), &held)], listed, 4)
+        .await;
+    let tag_path = "/v2/app/web/manifests/1.0";
+    // The tag moved upstream, or the peer lies; then upstream names no digest (D331).
+    let unnamed = Reply {
+        headers: vec![("docker-content-digest".to_owned(), String::new())],
+        ..Reply::ok(moved.clone())
+    };
+    for reply in [Reply::ok(moved.clone()), unnamed] {
+        node.registry.put(tag_path, reply);
+        node.registry.log.lock().unwrap().clear();
+        let relay = node.relay_from(
+            1 << 30,
+            Listed(Vec::new()),
+            nodes.fetcher(vec![a.clone()], SETTINGS),
+        );
+        let got = read(
+            relay
+                .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
+                .await,
+        )
+        .await
+        .unwrap();
+        assert_eq!(got.source, metrics::Source::Upstream);
+        assert!(got.body == moved.as_ref(), "upstream's index");
+        assert_eq!(
+            node.registry.requests(),
+            [format!("HEAD {tag_path}"), format!("GET {tag_path}")]
+        );
+        assert!(
+            !relay.cache().contains(&sha(&held)),
+            "the peer's is not kept"
+        );
+    }
 }

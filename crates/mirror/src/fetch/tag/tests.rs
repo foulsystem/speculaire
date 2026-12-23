@@ -68,11 +68,12 @@ async fn a_tag_resolves_from_a_holder_that_answers_after_one_that_does_not() {
         &[r#"speculaire_tag_lookups_total{result="peer"} 1"#],
     );
 
-    // containerd names the registry apart, and asks for the head.
+    // containerd names the registry apart, and asks for the head. Upstream's check names the digest peers resolved.
+    let path = "/v2/app/web/manifests/1.37";
     let local = Local::new(
         Held(HashMap::new()),
         fetcher.clone(),
-        crate::clearance::tests::open().await,
+        crate::clearance::tests::open_only(path, &sha(&manifest)).await,
     );
     let reference = Reference::Tag("1.37");
     let pull = Pull {
@@ -87,13 +88,15 @@ async fn a_tag_resolves_from_a_holder_that_answers_after_one_that_does_not() {
     let Answer::Served(source, response) = local.pull(pull.clone()).await else {
         panic!("a tag a peer holds is served");
     };
-    // Unless the node could not pull it itself (D298).
-    let closed = Local::new(
-        Held(HashMap::new()),
-        fetcher,
+    // Unless the node could not pull it itself (D298), or upstream names another digest or none (D331).
+    for clearance in [
         crate::clearance::tests::closed(),
-    );
-    assert!(matches!(closed.pull(pull).await, Answer::Missing));
+        crate::clearance::tests::open_only(path, &sha(&index(2))).await,
+        crate::clearance::tests::open().await,
+    ] {
+        let local = Local::new(Held(HashMap::new()), fetcher.clone(), clearance);
+        assert!(matches!(local.pull(pull.clone()).await, Answer::Missing));
+    }
     assert_eq!(source, crate::metrics::Source::Peer);
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -196,7 +199,7 @@ async fn a_tag_served_from_peers_opens_its_manifest_by_digest_with_no_check_of_i
     let local = Local::new(
         Held(HashMap::from([(digest.clone(), manifest)])),
         fetcher,
-        crate::clearance::tests::open_only("/v2/app/web/manifests/1.37").await,
+        crate::clearance::tests::open_only("/v2/app/web/manifests/1.37", &digest).await,
     );
     let (tag, by_digest) = (Reference::Tag("1.37"), Reference::Digest(digest.clone()));
     let pull = |reference| Pull {

@@ -27,7 +27,7 @@ Notes with file:line citations into upstream code, taken at the versions below. 
 | `go.podman.io/storage` | v1.63.0 (CRI-O v1.37.2) | image ID, `images.json`, layers without compressed blobs (D65, D67); `pkg/configfile`, the search paths of `registries.conf` and `certs.d` (D80) |
 | `kubernetes/kubernetes` | v1.37.0 | the kubelet's housekeeping, which kills pods it did not make (`pkg/kubelet`) |
 | `kubernetes-sigs/kind` | v0.33.0 | node image, kubeadm config versions, the CRI-O node of the e2e harness (D63) |
-| `opencontainers/distribution-spec` | main | mirror and peer API endpoints, referrers API, conformance tests |
+| `opencontainers/distribution-spec` | v1.1.1, main | mirror and peer API endpoints, referrers API, conformance tests, `Docker-Content-Digest` on a manifest `HEAD` (D331) |
 | `opencontainers/image-spec` | main | manifests, indexes, `subject`, `artifactType` |
 | `opencontainers/runtime-spec` | main | the OCI spec NRI adjusts |
 | `sigstore/sigstore-rust` | crates 0.16 | verification and trust root (D8) |
