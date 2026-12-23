@@ -16,10 +16,10 @@ use super::holdings::Batch;
 use super::{
     Ask, CallError, DialError, Outage, PEER_PORT, Peer, Pushed, QUEUE, Shared, dial, peers,
 };
-use crate::frame::{self, FrameError, Reader};
-use crate::message::{Announcement, Delta, Hello, Lookup, Request, Snapshot};
+use crate::frame::{self, FrameError, Reader, Writer};
+use crate::message::{Announcement, Hello, Lookup, Request};
 use crate::metrics::{CONNECTED, RECONNECTS};
-use crate::proto::{self, reflector_message};
+use crate::proto::{self, agent_message, reflector_message};
 use crate::push::{Malformed, PrewarmList, Push};
 use crate::{Key, Member, PROTOCOL_VERSION, SNAPSHOT_CHUNK, Zone};
 
@@ -144,12 +144,7 @@ async fn connection(
     let pending = Pending::default();
     let resync = Notify::new();
     let (queue, asked) = mpsc::channel(QUEUE);
-    let mut announcer = Announcer {
-        io: writing,
-        seq: 0,
-        id: 0,
-        pending: &pending,
-    };
+    let mut announcer = Announcer::new(writing, &pending);
     let announce = async {
         let hello = Request::Announcement(Announcement::Hello(hello));
         let mut changes = match announcer.send(hello).await {
@@ -245,12 +240,23 @@ async fn hand_over(member: &str, push: Result<Push, Malformed>, pushes: &mpsc::S
 /// The sending side of a connection: the sequence number of its next `Delta` and the number of its next lookup.
 struct Announcer<'a, W> {
     io: W,
+    writer: Writer,
     seq: u64,
     id: u64,
     pending: &'a Pending,
 }
 
-impl<W: AsyncWrite + Unpin> Announcer<'_, W> {
+impl<'a, W: AsyncWrite + Unpin> Announcer<'a, W> {
+    const fn new(io: W, pending: &'a Pending) -> Self {
+        Self {
+            io,
+            writer: Writer::new(frame::LIMIT),
+            seq: 0,
+            id: 0,
+            pending,
+        }
+    }
+
     /// Sends the changes of `holdings` and the lookups of `asked`, a snapshot when the reflector asks, and a ping when
     /// due, until the connection ends.
     async fn follow(
@@ -300,13 +306,8 @@ impl<W: AsyncWrite + Unpin> Announcer<'_, W> {
     }
 
     async fn send_snapshot(&mut self, digests: &[Key], last: bool) -> Result<(), FrameError> {
-        let snapshot = Snapshot {
-            digests: digests.to_vec(),
-            last,
-            seq: self.seq,
-        };
-        self.send(Request::Announcement(Announcement::Snapshot(snapshot)))
-            .await
+        let snapshot = proto::Snapshot::of(digests, last, self.seq);
+        self.send(agent_message::Message::Snapshot(snapshot)).await
     }
 
     /// Sends `batch` as deltas of at most a chunk each, removals first.
@@ -321,14 +322,9 @@ impl<W: AsyncWrite + Unpin> Announcer<'_, W> {
     }
 
     async fn send_delta(&mut self, added: &[Key], removed: &[Key]) -> Result<(), FrameError> {
-        let delta = Delta {
-            seq: self.seq,
-            added: added.to_vec(),
-            removed: removed.to_vec(),
-        };
+        let delta = proto::Delta::of(self.seq, added, removed);
         self.seq += 1;
-        self.send(Request::Announcement(Announcement::Delta(delta)))
-            .await
+        self.send(agent_message::Message::Delta(delta)).await
     }
 
     /// Numbers `ask`, so that its answer finds it, and sends it.
@@ -348,13 +344,8 @@ impl<W: AsyncWrite + Unpin> Announcer<'_, W> {
         .await
     }
 
-    async fn send(&mut self, request: Request) -> Result<(), FrameError> {
-        frame::write(
-            &mut self.io,
-            &proto::AgentMessage::from(request),
-            frame::LIMIT,
-        )
-        .await
+    async fn send(&mut self, message: impl Into<proto::AgentMessage>) -> Result<(), FrameError> {
+        self.writer.write(&mut self.io, &message.into()).await
     }
 }
 
@@ -400,12 +391,7 @@ mod tests {
         let holdings = Holdings::default();
         holdings.add(Source::Content, &digest(1));
         let pending = Pending::default();
-        let mut announcer = Announcer {
-            io: Vec::new(),
-            seq: 0,
-            id: 0,
-            pending: &pending,
-        };
+        let mut announcer = Announcer::new(Vec::new(), &pending);
         let mut changes = announcer.snapshot(&holdings).await.unwrap();
         holdings.remove(Source::Content, &digest(1));
         holdings.add(Source::Content, &digest(2));
@@ -445,12 +431,7 @@ mod tests {
         let (_, mut changes) = holdings.subscribe();
         let (_asks, asked) = mpsc::channel(1);
         let pending = Pending::default();
-        let mut announcer = Announcer {
-            io: Vec::new(),
-            seq: 0,
-            id: 0,
-            pending: &pending,
-        };
+        let mut announcer = Announcer::new(Vec::new(), &pending);
         let resync = Notify::new();
         let following = announcer.follow(&holdings, &mut changes, asked, &resync);
         // Nothing else ends the loop: the timeout stops it a second after the first ping is due.
@@ -470,12 +451,7 @@ mod tests {
     #[tokio::test]
     async fn a_lookup_its_caller_gave_up_on_is_forgotten_at_the_next() {
         let pending = Pending::default();
-        let mut announcer = Announcer {
-            io: Vec::new(),
-            seq: 0,
-            id: 0,
-            pending: &pending,
-        };
+        let mut announcer = Announcer::new(Vec::new(), &pending);
         for n in 1..=2 {
             // The caller's timeout drops its receiver, and the answer never comes.
             let (answer, _) = oneshot::channel();
@@ -494,12 +470,7 @@ mod tests {
     #[tokio::test]
     async fn lookups_are_numbered_in_turn_and_each_answer_finds_its_lookup_by_number() {
         let pending = Pending::default();
-        let mut announcer = Announcer {
-            io: Vec::new(),
-            seq: 0,
-            id: 0,
-            pending: &pending,
-        };
+        let mut announcer = Announcer::new(Vec::new(), &pending);
         let mut waiting = Vec::new();
         for n in 1..=2 {
             let (answer, answered) = oneshot::channel();
@@ -538,7 +509,8 @@ mod tests {
             })),
         };
         let mut received = Vec::new();
-        frame::write(&mut received, &answer, frame::LIMIT)
+        Writer::new(frame::LIMIT)
+            .write(&mut received, &answer)
             .await
             .unwrap();
         let resync = Notify::new();
@@ -582,13 +554,12 @@ mod tests {
             }),
         ];
         let mut received = Vec::new();
+        let mut writer = Writer::new(frame::LIMIT);
         for message in frames {
             let message = proto::ReflectorMessage {
                 message: Some(message),
             };
-            frame::write(&mut received, &message, frame::LIMIT)
-                .await
-                .unwrap();
+            writer.write(&mut received, &message).await.unwrap();
         }
         let pending = Pending::default();
         let (answer, answered) = oneshot::channel();

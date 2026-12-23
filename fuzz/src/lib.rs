@@ -700,17 +700,18 @@ fn ready<T>(future: impl Future<Output = T>) -> T {
 
 /// Reads every frame of `data` as `M`, with a 1 KiB limit so that lengths over it come by often.
 fn frames<M: prost::Message + Default + PartialEq>(data: &[u8]) {
-    use speculaire_reflect::frame::{self, FrameError, Reader};
+    use speculaire_reflect::frame::{FrameError, Reader, Writer};
 
     const LIMIT: usize = 1024;
     let mut rest = data;
     let mut reader = Reader::<M>::new(LIMIT);
+    let mut writer = Writer::new(LIMIT);
     loop {
         let start = rest;
         match ready(reader.next(&mut rest)) {
             Ok(Some(message)) => {
                 let mut written = Vec::new();
-                ready(frame::write(&mut written, &message, LIMIT))
+                ready(writer.write(&mut written, &message))
                     .unwrap_or_else(|err| panic!("a message read did not write back: {err}"));
                 let again = ready(Reader::<M>::new(LIMIT).next(&mut written.as_slice()));
                 assert!(matches!(again, Ok(Some(ref again)) if *again == message));

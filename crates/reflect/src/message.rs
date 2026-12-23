@@ -145,7 +145,6 @@ impl TryFrom<proto::AgentMessage> for Request {
 
 impl From<Request> for proto::AgentMessage {
     fn from(request: Request) -> Self {
-        let texts = |digests: Vec<Key>| digests.iter().map(ToString::to_string).collect();
         let message = match request {
             Request::Announcement(Announcement::Hello(hello)) => {
                 agent_message::Message::Hello(proto::Hello {
@@ -156,19 +155,15 @@ impl From<Request> for proto::AgentMessage {
                 })
             }
             Request::Announcement(Announcement::Snapshot(snapshot)) => {
-                agent_message::Message::Snapshot(proto::Snapshot {
-                    digests: texts(snapshot.digests),
-                    last: snapshot.last,
-                    seq: snapshot.seq,
-                })
+                agent_message::Message::Snapshot(proto::Snapshot::of(
+                    &snapshot.digests,
+                    snapshot.last,
+                    snapshot.seq,
+                ))
             }
-            Request::Announcement(Announcement::Delta(delta)) => {
-                agent_message::Message::Delta(proto::Delta {
-                    seq: delta.seq,
-                    added: texts(delta.added),
-                    removed: texts(delta.removed),
-                })
-            }
+            Request::Announcement(Announcement::Delta(delta)) => agent_message::Message::Delta(
+                proto::Delta::of(delta.seq, &delta.added, &delta.removed),
+            ),
             Request::Lookup(lookup) => agent_message::Message::Lookup(proto::LookupRequest {
                 digest: lookup.digest.to_string(),
                 id: lookup.id,
@@ -176,10 +171,42 @@ impl From<Request> for proto::AgentMessage {
             Request::Members => agent_message::Message::Members(proto::MembersRequest {}),
             Request::Ping => agent_message::Message::Ping(proto::Ping {}),
         };
+        message.into()
+    }
+}
+
+impl From<agent_message::Message> for proto::AgentMessage {
+    fn from(message: agent_message::Message) -> Self {
         Self {
             message: Some(message),
         }
     }
+}
+
+impl proto::Snapshot {
+    /// The [`Snapshot`] of `digests`, built from the agent's own slice rather than a copy of it (D107).
+    pub(crate) fn of(digests: &[Key], last: bool, seq: u64) -> Self {
+        Self {
+            digests: texts(digests),
+            last,
+            seq,
+        }
+    }
+}
+
+impl proto::Delta {
+    /// The [`Delta`] numbered `seq` of `added` and `removed`, built from the agent's own slices (D107).
+    pub(crate) fn of(seq: u64, added: &[Key], removed: &[Key]) -> Self {
+        Self {
+            seq,
+            added: texts(added),
+            removed: texts(removed),
+        }
+    }
+}
+
+fn texts(digests: &[Key]) -> Vec<String> {
+    digests.iter().map(ToString::to_string).collect()
 }
 
 /// A digest an agent sent: `<algorithm>:<encoded>`, with an algorithm the OCI image spec registers.

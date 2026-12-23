@@ -22,7 +22,7 @@ use tokio_rustls::client::TlsStream;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, instrument, warn};
 
-use crate::frame::{self, FrameError, Reader};
+use crate::frame::{self, FrameError, Reader, Writer};
 use crate::message::Request;
 use crate::metrics::LookupSeries;
 use crate::proto::{self, reflector_message};
@@ -494,12 +494,9 @@ async fn members_at(address: SocketAddr, shared: &Shared) -> Result<Vec<Member>,
 
 /// The one request of a connection: `Members`, then the TLS close that tells the reflector the connection is done.
 async fn ask_once(tls: &mut TlsStream<TcpStream>) -> Result<proto::MembersResponse, CallError> {
-    frame::write(
-        tls,
-        &proto::AgentMessage::from(Request::Members),
-        frame::LIMIT,
-    )
-    .await?;
+    Writer::new(frame::LIMIT)
+        .write(tls, &proto::AgentMessage::from(Request::Members))
+        .await?;
     let mut reader = Reader::<proto::ReflectorMessage>::new(frame::LIMIT);
     loop {
         match reader.next(tls).await?.and_then(|message| message.message) {

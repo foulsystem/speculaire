@@ -14,7 +14,7 @@ use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle, Prometheu
 use speculaire_oci::reference::Reference;
 use speculaire_pki::node::Credentials;
 use speculaire_pki::testing::Cluster;
-use speculaire_reflect::frame::{self, FrameError, Reader};
+use speculaire_reflect::frame::{self, FrameError, Reader, Writer};
 use speculaire_reflect::proto::{self, agent_message, reflector_message};
 use speculaire_reflect::push::{LIST_CAP, PrewarmList};
 use speculaire_reflect::{
@@ -158,7 +158,8 @@ impl Agent {
         let message = proto::AgentMessage {
             message: Some(message),
         };
-        frame::write(&mut self.tls, &message, frame::LIMIT)
+        Writer::new(frame::LIMIT)
+            .write(&mut self.tls, &message)
             .await
             .unwrap();
     }
@@ -312,7 +313,8 @@ async fn a_client_without_a_certificate_of_the_cluster_ca_is_refused() {
             let request = proto::AgentMessage {
                 message: Some(agent_message::Message::Members(proto::MembersRequest {})),
             };
-            frame::write(&mut agent.tls, &request, frame::LIMIT)
+            Writer::new(frame::LIMIT)
+                .write(&mut agent.tls, &request)
                 .await
                 .is_err()
                 || agent.reply().await.is_err()

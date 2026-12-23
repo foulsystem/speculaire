@@ -21,8 +21,8 @@ pub const PING: Duration = Duration::from_secs(30);
 /// How long either side reads nothing before it closes the connection: a ping's period, and 10 s for its answer.
 pub const SILENCE: Duration = Duration::from_secs(40);
 
-/// The largest read buffer a [`Reader`] keeps between frames: a lookup, its answer and a small delta fit, while a
-/// `Snapshot` chunk of 25 digests (D104), 1.8 KB, is read into a buffer dropped after it.
+/// The largest buffer a [`Reader`] or a [`Writer`] keeps between frames: a lookup, its answer and a small delta fit,
+/// while a `Snapshot` chunk of 25 digests (D104), 1.8 KB, goes through a buffer dropped after it.
 const KEEP: usize = 1 << 10;
 
 /// Why a frame could not be read or written.
@@ -151,28 +151,54 @@ fn message_size(length: U32, limit: usize) -> Result<usize, FrameError> {
     Ok(size)
 }
 
-/// Writes `message` as one frame and flushes it, unless it is over `limit` bytes.
-///
-/// # Errors
-///
-/// When the message is over the limit, or writing fails.
-pub async fn write<M: Message, W: AsyncWrite + Unpin>(
-    io: &mut W,
-    message: &M,
+/// Writes frames onto a connection from one buffer, reused from frame to frame as [`Reader`]'s is (D107, D330).
+#[derive(Debug)]
+pub struct Writer {
     limit: usize,
-) -> Result<(), FrameError> {
-    let size = message.encoded_len();
-    let length = u32::try_from(size)
-        .ok()
-        .filter(|_| size <= limit)
-        .map(U32::new)
-        .ok_or(FrameError::Size { size, limit })?;
-    let mut frame = Vec::with_capacity(size.saturating_add(size_of::<U32>()));
-    frame.extend_from_slice(length.as_bytes());
-    message.encode_raw(&mut frame);
-    io.write_all(&frame).await?;
-    io.flush().await?;
-    Ok(())
+    /// The last frame written; kept for the next unless it grew over [`KEEP`].
+    buffer: Vec<u8>,
+}
+
+impl Writer {
+    /// A writer that refuses a message of more than `limit` bytes.
+    #[must_use]
+    pub const fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            buffer: Vec::new(),
+        }
+    }
+
+    /// Writes `message` as one frame and flushes it.
+    ///
+    /// # Errors
+    ///
+    /// When the message is over the limit, or writing fails.
+    pub async fn write<M: Message, W: AsyncWrite + Unpin>(
+        &mut self,
+        io: &mut W,
+        message: &M,
+    ) -> Result<(), FrameError> {
+        let (size, limit) = (message.encoded_len(), self.limit);
+        let length = u32::try_from(size)
+            .ok()
+            .filter(|_| size <= limit)
+            .map(U32::new)
+            .ok_or(FrameError::Size { size, limit })?;
+        self.buffer.clear();
+        // Exact, as the reader's: the buffer stays the largest frame's size.
+        self.buffer
+            .reserve_exact(size.saturating_add(size_of::<U32>()));
+        self.buffer.extend_from_slice(length.as_bytes());
+        message.encode_raw(&mut self.buffer);
+        let written = io.write_all(&self.buffer).await;
+        if self.buffer.capacity() > KEEP {
+            self.buffer = Vec::new();
+        }
+        written?;
+        io.flush().await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -218,8 +244,31 @@ mod tests {
 
     async fn written(message: &proto::AgentMessage, limit: usize) -> Result<Vec<u8>, FrameError> {
         let mut bytes = Vec::new();
-        write(&mut bytes, message, limit).await?;
+        Writer::new(limit).write(&mut bytes, message).await?;
         Ok(bytes)
+    }
+
+    #[tokio::test]
+    async fn the_write_buffer_is_kept_up_to_keep() {
+        let mut writer = Writer::new(LIMIT);
+        let mut bytes = Vec::new();
+        writer.write(&mut bytes, &lookup_of(500)).await.unwrap();
+        writer.write(&mut bytes, &ping()).await.unwrap();
+        assert_eq!(writer.buffer.capacity(), 504);
+        // With its length, a frame of exactly KEEP bytes.
+        writer
+            .write(&mut bytes, &lookup_of(KEEP - 4))
+            .await
+            .unwrap();
+        assert_eq!(writer.buffer.capacity(), KEEP);
+        writer.write(&mut bytes, &lookup_of(KEEP)).await.unwrap();
+        assert_eq!(writer.buffer.capacity(), 0);
+        let (messages, end) = read(&bytes, LIMIT);
+        end.unwrap();
+        assert_eq!(
+            messages,
+            [lookup_of(500), ping(), lookup_of(KEEP - 4), lookup_of(KEEP)]
+        );
     }
 
     #[tokio::test]

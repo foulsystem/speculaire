@@ -1,5 +1,5 @@
-//! The reflector's index lookup in D33's fleet, 10k agents × 2k blobs (D104), and its reading and parsing of a
-//! message: `just bench-micro`.
+//! The reflector's index lookup in D33's fleet, 10k agents × 2k blobs (D104), and its reading, parsing and writing
+//! of a message: `just bench-micro`.
 
 use std::num::NonZeroU32;
 use std::pin::pin;
@@ -9,9 +9,12 @@ use std::task::{Context, Poll, Waker};
 use divan::Bencher;
 use prost::Message as _;
 use speculaire_reflect::bench::Filled;
-use speculaire_reflect::frame::{self, Reader};
+use speculaire_reflect::frame::{self, Reader, Writer};
 use speculaire_reflect::message::Request;
-use speculaire_reflect::proto::{AgentMessage, LookupRequest, Snapshot, agent_message};
+use speculaire_reflect::proto::{
+    AgentMessage, LookupRequest, LookupResponse, Peer, ReflectorMessage, Snapshot, agent_message,
+    reflector_message,
+};
 use speculaire_reflect::{SNAPSHOT_CHUNK, Zones, seeds};
 
 /// Counts each benchmark''s allocations, which D107 asks a hot path to avoid.
@@ -99,6 +102,38 @@ fn read(bencher: Bencher<'_, '_>) {
             .map(|next| next.expect("the frames were written whole"))
         {
             divan::black_box(message);
+        }
+    });
+}
+
+/// 100 answers of D97's 8 peers written onto one connection, as the reflector writes them in D33's steady phase.
+#[divan::bench]
+fn write(bencher: Bencher<'_, '_>) {
+    let answers: Vec<_> = (0..100)
+        .map(|id| ReflectorMessage {
+            message: Some(reflector_message::Message::Lookup(LookupResponse {
+                peers: (0..8)
+                    .map(|n| Peer {
+                        node: format!("agent-{n}"),
+                        address: format!("10.0.0.{n}:5001"),
+                        zone: String::new(),
+                    })
+                    .collect(),
+                id,
+            })),
+        })
+        .collect();
+    bencher.bench_local(|| {
+        let mut writer = Writer::new(frame::LIMIT);
+        let mut io = tokio::io::sink();
+        for answer in &answers {
+            // A sink never waits.
+            let Poll::Ready(written) =
+                pin!(writer.write(&mut io, answer)).poll(&mut Context::from_waker(Waker::noop()))
+            else {
+                unreachable!("a sink waited");
+            };
+            written.expect("an answer is within the limit");
         }
     });
 }
