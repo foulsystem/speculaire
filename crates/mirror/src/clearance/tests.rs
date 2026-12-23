@@ -1,4 +1,5 @@
-//! A fake upstream that answers each manifest path with a status, and the clearances other tests serve through.
+//! A fake upstream that answers each manifest path with a status, naming a digest or none, and the clearances other tests
+//! serve through.
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -11,11 +12,13 @@ use tokio::net::TcpListener;
 
 use super::*;
 
-/// Upstream's status for each path, else `otherwise`; and the requests it saw, `METHOD path`.
+/// Upstream's status for each path, else `otherwise`, with the `Docker-Content-Digest` it names, if any; and the
+/// requests it saw, `METHOD path`.
 #[derive(Clone)]
 struct Upstream {
     statuses: Arc<Mutex<HashMap<String, u16>>>,
     otherwise: u16,
+    named: Arc<Mutex<Option<String>>>,
     seen: Arc<Mutex<Vec<String>>>,
 }
 
@@ -24,6 +27,7 @@ impl Upstream {
         Self {
             statuses: Arc::default(),
             otherwise,
+            named: Arc::default(),
             seen: Arc::default(),
         }
     }
@@ -51,12 +55,13 @@ impl Upstream {
                                 .get(&path)
                                 .copied()
                                 .unwrap_or(upstream.otherwise);
+                            let mut response = http::Response::builder().status(status);
+                            if let Some(named) = upstream.named.lock().unwrap().as_deref() {
+                                response = response.header(CONTENT_DIGEST, named);
+                            }
                             async move {
                                 Ok::<_, Infallible>(
-                                    http::Response::builder()
-                                        .status(status)
-                                        .body(Empty::<bytes::Bytes>::new())
-                                        .unwrap(),
+                                    response.body(Empty::<bytes::Bytes>::new()).unwrap(),
                                 )
                             }
                         });
@@ -74,6 +79,11 @@ impl Upstream {
             .lock()
             .unwrap()
             .insert(path.to_owned(), status);
+    }
+
+    /// Names `digest` in the `Docker-Content-Digest` of every answer from now on.
+    fn name(&self, digest: &str) {
+        *self.named.lock().unwrap() = Some(digest.to_owned());
     }
 
     /// The requests since the last call.
@@ -114,19 +124,18 @@ impl Registries for At {
     }
 }
 
-/// A clearance that finds every manifest open: its upstream answers 200 to any path, until the test's runtime ends.
+/// A clearance that finds every manifest open: its upstream answers 200 to any path, naming no digest, until the
+/// test's runtime ends. No tag from peers is served through it.
 pub(crate) async fn open() -> Arc<Clearance> {
-    let address = Upstream::new(200).start().await;
-    Arc::new(Clearance::new(
-        Arc::new(At(vec![address.to_string()])),
-        String::new(),
-    ))
+    Arc::new(checking(&Upstream::new(200)).await)
 }
 
-/// A clearance whose upstream serves the manifest at `path` (`/v2/app/web/manifests/1`) only, and denies the rest.
-pub(crate) async fn open_only(path: &str) -> Arc<Clearance> {
+/// A clearance whose upstream serves the manifest at `path` (`/v2/app/web/manifests/1`) only, naming `named`, and
+/// denies the rest.
+pub(crate) async fn open_only(path: &str, named: &Digest) -> Arc<Clearance> {
     let upstream = Upstream::new(401);
     upstream.answer(path, 200);
+    upstream.name(&named.to_string());
     Arc::new(checking(&upstream).await)
 }
 
@@ -353,8 +362,8 @@ async fn an_endpoint_that_fails_leaves_the_answer_to_one_that_answers() {
     let seen = clearance
         .seen()
         .get(&format!("{NAME} 1"))
-        .map(|seen| seen.open);
-    assert_eq!(seen, Some(false), "a refusal, kept for the TTL");
+        .map(|seen| seen.access.clone());
+    assert_eq!(seen, Some(Access::Closed), "a refusal, kept for the TTL");
 }
 
 #[tokio::test]
@@ -389,7 +398,9 @@ async fn an_open_tag_vouches_for_its_manifest_and_what_its_index_lists() {
 async fn the_check_runs_beside_the_peers_answer_and_a_no_from_either_ends_both() {
     let upstream = Upstream::new(401);
     upstream.answer(TAG, 200);
+    upstream.name(DIGEST);
     let clearance = checking(&upstream).await;
+    let digest = Digest::parse(DIGEST).unwrap();
     // The peers answer only once upstream saw the check: run one after the other, they would wait for each other.
     let found = Notify::new();
     let fetch = async {
@@ -397,40 +408,50 @@ async fn the_check_runs_beside_the_peers_answer_and_a_no_from_either_ends_both()
         while upstream.seen.lock().unwrap().is_empty() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        Some("manifest")
+        Some(digest.clone())
     };
     let fetched = tokio::time::timeout(
         Duration::from_secs(10),
-        clearance.beside(NAME, Reference::Tag("1"), &found, fetch),
+        clearance.beside(NAME, Reference::Tag("1"), &found, fetch, |digest| {
+            Some(digest)
+        }),
     )
     .await
     .expect("the check is sent while the peers answer");
-    assert_eq!(fetched, Some("manifest"));
+    assert_eq!(fetched.as_ref(), Some(&digest));
     assert_eq!(upstream.seen(), [format!("HEAD {TAG}")]);
     // Kept: the next fetch sends none, though it never said it found peers.
     let fetched = clearance
-        .beside(NAME, Reference::Tag("1"), &Notify::new(), async {
-            Some("again")
-        })
+        .beside(
+            NAME,
+            Reference::Tag("1"),
+            &Notify::new(),
+            async { Some(digest.clone()) },
+            |digest| Some(digest),
+        )
         .await;
-    assert_eq!(fetched, Some("again"));
+    assert_eq!(fetched.as_ref(), Some(&digest));
     // A closed check drops peers that would never answer.
     let found = Notify::new();
     let fetch = async {
         found.notify_one();
-        std::future::pending::<Option<()>>().await
+        std::future::pending::<Option<Digest>>().await
     };
     let fetched = clearance
-        .beside(NAME, Reference::Tag("2"), &found, fetch)
+        .beside(NAME, Reference::Tag("2"), &found, fetch, |digest| {
+            Some(digest)
+        })
         .await;
     assert_eq!(fetched, None);
     // A fetch that finds no peer sends no check.
     let fetch = async {
         tokio::time::sleep(Duration::from_millis(50)).await;
-        None::<()>
+        None::<Digest>
     };
     let fetched = clearance
-        .beside(NAME, Reference::Tag("3"), &Notify::new(), fetch)
+        .beside(NAME, Reference::Tag("3"), &Notify::new(), fetch, |digest| {
+            Some(digest)
+        })
         .await;
     assert_eq!(fetched, None);
     assert_eq!(upstream.seen(), ["HEAD /v2/app/web/manifests/2"]);
@@ -464,4 +485,125 @@ async fn with_check_access_off_every_manifest_is_open_unchecked_and_vouched_for_
     clearance.set(true);
     assert!(!clearance.open(NAME, Reference::Digest(DIGEST)).await);
     assert_eq!(upstream.seen().len(), 1);
+}
+
+/// What `clearance` serves of peers that resolve `reference` of [`NAME`] to `resolved`.
+async fn from_peers(
+    clearance: &Clearance,
+    reference: Reference<'_>,
+    resolved: &str,
+) -> Option<Digest> {
+    let fetch = async { Some(Digest::parse(resolved).unwrap()) };
+    clearance
+        .beside(NAME, reference, &Notify::new(), fetch, |digest| {
+            Some(digest)
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_tag_from_peers_is_served_only_when_upstream_names_its_digest() {
+    let other = format!("sha256:{}", "b".repeat(64));
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let (named, unnamed, invalid) = (Upstream::new(200), Upstream::new(200), Upstream::new(200));
+    named.name(DIGEST);
+    invalid.name("sha256:not-a-digest");
+    let addresses = [
+        named.start().await,
+        unnamed.start().await,
+        invalid.start().await,
+    ];
+    let [named, unnamed, invalid] = addresses.map(|address| {
+        metrics::with_local_recorder(&recorder, || {
+            crate::metrics::describe();
+            Clearance::new(Arc::new(At(vec![address.to_string()])), String::new())
+        })
+    });
+    let capture = crate::fetch::tests::Capture::default();
+    let guards = capture.install();
+    // The digest upstream names: served.
+    assert_eq!(
+        from_peers(&named, Reference::Tag("1"), DIGEST).await,
+        Some(Digest::parse(DIGEST).unwrap())
+    );
+    // Another: a tag moved upstream, or peers that lie, fall through.
+    assert_eq!(from_peers(&named, Reference::Tag("1"), &other).await, None);
+    // None, or one that is no digest: the peers' cannot be checked.
+    assert_eq!(
+        from_peers(&unnamed, Reference::Tag("1"), DIGEST).await,
+        None
+    );
+    assert_eq!(
+        from_peers(&invalid, Reference::Tag("1"), DIGEST).await,
+        None
+    );
+    // A digest is its content's, whatever upstream names.
+    assert_eq!(
+        from_peers(&unnamed, Reference::Digest(DIGEST), DIGEST).await,
+        Some(Digest::parse(DIGEST).unwrap())
+    );
+    drop(guards);
+    let printed = capture.printed();
+    assert!(
+        printed.contains(" INFO ")
+            && printed.contains("other_digest")
+            && printed.contains("no_digest"),
+        "{printed}"
+    );
+    let rendered = handle.render();
+    assert!(
+        rendered.contains(&format!("# HELP {TAG_UNCONFIRMED} ")),
+        "{rendered}"
+    );
+    for (reason, count) in [("other_digest", 1), ("no_digest", 2)] {
+        let wanted = format!("{TAG_UNCONFIRMED}{{reason=\"{reason}\"}} {count}");
+        assert!(rendered.contains(&wanted), "{wanted} in {rendered}");
+    }
+}
+
+#[tokio::test]
+async fn the_digest_a_check_named_holds_for_the_ttl_and_through_an_outage() {
+    let other = format!("sha256:{}", "b".repeat(64));
+    let upstream = Upstream::new(404);
+    upstream.answer(TAG, 200);
+    upstream.name(DIGEST);
+    let clearance = checking(&upstream).await;
+    let at = |digest: &str| Access::Open(Some(Digest::parse(digest).unwrap()));
+    let now = Instant::now();
+    assert_eq!(
+        clearance.access_at(NAME, Reference::Tag("1"), now).await,
+        at(DIGEST)
+    );
+    // The tag moves upstream: the digest checked holds until the TTL is over.
+    upstream.name(&other);
+    let later = now + CHECKED_FOR.saturating_sub(Duration::from_secs(1));
+    assert_eq!(
+        clearance.access_at(NAME, Reference::Tag("1"), later).await,
+        at(DIGEST)
+    );
+    assert_eq!(upstream.seen().len(), 1, "checked again within the TTL");
+    // Upstream fails: the digest last seen holds on.
+    upstream.answer(TAG, 500);
+    let later = now + CHECKED_FOR;
+    assert_eq!(
+        clearance.access_at(NAME, Reference::Tag("1"), later).await,
+        at(DIGEST)
+    );
+    // Upstream is back: what it names now.
+    upstream.answer(TAG, 200);
+    let later = later + CHECKED_FOR;
+    assert_eq!(
+        clearance.access_at(NAME, Reference::Tag("1"), later).await,
+        at(&other)
+    );
+    assert_eq!(upstream.seen().len(), 2);
+    // What a tag vouches for needs no digest: its content proves it.
+    clearance.vouch(NAME, &Digest::parse(DIGEST).unwrap(), b"{}");
+    assert_eq!(
+        clearance
+            .access_at(NAME, Reference::Digest(DIGEST), Instant::now())
+            .await,
+        Access::Open(None)
+    );
 }

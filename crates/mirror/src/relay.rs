@@ -252,7 +252,13 @@ impl Relay {
         if let Some(tagged) = pull.tagged()
             && let Some(resolved) = self
                 .clearance
-                .beside(pull.name, asked, &found, self.fetcher.tag(&tagged, &found))
+                .beside(
+                    pull.name,
+                    asked,
+                    &found,
+                    self.fetcher.tag(&tagged, &found),
+                    |resolved| Some(&resolved.digest),
+                )
                 .await
             && let Some(answer) = self
                 .peer_manifest(pull, &resolved.digest, &resolved.bytes, resolved.media_type)

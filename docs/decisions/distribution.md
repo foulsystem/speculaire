@@ -377,7 +377,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - The client sees endpoints, not reloads: an unused pool is the sign of a replaced trust. Kept, each rotation of a client certificate added a pool and its rustls config for the agent's life.
 - **Revisit when:** containerd applies `dial_timeout` beyond the TCP connect, or hosts with many distinct timeouts make the pools per key costly.
 
-## D123: Peers that hold a tag resolve it, unless `mirror.resolve_tags` is off (amends D6, D66, D82, D85, D88, D99, D100, D102; amended by D127, D298)
+## D123: Peers that hold a tag resolve it, unless `mirror.resolve_tags` is off (amends D6, D66, D82, D85, D88, D99, D100, D102; amended by D127, D298, D331)
 
 - **Decision:**
   - **Announcement:** each agent announces every tag the runtime lists (CRI `ListImages` `repoTags`, followed as D121 follows the image list), under the key `sha256("speculaire tag\0" + "<registry>/<repository>:<tag>")`, the name normalised as containerd names it (`speculaire_oci::tagged::Tagged`, D81): `busybox` is `docker.io/library/busybox`, and a name without a tag is no tag. The key sits beside the blob digests in the same holdings, on the same wire and index (D97, D99); a digest never collides with it, since no blob hashes to a domain-separated string.
@@ -558,7 +558,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** a pod keeps the file it started with when the node replaces `/etc/resolv.conf` by a rename, as DHCP clients do; a restart reads the new one (`docs/support.md` § Known limits).
 - **Revisit when:** the kubelet gives host-network pods the node's own `/etc/resolv.conf`, or the agent pulls through cluster DNS.
 
-## D298: The mirror serves a manifest from the node or from peers only when upstream gives it to the node (amends D85, D88, D102, D123, D129; amended by D310)
+## D298: The mirror serves a manifest from the node or from peers only when upstream gives it to the node (amends D85, D88, D102, D123, D129; amended by D310, D331)
 
 - **Decision:**
   - **Check:** before the mirror answers a manifest, by tag or by digest, with what the node holds or a peer sent, it sends upstream a `HEAD` of that reference with the node's own registry config and credentials (D17, D89), as it would fetch it, skipping its own mirror endpoint. A `200` from any endpoint opens it; else a `401` or `403` closes it; else a `404` closes it for this request only. An endpoint that does not answer counts only when none answers: CRI-O tries an insecure registry on HTTPS before HTTP. A closed manifest is a fall through: `404`, and the runtime asks upstream with the pod's pull secret, if any.
@@ -601,7 +601,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Revisit when:** a registry needs that redirect or realm authenticated.
 
 
-## D310: D298's check runs beside the peers' answer, and `mirror.check_access = false` turns it off (amends D298)
+## D310: D298's check runs beside the peers' answer, and `mirror.check_access = false` turns it off (amends D298; amended by D331)
 
 - **Decision:**
   - **Beside:** for a manifest from peers, a tag they resolve or a digest the node lacks, the fetcher tells the mirror once the reflectors named peers to ask, and D298's `HEAD` starts then, beside the request to them. The runtime gets nothing, not even a head, until the check finds the manifest open; a closed check drops the peers' request and their answer, and the mirror answers `404` as in D298. A fetch that finds no peer sends no check, and one whose peers fail drops a check in flight, which counts nothing. A verdict held answers at once, and a manifest the node holds is checked as before: nothing to wait for beside it. The cache, the outage rule and `speculaire_mirror_clearances_total` are D298's.
@@ -619,3 +619,23 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Because:** D309 kept the `Authorization` and the endpoint's headers on the endpoint's host, but the identity token travels in the form's body, which a `307` or `308` carried to whatever host its `Location` named, in clear too (security review). Go's client re-posts the body there (go1.26.1 `src/net/http/client.go:526-529,674`), so containerd and go.podman.io/image give no rule to match.
 - **Cost:** a realm that sends its token form to another host by a `307` or `308` gives no token, and the pull fails if the registry needs one.
 - **Revisit when:** a registry's realm needs such a redirect.
+
+
+## D331: A tag from peers is served only when its digest is the one D298's `HEAD` names (amends D123, D298, D310)
+
+- **Decision:**
+  - **Compare:** for a tag peers resolve, the mirror serves their manifest only when the sha256 it computes of their bytes (D123) equals the digest in the `Docker-Content-Digest` of the `200` that opened the tag (D298). Another digest, a tag moved upstream or a peer that lies, or none, a header absent or no valid digest, is a fall through: the runtime resolves the tag upstream. Both log at `info` and count `speculaire_tag_unconfirmed_total{reason="other_digest|no_digest"}`. On containerd the answer is a `404`; on CRI-O the relay fetches the tag upstream, as for a tag no peer holds. A digest is unchanged: its bytes prove it.
+  - **Cache:** a tag's open verdict keeps the digest its `200` named, and D298's 5 minutes and outage rule keep that digest with it: within them, peers are compared with it, not with a new `HEAD`. What D298's Below opens needs none.
+  - **Accept:** the `HEAD` sends `speculaire_oci::manifest::ACCEPT`: the OCI and Docker v2 indexes and image manifests, every form both runtimes take but Docker schema 1, which containerd refuses (v2.4.3 `core/remotes/docker/resolver.go:173-177`; CRI-O v1.37.5 `vendor/go.podman.io/image/v5/manifest/manifest.go:56-63`). Upstream so names the top-level manifest it holds, an index when it holds one, as the runtime gets it and peers announce it (D123).
+  - **Unchanged:** D310's concurrency: the header comes with the `HEAD` already sent beside the peers' request, so the honest path adds no round trip. `mirror.check_access = false` sends no `HEAD`, so nothing is compared, and D123's Limit stands then.
+- **Because:**
+  - D298 opened a tag on any `200`, whatever digest it named: any node with a node identity still chose the image every node ran for a tag (security review, `crates/mirror/src/clearance.rs:244`), and a moved tag kept resolving to the old image while peers held it (D123's Limit). The `HEAD` already says which digest upstream serves the node, so comparing costs nothing more.
+  - A registry names the digest: the OCI distribution-spec v1.1.1 says a manifest `HEAD`'s `200` SHOULD carry it (`spec.md:213`), main says MUST (`spec.md:207`) and that older registries may omit it (`:211`); containerd itself trusts it when present and valid, else fetches the manifest to hash it (v2.4.3 `core/remotes/docker/resolver.go:397-407`). On 2026-12-23, an anonymous manifest `HEAD` with that `Accept` got it from registry-1.docker.io, ghcr.io, quay.io, registry.k8s.io, public.ecr.aws, mcr.microsoft.com, mirror.gcr.io, registry.gitlab.com, docker.elastic.co and nvcr.io.
+  - Falling through when the header is absent is safe by default: the runtime resolves the tag as it would without the mirror, and the counter shows such a registry.
+  - The relay keeps the sizes a served manifest gives and denies a peer that contradicts them (D306). A peer's tag manifest that named wrong sizes could deny honest peers (security review, `relay.rs:82`, `:373`); it now must be the manifest upstream names, whose sizes are upstream's, so no change there.
+- **Cost:**
+  - A tag whose registry sends no `Docker-Content-Digest`, or a top-level form other than the runtime's, is never served from peers; its layers still are.
+  - Within D298's 5 minutes, or while upstream is down, a tag moved upstream resolves to the old digest's image when peers hold it, and to upstream for peers that hold the new one.
+  - With `mirror.check_access = false`, or for a request without `ns` (D298's Scope), peers still choose what a tag names, and on CRI-O a peer's manifest can name sizes that deny honest peers (`docs/security.md`).
+- **Measured:** not benchmarked: the honest path reads one header of the `HEAD` D310 already sends and compares two digests.
+- **Revisit when:** a registry in use sends no `Docker-Content-Digest`, or the `HEAD`'s form differs from the runtime's.

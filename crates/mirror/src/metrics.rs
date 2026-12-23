@@ -34,6 +34,9 @@ pub const BODY: &str = "speculaire_mirror_body_seconds";
 /// `speculaire_mirror_clearances_total`: checks that upstream serves a manifest to the node's own credentials, by
 /// `result` (D298).
 pub const CLEARANCES: &str = "speculaire_mirror_clearances_total";
+/// `speculaire_tag_unconfirmed_total`: tags peers resolved that the mirror did not serve, upstream's check naming
+/// another digest or none, by `reason` (D331).
+pub const TAG_UNCONFIRMED: &str = "speculaire_tag_unconfirmed_total";
 
 /// `speculaire_blob_cache_bytes`: the size of the blob cache (D67).
 pub const CACHE_BYTES: &str = "speculaire_blob_cache_bytes";
@@ -136,6 +139,10 @@ pub fn describe() {
     describe_counter!(
         CLEARANCES,
         "Checks that upstream serves a manifest to the node's own credentials, before the mirror serves it"
+    );
+    describe_counter!(
+        TAG_UNCONFIRMED,
+        "Tags peers resolved that the mirror did not serve, upstream's check naming another digest or none"
     );
 }
 

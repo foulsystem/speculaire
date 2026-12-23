@@ -151,7 +151,13 @@ impl<C: Content> Local<C> {
             Reference::Tag(tag) => registries::Reference::Tag(tag),
         };
         let name = format!("{namespace}/{}", pull.name);
-        let Some((answer, served)) = self.clearance.beside(&name, asked, found, fetch).await else {
+        let Some((answer, served)) = self
+            .clearance
+            .beside(&name, asked, found, fetch, |(_, served)| {
+                served.as_ref().map(|(digest, _)| digest)
+            })
+            .await
+        else {
             return Answer::Missing;
         };
         if let Some((digest, bytes)) = served {
