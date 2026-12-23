@@ -831,7 +831,8 @@ fn rejections(addresses: &[IpAddr], port: Option<u16>) -> Vec<(&'static str, Str
         .collect()
 }
 
-/// `iptables` rules of a node, each with its command (`iptables` or `ip6tables`), deleted when this drops.
+/// The `iptables` rules this inserted on a node, each with its command (`iptables` or `ip6tables`), deleted when this
+/// drops.
 pub struct Rules<'a> {
     cluster: &'a Cluster,
     node: String,
@@ -850,11 +851,12 @@ impl<'a> Rules<'a> {
             node: node.to_owned(),
             inserted: Vec::new(),
         };
+        // A rule the node has belongs to another guard, or to the setup: this one must not delete it.
         for (tables, rule) in rules {
-            guard
-                .run(tables, "-C", &rule)
-                .or_else(|_| guard.run(tables, "-I", &rule))?;
-            guard.inserted.push((tables, rule));
+            if guard.run(tables, "-C", &rule).is_err() {
+                guard.run(tables, "-I", &rule)?;
+                guard.inserted.push((tables, rule));
+            }
         }
         Ok(guard)
     }
