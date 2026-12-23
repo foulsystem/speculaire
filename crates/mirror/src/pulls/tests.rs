@@ -18,8 +18,9 @@ async fn a_blob_whose_body_failed_falls_through_for_a_minute() {
     assert!(broken.holds(&digest(1)));
     tokio::time::advance(tick).await;
     assert!(!broken.holds(&digest(1)));
-    // Forgotten once over, not only ignored.
-    assert!(broken.0.lock().unwrap().is_empty());
+    // Forgotten at the next mark once over, not only ignored.
+    broken.mark(digest(2));
+    assert!(!broken.0.lock().unwrap().contains_key(&digest(1)));
 }
 
 #[test]
