@@ -74,7 +74,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **A token realm that sends its form to another host by a `307` or `308`** fails the same way for a login with an identity token (D319).
 - **containerd's `config_path`:** a list of directories, containerd's default when the key is unset, stops the agent while CRI pulls through the transfer service, which reads the list as one directory and so sends no pull to the mirror: set it to `/etc/containerd/certs.d` (D270).
 - **containerd's `--root` flag** is invisible to the agent: such a node serves peers from containerd's content service only (D110).
-- **containerd:** a peer's wrong blob fails each pull of it on the node until containerd's next garbage collection, about a second; the kubelet's retry, 10 s later, goes upstream or to other peers (D244, D267).
+- **containerd:** a peer's wrong blob fails each pull of it on the node until containerd's next periodic garbage collection, 49 times its mean collection time, more than 10 s on a loaded node, so a pod may see several failed pulls; the first retry after it goes upstream or to other peers (D244, D267, D346).
 - **CRI-O:** the agent relays every pull from a mirrored registry; while it is down, CRI-O pulls from upstream (D66).
 - **CRI-O:** the blob cache takes up to `blob_cache.max_size` of disk beside CRI-O's storage, and 10 to 18 ms of CPU per MB relayed (D67). A pull of a blob while its data is synced after its body ended, or after a stop that cut that sync, fetches it again (D337).
 - **A peer slower than 64 KiB per `peer.stall_timeout`,** 13 KB/s by default, is left for the next peer or upstream (D306).
