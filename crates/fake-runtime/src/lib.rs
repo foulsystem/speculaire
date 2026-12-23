@@ -261,7 +261,7 @@ impl Answers {
 /// What the fake's connections share with the tests that drive it.
 #[derive(Debug)]
 struct Shared {
-    answers: Mutex<Answers>,
+    answers: Mutex<Arc<Answers>>,
     /// The events every `Subscribe` sends, whatever its filters.
     events: tokio::sync::broadcast::Sender<Envelope>,
     /// Each change of it ends every `Subscribe`.
@@ -311,7 +311,7 @@ impl Fake {
         listener.set_nonblocking(true)?;
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let shared = Arc::new(Shared {
-            answers: Mutex::new(answers),
+            answers: Mutex::new(Arc::new(answers)),
             events: tokio::sync::broadcast::channel(64).0,
             cut: tokio::sync::watch::channel(0).0,
             stats: AtomicUsize::new(0),
@@ -359,23 +359,24 @@ impl Fake {
 impl Fake {
     /// Changes what the fake answers from the next call on.
     pub fn update(&self, change: impl FnOnce(&mut Answers)) {
-        change(
+        change(Arc::make_mut(
             &mut self
                 .shared
                 .answers
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
-        );
+        ));
     }
 
     /// What the fake answers now, with what images `Update` changed.
     #[must_use]
     pub fn answers(&self) -> Answers {
-        self.shared
+        let answers = self
+            .shared
             .answers
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .unwrap_or_else(PoisonError::into_inner);
+        Answers::clone(&answers)
     }
 
     /// Sends `envelope` to every live `Subscribe`, as containerd publishes an event.
@@ -535,12 +536,11 @@ async fn route(
     shared: &Arc<Shared>,
     request: http::Request<hyper::body::Incoming>,
 ) -> http::Response<containerd_client::tonic::body::Body> {
-    let answers = Arc::new(
-        shared
+    let answers = Arc::clone(
+        &shared
             .answers
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone(),
+            .unwrap_or_else(PoisonError::into_inner),
     );
     match request.uri().path() {
         "/config" => config(&answers),
@@ -858,7 +858,7 @@ async fn update_image(
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let answer = relabel(
-            &mut answers,
+            Arc::make_mut(&mut answers),
             &image,
             asked.update_mask.unwrap_or_default().paths,
         )
