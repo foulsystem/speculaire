@@ -691,6 +691,31 @@ async fn a_manifest_by_tag_is_resolved_upstream_served_with_its_digest_and_kept(
 }
 
 #[tokio::test]
+async fn a_kept_manifest_of_another_size_is_written_again_when_served() {
+    let node = Node::new().await;
+    let image = Image::new(&node.registry, &[1000]);
+    // Torn by a crash: the cache holds the manifest's digest at another size.
+    let kept = node
+        .dir
+        .path()
+        .join("blobs/blobs")
+        .join(image.manifest_digest.algorithm())
+        .join(image.manifest_digest.encoded());
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, &image.manifest[..10]).unwrap();
+    let relay = node.relay(1 << 30);
+    let got = read(
+        relay
+            .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
+            .await,
+    )
+    .await
+    .unwrap();
+    assert_eq!(got.body, image.manifest);
+    assert_eq!(std::fs::read(&kept).unwrap(), image.manifest);
+}
+
+#[tokio::test]
 async fn the_head_of_a_tag_is_asked_as_a_head_and_keeps_nothing() {
     let node = Node::new().await;
     let image = Image::new(&node.registry, &[10]);
