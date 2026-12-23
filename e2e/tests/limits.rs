@@ -217,7 +217,6 @@ impl Worker {
         self.cluster.stop_agent(&self.name).unwrap();
         self.sh(&format!("{}; rm -f {}", self.rmi(images), files.join(" ")));
         self.cluster.start_agent(&self.name).unwrap();
-        self.cluster.wait_ready(&self.name).unwrap();
         self.undo.push(self.rmi(images));
     }
 

@@ -570,7 +570,6 @@ fn a_pull_by_tag_is_verified_from_its_manifest_fetch_before_the_runtime_lists_th
         .policy(&worker.name, &fixtures_policy(&host))
         .unwrap();
     worker.forget(std::slice::from_ref(&case));
-    cluster.wait_ready(&worker.name).unwrap();
     let since = cluster.clock(&worker.name).unwrap();
 
     // The pull returns once the runtime lists the image.
@@ -620,7 +619,6 @@ fn a_manifest_fetched_and_never_pulled_keeps_its_artifacts_through_a_restart_unt
     let host = cluster.upstream(Kind::Referrers).address().to_owned();
     let _grace = Grace::set(&worker, GRACE);
     worker.forget(std::slice::from_ref(&case));
-    cluster.wait_ready(&worker.name).unwrap();
 
     // containerd names the registry in `ns`, CRI-O first in the path (D66).
     let path = match cluster.runtime() {
@@ -643,7 +641,6 @@ fn a_manifest_fetched_and_never_pulled_keeps_its_artifacts_through_a_restart_unt
          mv /tmp/unnamed {STORE}/blobs/sha256/$d && echo {STORE}/blobs/sha256/$d"
     ));
     cluster.start_agent(&worker.name).unwrap();
-    cluster.wait_ready(&worker.name).unwrap();
     let exists = |path: &str| {
         cluster
             .exec_output(&worker.name, &["test", "-f", path])
@@ -751,7 +748,6 @@ fn a_changed_policy_verifies_again_on_sighup_or_a_poll_and_a_refused_one_keeps_t
     // No poll until SIGHUP sets a shorter interval.
     let poll = PollInterval::set(&worker, 3600);
     worker.forget(std::slice::from_ref(&case));
-    cluster.wait_ready(&worker.name).unwrap();
     let since = cluster.clock(&worker.name).unwrap();
     let verdicts = |verdict: &str| {
         let line = format!("verdict of {root} under fixtures: {verdict}");
