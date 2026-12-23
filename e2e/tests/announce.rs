@@ -15,7 +15,7 @@ use e2e::balancer::PORT;
 use e2e::node::{ConfigEdit, PEER_PORT};
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image, Kind};
-use e2e::{Cluster, IpFamily, Runtime};
+use e2e::{Cluster, IpFamily, Runtime, until};
 
 /// How often containerd's content is listed again (D99), plus the time a listing and a lookup take.
 const RECONCILE: Duration = Duration::from_secs(75);
@@ -108,18 +108,20 @@ impl Agent {
     fn wait_holders(&self, digests: &[Digest], expected: &[Holder], within: Duration) {
         let start = Instant::now();
         for digest in digests {
-            loop {
-                let lookups = self.lookups(digest);
-                if lookups.iter().all(|holders| holders == expected) {
-                    break;
-                }
-                assert!(
-                    start.elapsed() < within,
-                    "{digest} after {:?}: {lookups:?}, not {expected:?} on each reflector",
-                    start.elapsed()
-                );
-                std::thread::sleep(Duration::from_millis(100));
-            }
+            until(
+                within.saturating_sub(start.elapsed()),
+                || {
+                    format!(
+                        "{digest}: {:?}, not {expected:?} on each reflector",
+                        self.lookups(digest)
+                    )
+                },
+                || {
+                    self.lookups(digest)
+                        .iter()
+                        .all(|holders| holders == expected)
+                },
+            );
         }
     }
 
@@ -190,15 +192,16 @@ fn on_crio_a_blob_the_cache_evicts_is_withdrawn_within_2_s() {
     let second = agent.image(3 << 20);
     agent.pull(&second);
     let layer = &first.blobs[1];
-    let deadline = Instant::now() + Duration::from_secs(60);
     let path = agent.cluster.blob_path(layer);
-    while !agent
-        .sh(&format!("test -e {path} && echo kept; true"))
-        .is_empty()
-    {
-        assert!(Instant::now() < deadline, "{layer} is still cached");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    until(
+        Duration::from_secs(60),
+        || format!("{layer} is still cached"),
+        || {
+            agent
+                .sh(&format!("test -e {path} && echo kept; true"))
+                .is_empty()
+        },
+    );
     agent.wait_holders(std::slice::from_ref(layer), &[], Duration::from_secs(2));
     agent.sh(&format!("crictl rmi {}", second.reference));
 }
