@@ -17,7 +17,7 @@ use tokio_rustls::server::TlsStream;
 use tokio_util::sync::CancellationToken;
 use tracing::{Instrument as _, Span, debug, debug_span, field, info, warn};
 
-use crate::frame::{self, FrameError, Reader};
+use crate::frame::{self, FrameError, Reader, Writer};
 use crate::index::Index;
 use crate::message::{Lookup, Request};
 use crate::metrics::{self, Reason, ServerSeries};
@@ -327,6 +327,7 @@ async fn open(
 /// Answers the agent's frames until the connection ends, and sends what its outbox holds after each (D183).
 async fn exchange(tls: &mut TlsStream<TcpStream>, node: Arc<str>, accepted: Instant, api: &Api) {
     let mut reader = Reader::new(api.settings.limits.message);
+    let mut writer = Writer::new(frame::LIMIT);
     let mut session = Session::new(
         Arc::clone(&api.index),
         Arc::clone(&api.settings),
@@ -365,7 +366,7 @@ async fn exchange(tls: &mut TlsStream<TcpStream>, node: Arc<str>, accepted: Inst
         // Stopping inside a frame leaves the agent no frame to read the refusal from: the connection just closes.
         let written = tokio::select! {
             () = api.stop.cancelled() => return,
-            written = tokio::time::timeout(frame::SILENCE, send(tls, reply, session.outbox())) => written,
+            written = tokio::time::timeout(frame::SILENCE, send(tls, &mut writer, reply, session.outbox())) => written,
         };
         match written {
             Ok(Ok(())) => {}
@@ -379,7 +380,7 @@ async fn exchange(tls: &mut TlsStream<TcpStream>, node: Arc<str>, accepted: Inst
         message: Some(reflector_message::Message::Refused(refusal)),
     };
     let farewell = async {
-        frame::write(tls, &refused, frame::LIMIT).await?;
+        writer.write(tls, &refused).await?;
         tls.shutdown().await.map_err(FrameError::from)
     };
     if let Ok(Err(err)) = tokio::time::timeout(FAREWELL, farewell).await {
@@ -419,33 +420,45 @@ async fn next<R: AsyncRead + Unpin>(
 /// after the request arrived goes after its reply, and nothing queued waits behind more than one request.
 async fn send<W: AsyncWrite + Unpin>(
     io: &mut W,
+    writer: &mut Writer,
     reply: Option<reflector_message::Message>,
     outbox: Option<&Outbox>,
 ) -> Result<(), FrameError> {
     if let Some(reply) = reply {
-        write(io, reply).await?;
+        write(io, writer, reply).await?;
     }
     let Some(outbox) = outbox else {
         return Ok(());
     };
     let Pending { list, images } = outbox.take();
     if let Some(list) = list {
-        write(io, reflector_message::Message::PrewarmList((&*list).into())).await?;
+        write(
+            io,
+            writer,
+            reflector_message::Message::PrewarmList((&*list).into()),
+        )
+        .await?;
     }
     for image in &images {
-        write(io, reflector_message::Message::Prewarm(image.into())).await?;
+        write(
+            io,
+            writer,
+            reflector_message::Message::Prewarm(image.into()),
+        )
+        .await?;
     }
     Ok(())
 }
 
 async fn write<W: AsyncWrite + Unpin>(
     io: &mut W,
+    writer: &mut Writer,
     message: reflector_message::Message,
 ) -> Result<(), FrameError> {
     let message = proto::ReflectorMessage {
         message: Some(message),
     };
-    frame::write(io, &message, frame::LIMIT).await
+    writer.write(io, &message).await
 }
 
 async fn handshake(
@@ -586,7 +599,8 @@ mod schedules {
                     let outbox = streams.open(&node, None);
                     // The loop of `exchange`, which answers each `Ping`, until the agent closes.
                     let exchange = shuttle::future::spawn(async move {
-                        let mut reader = Reader::new(frame::LIMIT);
+                        let (mut reader, mut writer) =
+                            (Reader::new(frame::LIMIT), Writer::new(frame::LIMIT));
                         loop {
                             let reply = match next(&mut reader, &mut ours, Some(&outbox)).await {
                                 Woken::Read(Ok(Some(_))) => {
@@ -596,7 +610,7 @@ mod schedules {
                                 Woken::Read(Err(err)) => panic!("{err}"),
                                 Woken::Queued => None,
                             };
-                            send(&mut ours, reply, Some(&outbox))
+                            send(&mut ours, &mut writer, reply, Some(&outbox))
                                 .await
                                 .expect("the agent reads");
                         }
@@ -611,8 +625,10 @@ mod schedules {
                     let ping = proto::AgentMessage {
                         message: Some(agent_message::Message::Ping(proto::Ping {})),
                     };
+                    let mut writer = Writer::new(frame::LIMIT);
                     for _ in 0..PINGS {
-                        frame::write(&mut theirs, &ping, frame::LIMIT)
+                        writer
+                            .write(&mut theirs, &ping)
                             .await
                             .expect("the loop reads");
                     }

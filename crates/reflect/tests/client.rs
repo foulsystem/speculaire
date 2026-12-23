@@ -16,7 +16,7 @@ use speculaire_pki::testing::Cluster;
 use speculaire_reflect::client::{
     Client, Config, Holdings, LookupError, PEER_PORT, Pushed, Source,
 };
-use speculaire_reflect::frame::{self, Reader};
+use speculaire_reflect::frame::{self, Reader, Writer};
 use speculaire_reflect::proto::{self, agent_message, reflector_message};
 use speculaire_reflect::push::Push;
 use speculaire_reflect::{Member, PushError, Reflector, Settings, Zone, connect};
@@ -149,7 +149,8 @@ impl Test {
                     id: 0,
                 })),
             };
-            frame::write(&mut tls, &request, frame::LIMIT)
+            Writer::new(frame::LIMIT)
+                .write(&mut tls, &request)
                 .await
                 .unwrap();
             let answer = Reader::<proto::ReflectorMessage>::new(frame::LIMIT)
