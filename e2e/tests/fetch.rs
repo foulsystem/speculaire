@@ -315,7 +315,11 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
         let saved = Saved::new(&nodes, &nodes.a, layer);
         nodes.cluster.corrupt_blob(&nodes.a, layer).unwrap();
         // The runtime gets all but the last chunk and refuses the blob: the pull fails, and the retry goes to C (D244).
-        let pull = nodes.pull(&nodes.b, &image);
+        // A failure expected, which leaves no capture (D347).
+        let pull = nodes
+            .cluster
+            .exec_output(&nodes.b, &["crictl", "pull", &image.reference])
+            .unwrap();
         drop(saved);
         if !pull.success {
             println!("the first pull failed: {}", pull.stderr.trim());
