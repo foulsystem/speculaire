@@ -635,24 +635,33 @@ fn a_manifest_fetched_and_never_pulled_keeps_its_artifacts_through_a_restart_unt
     let expected = case.expected();
     assert_eq!(worker.recorded(&case, fetched), expected);
 
-    // A restart lists the images again, and collects: the grace, kept on disk, keeps the root.
+    // A restart lists the images again, and collects: the grace, kept on disk, keeps the root. A blob no root names,
+    // put in the store while the agent is stopped, goes at that collection.
     cluster.stop_agent(&worker.name).unwrap();
+    let unnamed = worker.sh(&format!(
+        "printf speculaire-e2e >/tmp/unnamed && d=$(sha256sum /tmp/unnamed | cut -c1-64) && \
+         mv /tmp/unnamed {STORE}/blobs/sha256/$d && echo {STORE}/blobs/sha256/$d"
+    ));
     cluster.start_agent(&worker.name).unwrap();
     cluster.wait_ready(&worker.name).unwrap();
-    // The first listing comes within a second of the start; it is collected at once.
-    sleep(Duration::from_secs(3));
+    let exists = |path: &str| {
+        cluster
+            .exec_output(&worker.name, &["test", "-f", path])
+            .unwrap()
+            .success
+    };
+    until(
+        WITHIN,
+        || "the first listing is not collected".to_owned(),
+        || !exists(unnamed.trim()),
+    );
     let record = format!("{STORE}/roots/sha256/{}.json", hex(case.layout.root()));
     let blobs: Vec<String> = case
         .digests()
         .into_iter()
         .map(|digest| format!("{STORE}/blobs/sha256/{}", hex(&digest)))
         .collect();
-    let held = || {
-        cluster
-            .exec_output(&worker.name, &["test", "-f", &record])
-            .unwrap()
-            .success
-    };
+    let held = || exists(&record);
     assert!(held(), "{root} collected within its grace");
 
     // Collected as its grace ends, blobs too.
