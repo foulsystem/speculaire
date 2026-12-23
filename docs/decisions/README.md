@@ -320,3 +320,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D323 [verification](verification.md): a blob the store finds torn drops the record of each root naming it, and the engine's retry discovers a root no longer recorded, so a lost bundle is fetched again (amends D145, D151)
 - D325 [agent](agent.md): without a `config.toml`, containerd's `config_path` is its default list `/etc/containerd/certs.d:/etc/docker/certs.d`, for the registry config, `configure` and the preflight alike (amends D91)
 - D328 [reflector](reflector.md): a frame reader reserves a body's size up to 1 KiB at its length, and past that grows the buffer as the body arrives, to at most twice what arrived (amends D105, D117)
+- D329 [reflector](reflector.md): `seeds` ranks every node, then selects and sorts the best; quadratic sorted insertion is gone at the cost of one 24 B rank per node per pick (amends D181)
