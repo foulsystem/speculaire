@@ -319,7 +319,13 @@ impl Shared {
 
     /// When to start each hedge, from the first request.
     fn hedge_delays(&self) -> [Duration; WIDTH - 1] {
-        let mut times: Vec<Duration> = lock(&self.times).iter().copied().collect();
+        let mut buffer = [Duration::ZERO; SAMPLES];
+        let mut n = 0;
+        for (slot, time) in buffer.iter_mut().zip(lock(&self.times).iter()) {
+            *slot = *time;
+            n += 1;
+        }
+        let times = &mut buffer[..n];
         times.sort_unstable();
         HEDGE_PERCENTILES.map(|percentile| {
             let at = times.len().saturating_sub(1) * percentile / 100;
