@@ -1,16 +1,26 @@
 # Ported from dedens `.github/workflows/advisories.yml` at v0.1.0-131-gfd00747.
 name: advisories
 
-# RustSec advisories published against crates no pull request touches, daily and by hand: ci.yml's `deny` job sees
-# them on pull requests only.
+# RustSec advisories, unmaintained and yanked crates of Cargo.lock, outside `required` (D339): daily, by hand, and on
+# each pull request and push to main that changes Cargo.lock. A new advisory on an old crate shows in the daily run's
+# issue (alert.yml), and blocks no unrelated pull request; `dependency-review` stops the vulnerable versions a pull
+# request adds.
 on:
   schedule:
     - cron: "0 5 * * *"
   workflow_dispatch:
+  pull_request:
+    paths:
+      - Cargo.lock
+  push:
+    branches:
+      - main
+    paths:
+      - Cargo.lock
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Each job grants only what it needs.
 permissions: {}

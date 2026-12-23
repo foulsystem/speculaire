@@ -132,8 +132,9 @@ minimal-versions:
     rustup run {{ nightly }} cargo update -Z direct-minimal-versions
     cargo check --workspace --all-targets --all-features
 
-# Advisories, licenses, duplicate crates and sources (cargo-deny, deny.toml), or the checks named: just deny advisories
-deny *checks:
+# Licenses, duplicate crates and sources (cargo-deny, deny.toml), as `required` runs them, or the checks named: just deny
+# advisories (D339)
+deny *checks="licenses bans sources":
     cargo deny check {{ checks }}
 
 # `e2e` runs only against a kind cluster, so it is left out; CI uploads the report of

@@ -149,7 +149,8 @@ jobs:
     with:
       conformance: true
 
-  # Build matrix and dependency checks: platform-independent, Linux only.
+  # Build matrix and dependency checks: platform-independent, Linux only. `deny` checks licenses, bans and sources;
+  # advisories.yml checks RustSec advisories, outside `required` (D339).
   deps:
     strategy:
       fail-fast: false

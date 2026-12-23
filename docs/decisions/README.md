@@ -34,7 +34,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D24 [distribution](distribution.md): the peer API caps concurrent uploads and answers `503` beyond the cap (amended by D100, D102)
 - D25 [build](build.md): the license is Apache-2.0; ported code names its upstream file, and `NOTICE` keeps upstream copyrights
 - D26 [verification](verification.md): the policy and trust root are local files; the reflector pushes only the prewarm list (amended by D210)
-- D27 [build](build.md): CI and release copy dedens' conventions, plus a kind e2e matrix (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316, D338)
+- D27 [build](build.md): CI and release copy dedens' conventions, plus a kind e2e matrix (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316, D338, D339)
 - D28 [build](build.md): release images carry provenance and an SBOM, and e2e checks them with the gate (amended by D157, D194, D199, D252)
 - D29 [build](build.md): Go is a test oracle, never shipped: a fake NRI runtime, and upstream's own code to check our hosts, config, reference, platform and NRI-version ports (amended by D48, D70, D79, D162, D246)
 - D30 [agent](agent.md): one strict config file, reloaded on SIGHUP and when a poll finds a watched file changed; a bad reload keeps the old config (amended by D37, D47, D93, D154, D210, D241, D248, D259)
@@ -78,7 +78,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D68 [build](build.md): `speculaire_build_info` labels the runtime: `runtime` (`containerd` or `cri-o`) and `runtime_version` replace `containerd_version` (amends D61; amended by D168)
 - D69 [agent](agent.md): the unit is `Type=notify` with `WatchdogSec=30s`, pinged from the agent's tokio runtime, and `Restart=on-failure`; e2e runs it on every node (amends D39, D53; amended by D204, D211)
 - D70 [build](build.md): the oracle lands in M1 with its containerd and NRI pins and `version`; each subcommand lands with the port it checks, CRI-O's on `go.podman.io/image`; NRI moves only with containerd (amends D29; amended by D79, D80, D81, D162, D246)
-- D71 [build](build.md): cargo-vet holds every crate version of `Cargo.lock` to an imported audit, a trusted publisher or an exemption, in `deps (deny)` inside `required`; bumps of exempted crates are renewed by hand (amends D27; amended by D265, D290)
+- D71 [build](build.md): cargo-vet holds every crate version of `Cargo.lock` to an imported audit, a trusted publisher or an exemption, in `deps (deny)` inside `required`; bumps of exempted crates are renewed by hand (amends D27; amended by D265, D290, D339)
 - D72 [build](build.md): the `coverage` job uploads line coverage for the ruleset's `code_coverage` rule and `required` needs it; cargo-nextest runs the tests of `just check` and `just cov`, killing hung tests (amends D27, D48; amended by D289, D317)
 - D73 [distribution](distribution.md): a peer fetch silent for `peer.stall_timeout` moves to the next peer or falls through, without denying the peer (amends D7; amended by D102, D306)
 - D74 [build](build.md): cargo-mutants tests the diff of each pull request in up to 4 shards, outside `required`; every package's tests run for each mutant, a hang killed by nextest counts as caught, one change is excluded (amends D27; amended by D125, D293)
@@ -311,7 +311,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D312 [build](build.md): Kani also proves ttrpc's header and the reflector's frame length, each refused over its limit before allocating; `just kani` runs every package with a proof (amends D163)
 - D313 [build](build.md): crossbeam, rayon, Prusti, Creusot, Aeneas with Charon, anneal and a direct fearless_simd evaluated on 2026-12-19 and rejected
 - D314 [build](build.md): `alert.yml` keeps one issue per scheduled workflow that fails, closes it on the next pass, and replaces the reports of `e2e-nightly.yml` and `next-runtimes.yml` (amends D208, D249, D250)
-- D315 [build](build.md): the shared workflows come from `foulsystem/.github`, pinned by commit SHA; Trivy, dependency review, the daily scan of pull requests and issues, and Security Insights join them (amends D27, D265)
+- D315 [build](build.md): the shared workflows come from `foulsystem/.github`, pinned by commit SHA; Trivy, dependency review, the daily scan of pull requests and issues, and Security Insights join them (amends D27, D265; amended by D339)
 - D316 [build](build.md): every job of the repository's workflows starts with harden-runner in `audit` mode, and moves to `block` one workflow at a time with its listed endpoints (amends D27)
 - D317 [build](build.md): the coverage upload is the job `coverage-upload`, the only one with `code-quality: write`, and every `taiki-e/install-action` step has `fallback: none` (amends D58, D72)
 - D318 [build](build.md): the runners' dockerd pulls Docker Hub's images through mirror.gcr.io and `public.ecr.aws` for every `docker pull` in CI, by a local action (amends D122)
@@ -327,3 +327,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D331 [distribution](distribution.md): a tag from peers is served only when the sha256 of their manifest equals the `Docker-Content-Digest` of D298's `HEAD`, kept with its verdict; another digest or none is a fall through, counted (amends D123, D298, D310)
 - D337 [distribution](distribution.md): the blob cache syncs a blob's data before renaming it into `blobs/`, so a crash leaves it whole or absent, on a task spawned before CRI-O gets the last chunk; the directory is not synced, and shutdown does not wait for the task (amends D67)
 - D338 [build](build.md): OpenSSF Scorecard scores `main` after each push and weekly, publishes the score for the README's badge and uploads to code scanning; the README shows CI, Scorecard and License (amends D27)
+- D339 [build](build.md): RustSec advisories leave `required`: `deps (deny)` checks licenses, bans and sources, `advisories.yml` runs daily and on each change of `Cargo.lock`, and `dependency-review` joins the ruleset (amends D27, D71, D315)
