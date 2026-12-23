@@ -13,7 +13,8 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use e2e::{Cluster, Failure, Runtime, until, validator};
+use e2e::validator::{self, MISSING};
+use e2e::{Cluster, Failure, Runtime, until};
 use jiff::Timestamp;
 use serde_json::Value;
 
@@ -24,8 +25,6 @@ const STATIC: &str = "/etc/kubernetes/manifests/speculaire-e2e-reboot.yaml";
 const POD: &str = "speculaire-e2e-reboot";
 /// The namespace `just e2e-up` installs the chart in.
 const NAMESPACE: &str = "speculaire";
-/// The validator's message for a container created while the agent is not registered.
-const MISSING: &str = r#"required plugin "speculaire" not present"#;
 /// How long the agent pod may take to be ready again after the reboot (step 07).
 const AGENT_BOUND: Duration = Duration::from_secs(180);
 /// How long the node's other pods may take to run again after the agent pod is ready.

@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use e2e::node::CONFIG;
+use e2e::validator::MISSING;
 use e2e::{Cluster, IpFamily, Runtime, poll, until};
 
 /// containerd's config, to which the suite adds the validator section.
@@ -29,8 +30,6 @@ const TOLERATE: &str = "speculaire.e2e/tolerate-missing-plugins";
 const KEPT: &str = "/root/speculaire-e2e-operations";
 /// The label of the suite's pods.
 const LABEL: &str = "speculaire-e2e=operations";
-/// The validator's message for a container created while the agent is not registered.
-const MISSING: &str = r#"required plugin "speculaire" not present"#;
 
 /// The control-plane node and the image of the suite's pods.
 struct Node {

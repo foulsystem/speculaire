@@ -19,6 +19,7 @@ use e2e::logs::{Entry, Level, tail};
 use e2e::node::{ConfigEdit, DropIn, POLICY, STATE};
 use e2e::prewarm::SEEDS;
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, SIGNED, UNSIGNED, runnable_policy};
+use e2e::validator::{self, MISSING};
 use e2e::{Cluster, Failure, IpFamily, Runtime, until};
 use speculaire_oci::chain::of_config;
 use speculaire_oci::index::Index;
@@ -628,20 +629,18 @@ fn with_the_audit_on_a_creation_and_a_changed_verdict_are_one_event_each_and_wit
     drop(guard);
 }
 
-/// The annotation of the chart's pods, with which the runtime lets them start without the plugin, as
-/// `docs/operations.md` § Before turning on `enforce` step 5 says: otherwise no agent's pod starts again (D208).
-const TOLERATE: &str = "speculaire.spnngl.github.io/tolerate-missing-plugins";
-
 /// The label of the enforce suite's pods, by which its guard deletes them in any namespace.
 const ENFORCE: &str = "speculaire-e2e=enforce";
 
 /// The worker under `gate.mode = "enforce"`, with `kube-system` exempt, a policy over the runnable and the unsigned
 /// images, and the runtime requiring the plugin as `docs/operations.md` § Before turning on `enforce` step 5 says, until
-/// dropped: then the suite's pods and `images` go, and the runtime's config, the agent's and the policy are put back.
+/// dropped: then the suite's pods and `images` go, and the agent's config, the policy and the runtime's config are put
+/// back.
 struct Enforced<'a> {
     worker: &'a Worker,
     images: Vec<String>,
     config: Option<ConfigEdit>,
+    required: Option<validator::Required<'a>>,
 }
 
 impl<'a> Enforced<'a> {
@@ -655,27 +654,15 @@ impl<'a> Enforced<'a> {
                 r"/^\[shutdown\]/,/^\[/ s/^#drain_timeout = 10$/drain_timeout = 15/",
             ])
             .unwrap();
-        let enforced = Self {
+        let mut enforced = Self {
             worker,
             images,
             config: Some(config),
+            required: None,
         };
         worker.cluster.policy(&worker.node, policy).unwrap();
         enforced.restart_agent().unwrap();
-        let require = match worker.cluster.runtime() {
-            Runtime::Containerd => format!(
-                "cp {CONTAINERD} {CONTAINERD}.e2e && printf '\\n[plugins.\"io.containerd.nri.v1.nri\".default_validator]\\n  \
-                 enable = true\\n  required_plugins = [\"speculaire\"]\\n  \
-                 tolerate_missing_plugins_annotation = \"{TOLERATE}\"\\n' >> {CONTAINERD}"
-            ),
-            Runtime::Crio => format!(
-                "printf '[crio.nri.default_validator]\\nnri_enable_default_validator = true\\n\
-                 nri_validator_required_plugins = [\"speculaire\"]\\n\
-                 nri_validator_tolerate_missing_plugins_annotation = \"{TOLERATE}\"\\n' > {CRIO_REQUIRED}"
-            ),
-        };
-        worker.sh(&require);
-        enforced.restart_runtime().unwrap();
+        enforced.required = Some(validator::Required::set(&worker.cluster, &worker.node).unwrap());
         enforced
     }
 
@@ -692,15 +679,6 @@ impl<'a> Enforced<'a> {
         cluster.restart_agent(node)?;
         cluster.wait_ready(node)
     }
-
-    /// Restarts the runtime, and waits until it answers and the agent is registered again.
-    fn restart_runtime(&self) -> Result<(), Failure> {
-        let (cluster, node) = (&self.worker.cluster, &self.worker.node);
-        let restart = format!("systemctl restart {}", cluster.runtime().unit());
-        cluster.exec(node, &["sh", "-c", &restart])?;
-        cluster.wait_runtime(node)?;
-        cluster.wait_ready(node)
-    }
 }
 
 impl Drop for Enforced<'_> {
@@ -715,16 +693,10 @@ impl Drop for Enforced<'_> {
             "--now",
             "--timeout=60s",
         ]);
+        // Dropped last, once the rest is back: its failure would fail the test before the rest.
+        let _required = self.required.take();
         // A case that failed while the agent was stopped left it stopped.
-        let unrequire = match worker.cluster.runtime() {
-            Runtime::Containerd => format!("mv {CONTAINERD}.e2e {CONTAINERD}"),
-            Runtime::Crio => format!("rm -f {CRIO_REQUIRED}"),
-        };
-        let _ = worker
-            .cluster
-            .exec_output(&worker.node, &["sh", "-c", &unrequire]);
         let _ = worker.cluster.start_agent(&worker.node);
-        let runtime = self.restart_runtime();
         drop(self.config.take());
         let _ = worker
             .cluster
@@ -735,14 +707,9 @@ impl Drop for Enforced<'_> {
                 eprintln!("{image} stays on {}", worker.node);
             }
         }
-        e2e::cleanup(&worker.node, [runtime, agent]);
+        e2e::cleanup(&worker.node, [agent]);
     }
 }
-
-/// containerd's config, which the enforce suite makes require the plugin.
-const CONTAINERD: &str = "/etc/containerd/config.toml";
-/// The CRI-O drop-in by which the enforce suite makes CRI-O require the plugin.
-const CRIO_REQUIRED: &str = "/etc/crio/crio.conf.d/90-required.conf";
 
 /// Removes `image` from the worker, by its ID, so every name of it goes, waiting up to a minute for the kubelet to
 /// remove the containers that use it; whether it went.
@@ -1390,9 +1357,6 @@ fn mismatch(worker: &Worker, a: &str, b: &str) {
 /// PID namespace: give the container one.
 const KUBE_PROXY: &str =
     "crictl pods --namespace kube-system --name kube-proxy --state ready -q | head -1";
-
-/// The validator's message for a container created while the agent is not registered.
-const MISSING: &str = r#"required plugin "speculaire" not present"#;
 
 /// Whether the runtime links NRI v0.12.5 or later, which skips a closed plugin (containerd/nri#338) and reads the
 /// failure policy (v0.12.4): containerd 2.3.8 and 2.4.3 and its main, and CRI-O from 1.38, whose main names itself 1.38.0
