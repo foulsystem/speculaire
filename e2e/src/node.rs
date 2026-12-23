@@ -9,14 +9,14 @@
 use std::net::IpAddr;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use speculaire_load::exposition::{Buckets, PROTOBUF};
 
 use crate::logs::{Entry, Log};
 use crate::registry::{docker, fail};
 use crate::upstream::Digest;
-use crate::{Cluster, Failure, Install, Runtime};
+use crate::{Cluster, Failure, Install, Runtime, try_poll};
 
 /// The agent's config, where the package installs it.
 pub const CONFIG: &str = "/etc/speculaire/config.toml";
@@ -450,27 +450,18 @@ impl Cluster {
     ///
     /// When it does not within 120 s.
     pub fn wait_ready(&self, node: &str) -> Result<(), Failure> {
-        let deadline = Instant::now() + Duration::from_secs(120);
-        while !self
-            .exec_output(
-                node,
-                &[
-                    "curl",
-                    "-sf",
-                    "-o",
-                    "/dev/null",
-                    "http://127.0.0.1:7482/readyz",
-                ],
-            )?
-            .success
-        {
-            if Instant::now() > deadline {
-                return Err(fail(node, &"the agent is not ready after 120 s"));
-            }
-            // A `docker exec` takes about 50 ms; the chart's pods become ready about 100 ms after they run.
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        Ok(())
+        let readyz = [
+            "curl",
+            "-sf",
+            "-o",
+            "/dev/null",
+            "http://127.0.0.1:7482/readyz",
+        ];
+        // A `docker exec` takes about 50 ms; the chart's pods become ready about 100 ms after they run.
+        try_poll(Duration::from_secs(120), Duration::from_millis(100), || {
+            Ok(self.exec_output(node, &readyz)?.success.then_some(()))
+        })?
+        .ok_or_else(|| fail(node, &"the agent is not ready after 120 s"))
     }
 
     /// Waits until the node's agent streams to every reflector, so that its lookups and announcements reach them all.
@@ -485,21 +476,18 @@ impl Cluster {
         let series = self
             .reflectors()
             .map(|member| format!("speculaire_reflector_connected{{member=\"{member}\"}}"));
-        let deadline = Instant::now() + Duration::from_secs(90);
-        loop {
+        let mut connected = series.each_ref().map(|_| None);
+        try_poll(Duration::from_secs(90), Duration::from_millis(100), || {
             let metrics = self.metrics(node)?;
-            let connected = series.each_ref().map(|series| metrics.get(series));
-            if connected.iter().all(|up| *up == Some(1.0)) {
-                return Ok(());
-            }
-            if Instant::now() > deadline {
-                return Err(fail(
-                    node,
-                    &format!("not streaming to every reflector after 90 s: {connected:?}"),
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+            connected = series.each_ref().map(|series| metrics.get(series));
+            Ok(connected.iter().all(|up| *up == Some(1.0)).then_some(()))
+        })?
+        .ok_or_else(|| {
+            fail(
+                node,
+                &format!("not streaming to every reflector after 90 s: {connected:?}"),
+            )
+        })
     }
 
     /// Runs `command` on the node in the background, and returns each change of the agent's [`STATE`] from before
@@ -560,17 +548,13 @@ impl Cluster {
             applied=$(journalctl -u crio -o short-unix --no-pager --since "@${changed%.*}" \
                 | grep 'Applied new registry configuration' | tail -1 | cut -d' ' -f1)
             awk -v a="${applied:-0}" -v c="$changed" 'BEGIN { exit !(a > c) }'"#;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !self.exec_output(node, &["sh", "-c", read])?.success {
-            if Instant::now() > deadline {
-                return Err(fail(
-                    node,
-                    &"CRI-O did not read registries.conf.d within 10 s",
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        Ok(())
+        try_poll(Duration::from_secs(10), Duration::from_millis(100), || {
+            Ok(self
+                .exec_output(node, &["sh", "-c", read])?
+                .success
+                .then_some(()))
+        })?
+        .ok_or_else(|| fail(node, &"CRI-O did not read registries.conf.d within 10 s"))
     }
 
     /// Waits until the node's runtime answers, so that kubelet and the next suite find it.
@@ -583,14 +567,13 @@ impl Cluster {
             Runtime::Containerd => "crictl version",
             Runtime::Crio => "crictl version && crio status config | grep -q nri",
         };
-        let deadline = Instant::now() + Duration::from_secs(90);
-        while !self.exec_output(node, &["sh", "-c", check])?.success {
-            if Instant::now() > deadline {
-                return Err(fail(node, &"the runtime is not back after 90 s"));
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        Ok(())
+        try_poll(Duration::from_secs(90), Duration::from_millis(500), || {
+            Ok(self
+                .exec_output(node, &["sh", "-c", check])?
+                .success
+                .then_some(()))
+        })?
+        .ok_or_else(|| fail(node, &"the runtime is not back after 90 s"))
     }
 
     /// Reboots the node: kind takes a restart of the node's container for one, `/run` empties, and systemd starts the
@@ -634,9 +617,8 @@ impl Cluster {
     ///
     /// When `kubectl` fails, or no such failure shows within 90 s.
     pub fn refused(&self, namespace: &str, pod: &str, reason: &str) -> Result<String, Failure> {
-        let deadline = Instant::now() + Duration::from_secs(90);
         let mut state = String::new();
-        while Instant::now() < deadline {
+        try_poll(Duration::from_secs(90), Duration::from_millis(500), || {
             state = self.kubectl(&[
                 "get",
                 "pod",
@@ -646,17 +628,19 @@ impl Cluster {
                 "-o",
                 r#"jsonpath={.status.containerStatuses[0].state.waiting.reason}{"\n"}{.status.containerStatuses[0].state.waiting.message}"#,
             ])?;
-            if let Some(("CreateContainerError", message)) = state.split_once('\n')
-                && message.contains(reason)
-            {
-                return Ok(message.to_owned());
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        Err(fail(
-            pod,
-            &format!("no creation error holding {reason:?}, last {state:?}"),
-        ))
+            Ok(match state.split_once('\n') {
+                Some(("CreateContainerError", message)) if message.contains(reason) => {
+                    Some(message.to_owned())
+                }
+                _ => None,
+            })
+        })?
+        .ok_or_else(|| {
+            fail(
+                pod,
+                &format!("no creation error holding {reason:?}, last {state:?}"),
+            )
+        })
     }
 
     /// Puts `tc netem <args>`, such as `delay 200ms` or `loss 100%`, on what leaves the node through kind's network.

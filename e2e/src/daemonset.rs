@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::logs::{Entry, Log};
 use crate::registry::fail;
-use crate::{Cluster, Failure, run};
+use crate::{Cluster, Failure, run, try_poll};
 
 /// The namespace `just e2e-up` installs the chart in.
 pub const NAMESPACE: &str = "speculaire";
@@ -206,32 +206,29 @@ impl Cluster {
              done | grep -v '^configure exited 0 '
              true"
         );
-        let deadline = Instant::now() + Duration::from_secs(120);
-        loop {
+        let out = try_poll(Duration::from_secs(120), Duration::from_millis(100), || {
             let out = self.sh(node, &check)?;
-            match out.trim() {
-                "live" => return Ok(()),
-                "" if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
-                "" => return Err(fail(node, &"the agent does not run after 120 s")),
-                failed => {
-                    let failed = fail(node, &format!("the agent's pod failed: {failed}"));
-                    // `crictl ps` lists the newest first.
-                    self.sh(
-                        node,
-                        &format!(
-                            "mkdir -p {DIR}
-                             old={old}
-                             {POD}
-                             [ -z \"$pod\" ] || crictl ps --all --quiet --state exited --pod \"$pod\" --name '^(agent|reflector)$' \
-                               | tac | while read -r id; do crictl logs --timestamps \"$id\" 2>&1 | {LINES} >>{KEPT}; done
-                             true"
-                        ),
-                    )?;
-                    self.pod_stop(node)?;
-                    return Err(failed);
-                }
-            }
+            Ok(Some(out.trim().to_owned()).filter(|out| !out.is_empty()))
+        })?
+        .ok_or_else(|| fail(node, &"the agent does not run after 120 s"))?;
+        if out == "live" {
+            return Ok(());
         }
+        let failed = fail(node, &format!("the agent's pod failed: {out}"));
+        // `crictl ps` lists the newest first.
+        self.sh(
+            node,
+            &format!(
+                "mkdir -p {DIR}
+                 old={old}
+                 {POD}
+                 [ -z \"$pod\" ] || crictl ps --all --quiet --state exited --pod \"$pod\" --name '^(agent|reflector)$' \
+                   | tac | while read -r id; do crictl logs --timestamps \"$id\" 2>&1 | {LINES} >>{KEPT}; done
+                 true"
+            ),
+        )?;
+        self.pod_stop(node)?;
+        Err(failed)
     }
 
     /// The PID of the node's running agent, as the node sees it.

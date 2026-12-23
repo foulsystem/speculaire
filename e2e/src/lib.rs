@@ -326,6 +326,28 @@ pub fn poll<T>(
     }
 }
 
+/// Asks `found` every `every`, at most `within`, and returns what it first finds, or `None` after `within`.
+///
+/// # Errors
+///
+/// The first error of `found`.
+pub fn try_poll<T>(
+    within: Duration,
+    every: Duration,
+    mut found: impl FnMut() -> Result<Option<T>, Failure>,
+) -> Result<Option<T>, Failure> {
+    let start = Instant::now();
+    loop {
+        if let Some(value) = found()? {
+            return Ok(Some(value));
+        }
+        if start.elapsed() >= within {
+            return Ok(None);
+        }
+        std::thread::sleep(every);
+    }
+}
+
 /// Ends a guard's `drop` with the results of its `steps`, all run: a failed step fails the test or, while the thread
 /// already panics, goes to stderr, as a second panic would abort the process and skip every other guard's cleanup.
 /// `what` names what the guard puts back, such as its node.
