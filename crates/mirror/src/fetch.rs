@@ -615,7 +615,8 @@ impl Drop for Download {
 }
 
 /// A request in flight, and its answer.
-type Asking = Pin<Box<dyn Future<Output = (Attempt, Result<(Incoming, u64), Fetched>)> + Send>>;
+type Asking<'a> =
+    Pin<Box<dyn Future<Output = (Attempt, Result<(Incoming, u64), Fetched>)> + Send + 'a>>;
 
 /// The first good head of `digest` from `offset` among `waiting`, hedged, whose size is `size`. Holders that failed
 /// leave `waiting`; those still asked when another won go back, as [`requeue`] places them.
@@ -632,23 +633,25 @@ async fn race(
     let start = Instant::now();
     let mut hedges = shared.hedge_delays().into_iter().map(|delay| start + delay);
     let mut next_hedge = hedges.next();
-    let mut asking = FuturesUnordered::<Asking>::new();
+    // The same for every holder asked.
+    let path = &path(kind, digest);
+    let mut asking = FuturesUnordered::<Asking<'_>>::new();
     let mut asked: Vec<Ranked> = Vec::new();
-    let mut ask_next = |asking: &mut FuturesUnordered<Asking>, asked: &mut Vec<Ranked>| {
+    let mut ask_next = |asking: &mut FuturesUnordered<_>, asked: &mut Vec<Ranked>| {
         let Some(ranked) = waiting.pop_front() else {
             return false;
         };
         asked.push(ranked.clone());
         let client = links.client();
-        let path = path(kind, digest);
         let attempt = Attempt::start(ranked);
-        asking.push(Box::pin(async move {
-            let answer = timeout(stall, ask(&client, attempt.holder(), &path, offset))
+        let future: Asking<'_> = Box::pin(async move {
+            let answer = timeout(stall, ask(&client, attempt.holder(), path, offset))
                 .instrument(attempt.span.clone())
                 .await
                 .unwrap_or(Err(Fetched::Timeout));
             (attempt, answer)
-        }));
+        });
+        asking.push(future);
         true
     };
     ask_next(&mut asking, &mut asked);
