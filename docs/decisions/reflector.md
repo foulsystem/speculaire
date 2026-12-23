@@ -136,13 +136,13 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - `just valgrind`, locally on aarch64: memcheck finds no error and no definite leak in either run.
 - **Revisit when:** a target is missed. In DHAT's profile, each agent's connection costs the reflector about 50 KiB of h2, tonic and rustls buffers, which outweighs the index (D2). 24 KiB of it are h2's write buffer and its 8 KiB read buffer, which no setting changes (h2 0.4.20 `src/codec/framed_write.rs:67`).
 
-## D105: Agents and reflectors speak length-prefixed protobuf over TLS, not gRPC (amends D2, D13, D97, D98, D104; amended by D117, D183, D219)
+## D105: Agents and reflectors speak length-prefixed protobuf over TLS, not gRPC (amends D2, D13, D97, D98, D104; amended by D117, D183, D219, D328)
 
 - **Decision:**
   - **Wire:** a TLS connection with the ALPN protocol `speculaire-reflect/1` (`frame::ALPN`). Each frame is a 4-byte big-endian length, then that many bytes of one protobuf message: an `AgentMessage` from the agent, a `ReflectorMessage` from the reflector (`crates/reflect/proto/`). There is no gRPC service; `protocol_version` stays 1.
   - **Connections:** `Members` is a connection of its own through the load balancer, closed after the answer. Each member gets one connection per agent, the `Announce` stream: `Hello`, snapshots, deltas, lookups and pings, with `Resync` and `Prewarm` back.
   - **Order:** the reflector handles one frame at a time and writes each reply before it reads the next frame. A `LookupRequest` carries a number that its `LookupResponse` repeats, so the agent finds the lookup an answer is for among those it sent between announcements. `Lookup` and `Members` need no `Hello` first.
-  - **Size:** the reader checks a frame's length against 4 MiB before it allocates, then reads it into the connection's buffer (D117). The writer encodes into a buffer of the message's length and refuses one over the limit.
+  - **Size:** the reader checks a frame's length against 4 MiB before it allocates, then reads it into the connection's buffer, grown as the body arrives (D117, D328). The writer encodes into a buffer of the message's length and refuses one over the limit.
   - **Liveness:** the agent sends `Ping` every 30 s and the reflector answers `Pong`. Either side closes a connection silent for 40 s.
   - **Refusals:** `Refused{reason, message}`, then TLS `close_notify`. Its `Reason` is D97's limit (`identity`, `version`, `size`, `digests`, `address`, `malformed`), counted as before, or `superseded`, sent to the older connection of a node that opened another, or `stopping`. A frame that does not decode is `malformed`, and so is a lookup of an unparsable digest. A stopping reflector refuses each connection with `stopping` and waits for each, at most 1 s for the farewell (D103).
   - **Crate:** `crates/reflect` reads and writes frames in `frame.rs`, and compiles the messages with `prost-build`. D104's codec and HTTP/2 windows go with gRPC; its 25-digest chunks stay. tonic stays only for `containerd-client` (D13).
@@ -160,7 +160,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - the goal of 256 MiB is still missed: the index holds about 170 MB of it (D104).
 - **Revisit when:** a target of D33 is missed, or the reflector sends agents enough unasked messages (D51's `Prewarm`) that they need a queue of their own.
 
-## D117: A frame reader keeps one buffer per connection, up to 1 KiB (amends D105)
+## D117: A frame reader keeps one buffer per connection, up to 1 KiB (amends D105; amended by D328)
 
 - **Decision:** `frame::Reader`, on both ends, reads each frame's body into one buffer, kept between frames and grown to the largest frame read. After a frame over 1 KiB (`frame::KEEP`), it frees the buffer instead.
 - **Because:**
@@ -500,3 +500,9 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - `Pushes` and `Reflector::pushes` are behind the `testing` feature: in production the waves alone queue pushes.
 - **Because:** a second set of waves would leave the first's released images to every new stream, and no caller started one. A handle only tests call is API to keep for nothing.
 - **Revisit when:** a caller other than the waves pushes to agents.
+
+## D328: A frame reader's buffer grows as the body arrives, past 1 KiB (amends D105, D117)
+
+- **Decision:** at a frame's length, `frame::Reader` reserves the body's size up to 1 KiB (`frame::KEEP`). Past that it reads at most the rest of the body at a time, and grows the buffer only once full, by at most what it holds, ending at the body's size.
+- **Because:** the reader reserved and zeroed the whole body at its length: a node could make a reflector, or a member its agents, allocate 4 MiB per connection with 4 bytes and hold it until the 40 s silence. Now a buffer is at most twice the bytes that arrived, past 1 KiB. A frame up to 1 KiB still takes one allocation, and the buffer still ends at the largest frame's size.
+- **Revisit when:** a steady frame grows past 1 KiB, and its extra allocations show in `just bench-micro`.
