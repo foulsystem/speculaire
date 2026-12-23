@@ -1027,11 +1027,44 @@ impl Metrics {
             (name == series).then(|| value.parse().ok()).flatten()
         })
     }
+
+    /// The sum of metric `name`'s series whose labels hold each of `labels`, such as `result="ok"`; 0 when there is
+    /// none.
+    #[must_use]
+    pub fn sum(&self, name: &str, labels: &[&str]) -> f64 {
+        self.0
+            .lines()
+            .filter_map(|line| {
+                let (series, value) = line.rsplit_once(' ')?;
+                let labelled = series.strip_prefix(name)?;
+                let matches = (labelled.is_empty() || labelled.starts_with('{'))
+                    && labels.iter().all(|label| labelled.contains(label));
+                matches.then(|| value.parse::<f64>().ok()).flatten()
+            })
+            .sum()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+
+    use super::Metrics;
+
+    #[test]
+    fn a_sum_counts_the_series_of_its_metric_that_hold_every_label() {
+        let metrics = Metrics(
+            "# TYPE a_total counter\n\
+             a_total{result=\"ok\",kind=\"blob\"} 2\n\
+             a_total{result=\"ok\",kind=\"manifest\"} 3\n\
+             a_total{result=\"failed\"} 5\n\
+             a_total_more{result=\"ok\"} 7\n"
+                .to_owned(),
+        );
+        assert_eq!(metrics.sum("a_total", &[r#"result="ok""#]), 5.0);
+        assert_eq!(metrics.sum("a_total", &[]), 10.0);
+        assert_eq!(metrics.sum("b_total", &[]), 0.0);
+    }
 
     /// Every `.rs` file under `dir`.
     fn sources(dir: &Path, into: &mut Vec<PathBuf>) {
