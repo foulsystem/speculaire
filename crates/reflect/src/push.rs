@@ -65,15 +65,15 @@ pub enum Malformed {
 }
 
 /// An image as containerd's CRI plugin reads the name `PullImage` gets (D51).
-fn image(text: String) -> Result<Reference, Malformed> {
-    Reference::parse_docker_ref(&text).map_err(|err| Malformed::Image(text, err))
+fn image(text: &str) -> Result<Reference, Malformed> {
+    Reference::parse_docker_ref(text).map_err(|err| Malformed::Image(crate::clip(text), err))
 }
 
 impl TryFrom<proto::Prewarm> for Push {
     type Error = Malformed;
 
     fn try_from(prewarm: proto::Prewarm) -> Result<Self, Malformed> {
-        image(prewarm.image).map(Self::Prewarm)
+        image(&prewarm.image).map(Self::Prewarm)
     }
 }
 
@@ -86,7 +86,7 @@ impl TryFrom<proto::PrewarmList> for PrewarmList {
             return Err(Malformed::Long(list.images.len()));
         }
         let mut images = Vec::with_capacity(list.images.len());
-        for text in list.images {
+        for text in &list.images {
             images.push(image(text)?);
         }
         Ok(Self(images))
@@ -145,6 +145,21 @@ mod tests {
             proto::PrewarmList::from(&parsed),
             list(&["docker.io/library/nginx:1", "quay.io/a/b:latest"])
         );
+    }
+
+    #[test]
+    fn a_malformed_image_is_quoted_clipped() {
+        let long = "\u{1}".repeat(1 << 20);
+        let prewarm = Push::try_from(proto::Prewarm {
+            image: long.clone(),
+        });
+        for refused in [
+            prewarm.unwrap_err(),
+            PrewarmList::try_from(list(&[&long])).unwrap_err(),
+        ] {
+            let refused = refused.to_string();
+            assert!(refused.len() < 1024, "{} bytes", refused.len());
+        }
     }
 
     #[test]
