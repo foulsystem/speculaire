@@ -1,6 +1,6 @@
 //! A tracing subscriber that the tests read back: what the agent logs and audits.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use tracing::Level;
 
@@ -10,22 +10,24 @@ use crate::log::AUDIT_TARGET;
 #[derive(Clone, Default)]
 pub(crate) struct Capture(Arc<Mutex<Vec<u8>>>);
 
+/// A dispatcher registered for the rest of the process, so that tracing-core never again counts one alone. With one
+/// alone, a thread registering a callsite takes its interest from its own default; another test's thread, with none,
+/// caches `never` there, even over what an install rebuilt meanwhile, and the capturing thread records nothing there
+/// (tracing-core 0.1.36 `src/callsite.rs:319`, `:546`, `:556`, `:565`).
+static OTHER: LazyLock<tracing::Dispatch> =
+    LazyLock::new(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+
 impl Capture {
     /// Makes a subscriber writing the audit events as JSON here this thread's default, until the guard drops.
-    ///
-    /// A second dispatcher stays registered beside it: with one alone, a callsite another test's thread hits first
-    /// caches `never` (tracing-core 0.1.36 `src/callsite.rs:319`, `:546`, `:565`).
-    pub(crate) fn install(&self) -> (tracing::subscriber::DefaultGuard, tracing::Dispatch) {
+    pub(crate) fn install(&self) -> tracing::subscriber::DefaultGuard {
+        LazyLock::force(&OTHER);
         let sink = self.clone();
         let subscriber = tracing_subscriber::fmt()
             .json()
             .with_max_level(Level::INFO)
             .with_writer(move || sink.clone())
             .finish();
-        (
-            tracing::subscriber::set_default(subscriber),
-            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()),
-        )
+        tracing::subscriber::set_default(subscriber)
     }
 
     /// The fields of each audit event written.

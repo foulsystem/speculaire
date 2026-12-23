@@ -319,23 +319,25 @@ fn systemctl(dir: &Path) -> PathBuf {
 #[derive(Clone, Default)]
 pub(crate) struct Capture(Arc<Mutex<Vec<u8>>>);
 
+/// A dispatcher registered for the rest of the process, so that tracing-core never again counts one alone. With one
+/// alone, a thread registering a callsite takes its interest from its own default; another test's thread, with none,
+/// caches `never` there, even over what an install rebuilt meanwhile, and the capturing thread records nothing there
+/// (tracing-core 0.1.36 `src/callsite.rs:319`, `:546`, `:556`, `:565`).
+static OTHER: std::sync::LazyLock<tracing::Dispatch> = std::sync::LazyLock::new(|| {
+    tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
+});
+
 impl Capture {
     /// Makes a subscriber that writes every event at DEBUG and above here this thread's default, until the guard drops.
-    ///
-    /// A second dispatcher stays registered beside it. With one alone, a callsite that another test's thread hits
-    /// first takes its interest from that thread's default, none, and caches `never`: this thread then records
-    /// nothing there (tracing-core 0.1.36 `src/callsite.rs:319`, `:546`, `:565`).
-    pub(crate) fn install(&self) -> (tracing::subscriber::DefaultGuard, tracing::Dispatch) {
+    pub(crate) fn install(&self) -> tracing::subscriber::DefaultGuard {
+        std::sync::LazyLock::force(&OTHER);
         let sink = self.clone();
         let subscriber = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::DEBUG)
             .with_ansi(false)
             .with_writer(move || sink.clone())
             .finish();
-        (
-            tracing::subscriber::set_default(subscriber),
-            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()),
-        )
+        tracing::subscriber::set_default(subscriber)
     }
 
     /// The lines written at `level` that hold `text`.
