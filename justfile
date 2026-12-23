@@ -324,13 +324,58 @@ careful sanitizer="" package="":
     export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0}"
     cargo careful test --target "$host" {{ if sanitizer == "" { "" } else { "-Zcareful-sanitizer=" + sanitizer } }} {{ if package == "" { "--workspace --exclude e2e" } else { "-p " + package } }} --all-features --locked
 
-# Divan's micro-benchmarks (D104): the reflector's index lookup in D33's fleet, blob hashing as content arrives (D7), and
-# the gate's verdict lookup (D20) and its whole decision on each identity path (D172).
-# On this machine, outside CI: the numbers compare changes on one machine only. Arguments go to divan, such as a filter.
+# The micro-benchmarks, `benches/micro.rs` of each crate (D344): instructions under Callgrind, heap bytes and blocks
+# under DHAT, counted by gungraun in the profile image (D116), on Linux and macOS alike. Results in
+# target/gungraun/results; the counts compare on one machine only. Arguments go to gungraun, such as a filter or
+# `--save-baseline=<name>`.
 # Measure the hot paths: just bench-micro
+[positional-arguments]
 bench-micro *args:
-    cargo bench --locked -p speculaire-reflect -p speculaire-mirror -p speculaire-runtime -p speculaire-oci -p speculaire-verify -p speculaire-agent --bench micro \
-        --features speculaire-reflect/bench,speculaire-mirror/bench -- {{ args }}
+    {{ just_executable() }} _bench-micro . head "$@"
+
+# The micro-benchmarks of the tree at `base` (as `git archive` gives it, in target/gungraun/base), then of the checkout
+# against them, and the table of the difference, in Markdown on stdout (D344). A `base` without gungraun gives the
+# checkout's numbers alone. CI writes the table to the job's summary.
+# Ported from foulwaf `justfile` at 8098fad (`gungraun-diff`, D112 there).
+bench-micro-diff base="origin/main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tree=target/gungraun/base
+    rm -rf target/gungraun/results "$tree"
+    mkdir -p "$tree"
+    rev="$(git rev-parse --verify "{{ base }}^{commit}")"
+    # `-m`: the files are newer than any build of an earlier base, which cargo would otherwise take as fresh.
+    git archive "$rev" | tar -x -m -C "$tree"
+    baseline=
+    if grep -q '^gungraun = ' "$tree/Cargo.toml"; then
+        {{ just_executable() }} _bench-micro "$tree" base --save-baseline=base >&2
+        baseline=--baseline=base
+    fi
+    {{ just_executable() }} _bench-micro . head ${baseline:+"$baseline"} --save-summary=json >&2
+    echo "| Benchmark | Instructions | Δ | Bytes allocated | Δ | Blocks allocated | Δ |"
+    echo "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"
+    find target/gungraun/results -name summary.json | sort | xargs jq -r -f build/bench-micro-diff.jq
+
+# gungraun's run of the micro-benchmarks of the tree at `tree`, read-only, in the profile image, results in
+# target/gungraun/results (D344). The volume speculaire-gungraun-<arch>-<build> keeps each `build`'s target: cargo tells
+# a changed source by its time alone. Docker's seccomp profile refuses the `personality` call by which gungraun turns
+# address randomisation off.
+# Ported from foulwaf `justfile` at 8098fad (`_gungraun`, D112 there).
+[positional-arguments]
+[private]
+_bench-micro tree build *args: (image "profile")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shift 2
+    mkdir -p target/gungraun/results
+    {{ container }} run --rm -i --security-opt seccomp=unconfined -v "$(cd '{{ tree }}' && pwd):/src:ro" \
+        -v "$(pwd)/target/gungraun/results:/results" -v speculaire-registry:/usr/local/cargo/registry \
+        -v 'speculaire-gungraun-{{ arch() }}-{{ build }}:/target' -e CARGO_TARGET_DIR=/target -e GUNGRAUN_HOME=/results \
+        localhost/speculaire-profile bash -euo pipefail -s -- "$@" <<'EOF'
+    # The container runs as root: the results go to the checkout's owner.
+    trap 'chown -R "$(stat -c %u:%g /results)" /results' EXIT
+    cargo bench --locked --workspace --bench micro --features speculaire-reflect/bench,speculaire-mirror/bench -- "$@"
+    EOF
 
 # `just profile` and `just valgrind` run in the glibc profile image (D116), privileged for perf, on the release
 # build with symbols, in a volume of their own.
@@ -373,7 +418,8 @@ image stage:
         [[ -n "$from" ]] || { echo 'image: no stage {{ stage }} on a Docker Hub image' >&2; exit 1; }
     done
     pulled="$({{ just_executable() }} hub-pull "$from")"
-    {{ container }} build --quiet --target '{{ stage }}' --build-arg NIGHTLY={{ nightly }} \
+    gungraun="$(grep -A1 '^name = "gungraun"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
+    {{ container }} build --quiet --target '{{ stage }}' --build-arg NIGHTLY={{ nightly }} --build-arg GUNGRAUN_VERSION="$gungraun" \
         --build-context "$from=docker-image://$pulled" -t 'localhost/speculaire-{{ stage }}' -f build/Containerfile build \
         >/dev/null
 

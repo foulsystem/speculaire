@@ -44,11 +44,12 @@ fastrand = "2.5.0"
 clap = { version = "4.6.7", features = ["derive"] }
 # D5: the content service of containerd, the fallback of the content directory.
 containerd-client = "0.9.0"
-# D104: the micro-benchmarks of `just bench-micro`.
-divan = { version = "0.1.21", default-features = false }
 futures-util = { version = "0.3.34", default-features = false, features = [
   "std",
 ] }
+# D344: the micro-benchmarks of `just bench-micro`, under Valgrind; `gungraun-runner` is installed at the version of
+# Cargo.lock.
+gungraun = "0.20.2"
 http = "1.5.0"
 http-body-util = "0.1.5"
 httpdate = "1.0.3"
@@ -228,6 +229,11 @@ unwrap_used = "warn"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# D344: Callgrind finds a benchmark function by its symbol, and attributes costs by line.
+[profile.bench]
+strip = "none"
+debug = "line-tables-only"
 
 # cargo-mutants' builds (`.cargo/mutants.toml`): line tables only, which halve the build of a mutant (D293).
 [profile.mutants]

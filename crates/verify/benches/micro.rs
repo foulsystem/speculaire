@@ -1,26 +1,38 @@
-//! The gate's lookup of a verdict among those of 1k images (D20, D107): `just bench-micro`.
+//! The gate's lookup of a verdict among those of 1k images (D20, D107), and the save and load of a node's verdicts:
+//! `just bench-micro`.
+//!
+//! What a benchmark borrows is built in its setup, outside the count, and leaked, so that no drop is counted either.
+#![expect(missing_docs, reason = "gungraun's macros generate undocumented items")]
 
-use std::sync::LazyLock;
+use std::hint::black_box;
 
-use divan::Bencher;
+use gungraun::Dhat;
+use gungraun::prelude::*;
 use speculaire_oci::reference::Digest;
-use speculaire_verify::cache::{self, Current};
+use speculaire_verify::cache::{self, Current, Loaded, Refused};
 use speculaire_verify::{Key, MatchHash, Policies, Signatures, Verdict, Verdicts};
 use tokio::time::Instant;
 
-/// Counts each benchmark's allocations, which D107 asks a hot path to avoid.
-#[global_allocator]
-static ALLOC: divan::AllocProfiler = divan::AllocProfiler::system();
-
-/// The images of a node, each with a rejection under one policy, whose reason the lookup must not copy.
-static KEPT: LazyLock<(Vec<Digest>, MatchHash, Verdicts)> = LazyLock::new(|| {
+/// The hash of one keyless policy.
+fn policies() -> MatchHash {
     let policies = Policies::parse(
         "apiVersion: policy.sigstore.dev/v1beta1\nkind: ClusterImagePolicy\nmetadata:\n  name: p\nspec:\n  \
          images:\n  - glob: \"**\"\n  authorities:\n  - keyless:\n      identities:\n      - issuer: i\n        \
          subject: s\n",
     )
     .expect("the policy parses");
-    let policies = MatchHash::of(policies.iter());
+    MatchHash::of(policies.iter())
+}
+
+/// The images of a node, each with a rejection under one policy, whose reason the lookup must not copy.
+struct Kept {
+    images: Vec<Digest>,
+    policies: MatchHash,
+    verdicts: Verdicts,
+}
+
+fn kept() -> &'static Kept {
+    let policies = policies();
     let images: Vec<Digest> = (0..1_000_u32)
         .map(|n| Digest::parse(&format!("sha256:{n:064x}")).expect("a digest parses"))
         .collect();
@@ -38,31 +50,35 @@ static KEPT: LazyLock<(Vec<Digest>, MatchHash, Verdicts)> = LazyLock::new(|| {
             rejected,
         );
     }
-    (images, policies, verdicts)
-});
-
-fn main() {
-    divan::main();
+    Box::leak(Box::new(Kept {
+        images,
+        policies,
+        verdicts,
+    }))
 }
 
-#[divan::bench]
-fn lookup(bencher: Bencher<'_, '_>) {
-    let (images, policies, verdicts) = &*KEPT;
-    let mut n = 0;
-    bencher.bench_local(|| {
-        n = (n + 1) % images.len();
-        let key = Key {
-            image: &images[n],
-            policies: *policies,
-            root: None,
-        };
-        verdicts.get(key).verdict
-    });
+#[library_benchmark(setup = kept)]
+#[bench::images1k()]
+fn lookup(kept: &'static Kept) -> Verdict {
+    let key = Key {
+        image: &kept.images[500],
+        policies: kept.policies,
+        root: None,
+    };
+    black_box(kept.verdicts.get(black_box(key)).verdict)
 }
 
 /// The verdicts of a node of 10k images, half rejected with a reason, and the bytes they save to.
-static SAVED: LazyLock<(Verdicts, Signatures, Vec<u8>)> = LazyLock::new(|| {
-    let (_, policies, _) = &*KEPT;
+struct Saved {
+    policies: MatchHash,
+    verdicts: Verdicts,
+    signatures: Signatures,
+    bytes: Vec<u8>,
+    now: Instant,
+}
+
+fn saved() -> &'static Saved {
+    let policies = policies();
     let verdicts = Verdicts::default();
     for n in 0..10_000_u32 {
         let image = Digest::parse(&format!("sha256:{n:064x}")).expect("a digest parses");
@@ -75,39 +91,72 @@ static SAVED: LazyLock<(Verdicts, Signatures, Vec<u8>)> = LazyLock::new(|| {
         };
         let key = Key {
             image: &image,
-            policies: *policies,
+            policies,
             root: None,
         };
         verdicts.keep(key, verdict);
     }
     let signatures = Signatures::new(0);
+    let now = Instant::now();
     let mut bytes = Vec::new();
-    cache::save(
-        &verdicts,
-        &signatures,
-        *policies,
-        Instant::now(),
-        &mut bytes,
-    );
-    (verdicts, signatures, bytes)
-});
-
-#[divan::bench]
-fn save_10k(bencher: Bencher<'_, '_>) {
-    let (_, policies, _) = &*KEPT;
-    let (verdicts, signatures, bytes) = &*SAVED;
-    let mut out = Vec::with_capacity(bytes.len());
-    bencher.bench_local(|| cache::save(verdicts, signatures, *policies, Instant::now(), &mut out));
+    cache::save(&verdicts, &signatures, policies, now, &mut bytes);
+    Box::leak(Box::new(Saved {
+        policies,
+        verdicts,
+        signatures,
+        bytes,
+        now,
+    }))
 }
 
-#[divan::bench]
-fn load_10k(bencher: Bencher<'_, '_>) {
-    let (_, policies, _) = &*KEPT;
-    let (_, _, bytes) = &*SAVED;
+/// The saved verdicts, and a buffer that holds them, as the gate reuses one.
+fn buffered() -> (&'static Saved, Vec<u8>) {
+    let saved = saved();
+    (saved, Vec::with_capacity(saved.bytes.len()))
+}
+
+#[library_benchmark(setup = buffered)]
+#[bench::images10k()]
+fn save_10k((saved, mut out): (&'static Saved, Vec<u8>)) -> Vec<u8> {
+    cache::save(
+        black_box(&saved.verdicts),
+        &saved.signatures,
+        saved.policies,
+        saved.now,
+        &mut out,
+    );
+    black_box(out)
+}
+
+/// The saved verdicts, and an empty cache to load them into, as the gate starts.
+fn empty() -> (&'static Saved, &'static (Verdicts, Signatures)) {
+    (
+        saved(),
+        Box::leak(Box::new((Verdicts::default(), Signatures::new(0)))),
+    )
+}
+
+#[library_benchmark(setup = empty)]
+#[bench::images10k()]
+fn load_10k(
+    (saved, (verdicts, signatures)): (&'static Saved, &'static (Verdicts, Signatures)),
+) -> Result<Loaded, Refused> {
     let current = Current {
-        policies: *policies,
+        policies: saved.policies,
         root: None,
     };
-    let (verdicts, signatures) = (Verdicts::default(), Signatures::new(0));
-    bencher.bench_local(|| cache::load(bytes, current, Instant::now(), &verdicts, &signatures));
+    black_box(cache::load(
+        black_box(&saved.bytes),
+        current,
+        saved.now,
+        verdicts,
+        signatures,
+    ))
 }
+
+library_benchmark_group!(name = verify, benchmarks = [lookup, save_10k, load_10k]);
+
+main!(
+    config = LibraryBenchmarkConfig::default().tool(Dhat::default()),
+    library_benchmark_groups = verify
+);

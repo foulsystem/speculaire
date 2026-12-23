@@ -40,6 +40,8 @@ Notes with file:line citations into upstream code, taken at the versions below. 
 | `spegel-org/website` | main | Spegel's documented setup per distro |
 | `spegel-org/benchmark` | v0.0.7 | the benchmark tool and images D35 runs; `README.md` for the method, but its CLI flags are stale: read the code |
 | `spegel-org/benchmark-results` | main | Spegel's published results and their AKS setup (`tofu/`) |
+| `gungraun/gungraun` | v0.20.2 | `just bench-micro`'s library and runner (D344): `docs/src/benchmarks/library_benchmarks/threads_and_subprocesses.md` (other threads count zero), `docs/src/dhat.md` (setup outside the count) |
+| `foulsystem/foulwaf` | 8098fad | where `just bench-micro-diff` and `gungraun.yml` come from (its D112) |
 
 ## Sibling project and skills
 

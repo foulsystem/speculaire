@@ -42,7 +42,7 @@ zerocopy.workspace = true
 prost-build.workspace = true
 
 [dev-dependencies]
-divan.workspace = true
+gungraun.workspace = true
 metrics-exporter-prometheus.workspace = true
 proptest.workspace = true
 speculaire-pki = { workspace = true, features = ["testing"] }

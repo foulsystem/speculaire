@@ -58,7 +58,7 @@ tracing-opentelemetry.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
-divan.workspace = true
+gungraun.workspace = true
 rcgen.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 rustls.workspace = true

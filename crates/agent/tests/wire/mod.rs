@@ -46,6 +46,10 @@ const POD_ID: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d
 /// The ttrpc stream of each `CreateContainer` call.
 const STREAM: u32 = 1001;
 
+/// How long the setup runs the tasks after the fake containerd was asked its last listing, for its answer to be applied
+/// before the first sample: past it, under Valgrind, the answer landed in the count (D344).
+const SETTLED: Duration = Duration::from_millis(200);
+
 /// The policy over `registry.test/team/app`.
 const POLICY: &str = "apiVersion: policy.sigstore.dev/v1beta1
 kind: ClusterImagePolicy
@@ -334,6 +338,9 @@ impl Wire {
                 while fake.subscribers() < 2 || fake.listings() < 2 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
+                // The fake counts a listing when asked: its answer arrives, and is applied, while this thread runs the
+                // tasks a while longer.
+                tokio::time::sleep(SETTLED).await;
             });
         }
         if let (Path::Annotation, Some(fake)) = (path, &fake) {

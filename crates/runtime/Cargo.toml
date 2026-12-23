@@ -31,7 +31,7 @@ tonic-prost.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-divan.workspace = true
+gungraun.workspace = true
 hyper = { workspace = true, features = ["client", "http2"] }
 hyper-util.workspace = true
 insta.workspace = true

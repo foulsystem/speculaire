@@ -3,7 +3,8 @@
 #
 #   build    the toolchain, lld and cargo-auditable: just musl
 #   dev      plus just and the tools of `just check`, the dependency checks and `just mutants`: just dev <recipe>
-#   profile  glibc, perf, Valgrind and inferno: just profile <target>, just valgrind (D116)
+#   profile  glibc, perf, Valgrind, inferno and gungraun: just profile <target>, just valgrind (D116), just bench-micro
+#            (D344)
 #
 # `just image <stage>` builds them, each base pulled through Docker Hub's mirrors (D122).
 
@@ -88,4 +89,9 @@ ARG INFERNO_VERSION=0.12.8
 ARG RUSTFILT_VERSION=0.2.2
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=tmpfs,target=/usr/local/cargo/registry/index \
     cargo install --locked inferno@"$INFERNO_VERSION" rustfilt@"$RUSTFILT_VERSION"
+# gungraun's runner for `just bench-micro` (D344), at the version of the library in Cargo.lock, which `just image` passes:
+# the runner refuses a library of another version. Last, as `NIGHTLY` in `dev`: a bump reinstalls only the runner.
+ARG GUNGRAUN_VERSION
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=tmpfs,target=/usr/local/cargo/registry/index \
+    cargo install --locked gungraun-runner@"$GUNGRAUN_VERSION"
 WORKDIR /src
