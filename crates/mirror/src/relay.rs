@@ -728,7 +728,7 @@ impl Relaying {
                 return Ok(None);
             };
             let Some(data) = feed.next(&self.name).await? else {
-                return self.finish().await;
+                return self.finish();
             };
             self.received = self.received.saturating_add(data.len() as u64);
             if let Some(size) = self.size
@@ -750,7 +750,7 @@ impl Relaying {
         }
     }
 
-    async fn finish(mut self) -> Result<Option<(Bytes, Self)>, io::Error> {
+    fn finish(mut self) -> Result<Option<(Bytes, Self)>, io::Error> {
         let matched = self.hash.matches();
         let feed = self.feed.take();
         if !matched {
@@ -766,10 +766,16 @@ impl Relaying {
         if let Some(Feed::Peers(download)) = feed {
             download.finish(true);
         }
-        if let Some(writer) = self.writer.take()
-            && let Err(err) = writer.commit(&self.cache, self.hash.expected()).await
-        {
-            warn!(error = %err, digest = %self.hash.expected(), "the blob cache could not keep a blob");
+        // Kept on a task of its own: CRI-O gets the last chunk without waiting for the sync, and hyper, which ends a body
+        // of known length without polling it again, cannot drop the commit with the stream (D337).
+        if let Some(writer) = self.writer.take() {
+            let cache = Arc::clone(&self.cache);
+            let digest = self.hash.expected().clone();
+            tokio::spawn(async move {
+                if let Err(err) = writer.commit(&cache, &digest).await {
+                    warn!(error = %err, digest = %digest, "the blob cache could not keep a blob");
+                }
+            });
         }
         Ok(self.held.take().map(|last| (last, self)))
     }
