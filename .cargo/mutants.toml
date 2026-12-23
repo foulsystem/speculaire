@@ -30,10 +30,6 @@ exclude_re = [
   # `apps/speculaire/tests/load.rs` meets its targets either way, and D33's scale shows them in the nightly run.
   'agents\.rs:\d+:\d+: replace \+ with - in Fleet::connect$',
   'agents\.rs:\d+:\d+: replace Connected::stop with \(\)$',
-  # A pacer owing about a million acts a second: the lookups it spawns take the runner's memory before nextest's 2
-  # minutes, and the runner dies. `a_pacer_acts_its_rate_times_a_second_even_when_a_tick_owes_several` catches each
-  # alone.
-  'agents\.rs:\d+:\d+: replace (/ with [*%]|\* with \+) in pace$',
   # The settling log every 5 s.
   'node\.rs:\d+:\d+: replace >= with < in Agent::settled$',
   # A reflector, or all of them, settled at once, or one dropped instead of stopped, which `kill_on_drop` kills: the
