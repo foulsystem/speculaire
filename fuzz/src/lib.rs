@@ -1268,8 +1268,11 @@ fn recorded_root() -> &'static TrustRoot {
 ///
 /// When verification panics, or verifying again differs.
 pub fn bundle(data: &[u8]) {
-    let key = PublicKey::try_from(include_str!("../../fixtures/sigstore/cosign.pub").to_owned())
-        .expect("the recorded key parses");
+    static KEY: OnceLock<PublicKey> = OnceLock::new();
+    let key = KEY.get_or_init(|| {
+        PublicKey::try_from(include_str!("../../fixtures/sigstore/cosign.pub").to_owned())
+            .expect("the recorded key parses")
+    });
     for (target, key) in [
         (
             "sha256:32ee66583f82cd56da74ff4f6e85c4fd8f552c73dfa3a5d945cc5b201f8abcf0",
@@ -1277,7 +1280,7 @@ pub fn bundle(data: &[u8]) {
         ),
         (
             "sha256:e5376e3fef52cf9bad8caca4a04978fd76dc9a564083d6a463d168321e6f7a98",
-            Some(&key),
+            Some(key),
         ),
     ] {
         let target =
