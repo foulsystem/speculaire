@@ -304,9 +304,12 @@ impl Drop for Page<'_> {
         ];
         let _ = cluster.kubectl(&pods);
         self.forget_image();
-        for node in cluster.nodes().unwrap() {
-            cluster.scrape(&node.name).unwrap();
-        }
+        let nodes = cluster.nodes();
+        let scraped: Vec<_> = nodes
+            .iter()
+            .flatten()
+            .map(|node| cluster.scrape(&node.name))
+            .collect();
         let uninstall = |hooks: &[&str]| {
             Command::new("helm")
                 .args([
@@ -334,6 +337,10 @@ impl Drop for Page<'_> {
         } else {
             assert!(status.success(), "helm uninstall: {status}");
         }
-        cluster.install_release(&self.chart, &self.values).unwrap();
+        let installed = cluster.install_release(&self.chart, &self.values);
+        e2e::cleanup(
+            "the release",
+            [nodes.map(drop), installed].into_iter().chain(scraped),
+        );
     }
 }

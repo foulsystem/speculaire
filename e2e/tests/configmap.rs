@@ -110,10 +110,21 @@ impl Drop for Switched<'_> {
             "--timeout",
             "5m",
         ];
-        cluster.helm(&rollback).unwrap();
-        for node in cluster.nodes().unwrap() {
-            cluster.exec(&node.name, &["rm", "-rf", CACHE_DIR]).unwrap();
-        }
+        let rolled = cluster.helm(&rollback).map(drop);
+        let nodes = cluster.nodes();
+        let removed: Vec<_> = nodes
+            .iter()
+            .flatten()
+            .map(|node| {
+                cluster
+                    .exec(&node.name, &["rm", "-rf", CACHE_DIR])
+                    .map(drop)
+            })
+            .collect();
+        e2e::cleanup(
+            RELEASE,
+            [rolled, nodes.map(drop)].into_iter().chain(removed),
+        );
     }
 }
 

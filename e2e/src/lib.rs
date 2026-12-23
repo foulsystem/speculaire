@@ -326,6 +326,27 @@ pub fn poll<T>(
     }
 }
 
+/// Ends a guard's `drop` with the results of its `steps`, all run: a failed step fails the test or, while the thread
+/// already panics, goes to stderr, as a second panic would abort the process and skip every other guard's cleanup.
+/// `what` names what the guard puts back, such as its node.
+///
+/// # Panics
+///
+/// When a step failed and the thread does not panic yet.
+pub fn cleanup(what: &str, steps: impl IntoIterator<Item = Result<(), Failure>>) {
+    let failed: Vec<String> = steps
+        .into_iter()
+        .filter_map(Result::err)
+        .map(|e| e.to_string())
+        .collect();
+    if failed.is_empty() {
+        return;
+    }
+    let failed = failed.join("; ");
+    assert!(std::thread::panicking(), "{what}: {failed}");
+    eprintln!("{what}: {failed}");
+}
+
 /// What a command run in a node left: its exit status and both streams.
 #[derive(Debug)]
 pub struct Output {

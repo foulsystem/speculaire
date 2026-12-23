@@ -19,7 +19,7 @@ use e2e::logs::{Entry, Level, tail};
 use e2e::node::{ConfigEdit, DropIn, POLICY, STATE};
 use e2e::prewarm::SEEDS;
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, SIGNED, UNSIGNED, runnable_policy};
-use e2e::{Cluster, IpFamily, Runtime, until};
+use e2e::{Cluster, Failure, IpFamily, Runtime, until};
 use speculaire_oci::chain::of_config;
 use speculaire_oci::index::Index;
 use speculaire_oci::manifest::{Children, children};
@@ -257,10 +257,10 @@ struct Held<'a>(&'a Worker, Option<ConfigEdit>);
 
 impl Drop for Held<'_> {
     fn drop(&mut self) {
-        let worker = self.0;
+        let (cluster, node) = (&self.0.cluster, &self.0.node);
         drop(self.1.take());
-        worker.sh(&format!("rm -rf {}", parent(HELD)));
-        worker.cluster.reset_agent(&worker.node).unwrap();
+        let removed = cluster.exec(node, &["rm", "-rf", parent(HELD)]).map(drop);
+        e2e::cleanup(node, [removed, cluster.reset_agent(node)]);
     }
 }
 
@@ -454,7 +454,7 @@ impl Drop for Unsigned<'_> {
             &worker.node,
             &["sh", "-c", &format!("rm -f {POLICY}; crictl rmi {image}")],
         );
-        worker.cluster.reset_agent(&worker.node).unwrap();
+        e2e::cleanup(&worker.node, [worker.cluster.reset_agent(&worker.node)]);
     }
 }
 
@@ -559,7 +559,7 @@ impl<'a> Audit<'a> {
 impl Drop for Audit<'_> {
     fn drop(&mut self) {
         drop(self.1.take());
-        self.0.cluster.reset_agent(&self.0.node).unwrap();
+        e2e::cleanup(&self.0.node, [self.0.cluster.reset_agent(&self.0.node)]);
     }
 }
 
@@ -661,7 +661,7 @@ impl<'a> Enforced<'a> {
             config: Some(config),
         };
         worker.cluster.policy(&worker.node, policy).unwrap();
-        enforced.restart_agent();
+        enforced.restart_agent().unwrap();
         let require = match worker.cluster.runtime() {
             Runtime::Containerd => format!(
                 "cp {CONTAINERD} {CONTAINERD}.e2e && printf '\\n[plugins.\"io.containerd.nri.v1.nri\".default_validator]\\n  \
@@ -675,7 +675,7 @@ impl<'a> Enforced<'a> {
             ),
         };
         worker.sh(&require);
-        enforced.restart_runtime();
+        enforced.restart_runtime().unwrap();
         enforced
     }
 
@@ -683,23 +683,23 @@ impl<'a> Enforced<'a> {
     fn set(&self, edit: &str) {
         let config = self.config.as_ref().expect("held until dropped");
         config.sed(&[edit]).unwrap();
-        self.restart_agent();
+        self.restart_agent().unwrap();
     }
 
     /// Restarts the agent, keeping its logs, and waits until it is registered again.
-    fn restart_agent(&self) {
+    fn restart_agent(&self) -> Result<(), Failure> {
         let (cluster, node) = (&self.worker.cluster, &self.worker.node);
-        cluster.restart_agent(node).unwrap();
-        cluster.wait_ready(node).unwrap();
+        cluster.restart_agent(node)?;
+        cluster.wait_ready(node)
     }
 
     /// Restarts the runtime, and waits until it answers and the agent is registered again.
-    fn restart_runtime(&self) {
+    fn restart_runtime(&self) -> Result<(), Failure> {
         let (cluster, node) = (&self.worker.cluster, &self.worker.node);
-        self.worker
-            .sh(&format!("systemctl restart {}", cluster.runtime().unit()));
-        cluster.wait_runtime(node).unwrap();
-        cluster.wait_ready(node).unwrap();
+        let restart = format!("systemctl restart {}", cluster.runtime().unit());
+        cluster.exec(node, &["sh", "-c", &restart])?;
+        cluster.wait_runtime(node)?;
+        cluster.wait_ready(node)
     }
 }
 
@@ -724,17 +724,18 @@ impl Drop for Enforced<'_> {
             .cluster
             .exec_output(&worker.node, &["sh", "-c", &unrequire]);
         let _ = worker.cluster.start_agent(&worker.node);
-        self.restart_runtime();
+        let runtime = self.restart_runtime();
         drop(self.config.take());
         let _ = worker
             .cluster
             .exec_output(&worker.node, &["rm", "-f", POLICY]);
-        self.restart_agent();
+        let agent = self.restart_agent();
         for image in &self.images {
             if !remove(worker, image) {
                 eprintln!("{image} stays on {}", worker.node);
             }
         }
+        e2e::cleanup(&worker.node, [runtime, agent]);
     }
 }
 
@@ -981,7 +982,7 @@ fn restart_in_pod<'a>(enforced: &Enforced<'a>) -> Option<DropIn<'a>> {
             .unwrap()
     });
     worker.sh("chmod 0755 /run/speculaire");
-    enforced.restart_agent();
+    enforced.restart_agent().unwrap();
     assert_eq!(
         worker.sh("stat -c %a /run/speculaire").trim(),
         "700",

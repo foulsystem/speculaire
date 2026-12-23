@@ -70,7 +70,7 @@ impl Drop for Changed<'_> {
     fn drop(&mut self) {
         drop(self.config.take());
         if self.nodes.cluster.reset_agent(&self.node).is_ok() {
-            self.nodes.cluster.wait_connected(&self.node).unwrap();
+            e2e::cleanup(&self.node, [self.nodes.cluster.wait_connected(&self.node)]);
         }
     }
 }

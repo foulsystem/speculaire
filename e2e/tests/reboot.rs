@@ -205,10 +205,7 @@ impl<'a> Required<'a> {
 
 impl Drop for Required<'_> {
     fn drop(&mut self) {
-        if let Err(e) = self.restore() {
-            assert!(std::thread::panicking(), "{}: {e}", self.node);
-            eprintln!("{}: {e}", self.node);
-        }
+        e2e::cleanup(self.node, [self.restore()]);
     }
 }
 

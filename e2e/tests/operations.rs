@@ -216,12 +216,14 @@ impl Drop for Restore<'_> {
         );
         let _ = node.cluster.scrape(&node.name);
         let _ = node.cluster.exec_output(&node.name, &["sh", "-c", &script]);
-        node.cluster.wait_runtime(&node.name).unwrap();
-        node.sh(&format!(
+        let runtime = node.cluster.wait_runtime(&node.name);
+        let enable = format!(
             "speculaire configure >/dev/null && systemctl reset-failed speculaire; \
              systemctl enable --now speculaire && rm -rf {KEPT}"
-        ));
-        node.cluster.wait_ready(&node.name).unwrap();
+        );
+        let enabled = node.cluster.exec(&node.name, &["sh", "-c", &enable]);
+        let ready = node.cluster.wait_ready(&node.name);
+        e2e::cleanup(&node.name, [runtime, enabled.map(drop), ready]);
         node.scheduler(false, "");
     }
 }
