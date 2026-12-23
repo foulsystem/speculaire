@@ -823,12 +823,13 @@ pub fn nri_mux(data: &[u8]) {
 /// flags, then a protobuf `Request` whose payload is that of the method it names (D166).
 ///
 /// Reading never panics or waits, and refuses a length over the maximum before reading its body. Each request read
-/// encodes back to what decodes to it again; each `CreateContainerRequest` is checked as [`nri_create`] checks one.
+/// encodes back to what decodes to it again; each `CreateContainerRequest` is checked as [`nri_create`] checks one, and
+/// each `ConfigureRequest`'s runtime version infers an NRI version or an error.
 ///
 /// # Panics
 ///
 /// When reading panics or waits, refuses a length within the maximum, a request read does not round-trip, or
-/// [`nri_create`] panics.
+/// [`nri_create`] or the inference panics.
 pub fn nri_request(data: &[u8]) {
     use prost::Message;
     use speculaire_nri::ttrpc::{Call, MAX_MESSAGE, Reader, RequestError};
@@ -841,7 +842,13 @@ pub fn nri_request(data: &[u8]) {
     loop {
         match ready(requests.next()) {
             Ok(request) => match request.call {
-                Call::Configure(request) => round_trips(&request),
+                Call::Configure(request) => {
+                    round_trips(&request);
+                    let _ = speculaire_nri::version::infer(
+                        &request.runtime_name,
+                        &request.runtime_version,
+                    );
+                }
                 Call::Synchronize(request) => round_trips(&request),
                 Call::CreateContainer(payload) => nri_create(payload),
                 Call::Shutdown | Call::Other { .. } => {}
