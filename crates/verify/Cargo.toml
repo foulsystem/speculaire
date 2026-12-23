@@ -32,7 +32,7 @@ x509-parser.workspace = true
 zerocopy = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-divan.workspace = true
+gungraun.workspace = true
 fastrand.workspace = true
 metrics-exporter-prometheus.workspace = true
 speculaire-artifacts = { workspace = true, features = ["testing"] }

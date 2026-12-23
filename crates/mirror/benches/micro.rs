@@ -1,22 +1,36 @@
 //! Blob hashing as content arrives (D7, D104): `just bench-micro`.
+//!
+//! What a benchmark borrows is built in its setup, outside the count, and leaked, so that no drop is counted either.
+#![expect(missing_docs, reason = "gungraun's macros generate undocumented items")]
 
-use divan::Bencher;
-use divan::counter::BytesCount;
+use std::hint::black_box;
+
+use gungraun::Dhat;
+use gungraun::prelude::*;
 use speculaire_mirror::bench::{arrive, digest};
+use speculaire_oci::reference::Digest;
 
 /// A 16 MiB blob, arriving in HTTP/2's default 16 KiB frames.
 const BLOB: usize = 16 << 20;
 const PIECE: usize = 16 << 10;
 
-fn main() {
-    divan::main();
-}
-
-#[divan::bench(args = ["sha256", "sha512"])]
-fn hash(bencher: Bencher<'_, '_>, algorithm: &str) {
+/// The blob and its digest under `algorithm`. Hashing it here also runs aws-lc's one-time setup outside the count.
+fn blob(algorithm: &str) -> &'static (Digest, Vec<u8>) {
     let content = vec![0x5a; BLOB];
     let expected = digest(algorithm, &content).expect("the mirror hashes sha256 and sha512");
-    bencher
-        .counter(BytesCount::new(BLOB))
-        .bench_local(|| arrive(&expected, &content, PIECE));
+    Box::leak(Box::new((expected, content)))
 }
+
+#[library_benchmark(setup = blob)]
+#[bench::sha256("sha256")]
+#[bench::sha512("sha512")]
+fn hash((expected, content): &'static (Digest, Vec<u8>)) -> bool {
+    black_box(arrive(black_box(expected), black_box(content), PIECE))
+}
+
+library_benchmark_group!(name = mirror, benchmarks = hash);
+
+main!(
+    config = LibraryBenchmarkConfig::default().tool(Dhat::default()),
+    library_benchmark_groups = mirror
+);

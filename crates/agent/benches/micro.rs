@@ -1,11 +1,16 @@
 //! The gate on a cached verdict, on each identity path (D107, D172): its decision alone, and the whole `CreateContainer`
-//! from the request's bytes on NRI's socket to the answer's.
+//! from the request's bytes on NRI's socket to the answer's: `just bench-micro`.
+//!
+//! What a benchmark borrows is built in its setup, outside the count, and leaked, so that no drop is counted either.
+//! Runtimes are `current_thread`: work on another thread counts zero (D344).
+#![expect(missing_docs, reason = "gungraun's macros generate undocumented items")]
 
 use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Duration;
 
-use divan::Bencher;
+use gungraun::Dhat;
+use gungraun::prelude::*;
 use speculaire_agent::gate::decision::{Decider, Decision, Settings};
 use speculaire_fake_runtime::Fake;
 use speculaire_nri::api::{self, Container, CreateContainerRequest, PodSandbox};
@@ -19,13 +24,6 @@ use wire::{CONTAINER_ID, NAME, Path, Wire, containerd, gate_settings, image, lis
 
 #[path = "../tests/wire/mod.rs"]
 mod wire;
-
-#[global_allocator]
-static ALLOC: divan::AllocProfiler = divan::AllocProfiler::system();
-
-fn main() {
-    divan::main();
-}
 
 /// A node on a fake containerd 2.3 whose store and list hold `NAME`, an index over one manifest of 16 layers, the
 /// container's snapshot on them, and an `Allow` kept for the index under `POLICY`.
@@ -68,7 +66,10 @@ impl Node {
                 ..Container::default()
             }),
         };
-        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
         let following = Arc::clone(&decider);
         runtime.spawn(async move { following.identity().follow().await });
         let node = Self {
@@ -79,9 +80,10 @@ impl Node {
             settings,
             request,
         };
-        // The store is read, and the chain ID kept, before the first sample.
+        // The store is read, and the chain ID kept, before the count.
         while node.decide() != allowed() {
-            std::thread::sleep(Duration::from_millis(5));
+            node.runtime
+                .block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
         }
         node
     }
@@ -103,32 +105,61 @@ fn allowed() -> Decision {
     })
 }
 
-/// The decision on containerd 2.4's path, the identity in the request (D169). Its p99 is under 5 ms: so is the
-/// slowest of the samples.
-#[divan::bench(sample_count = 2000, sample_size = 1)]
-fn decide_nri(bencher: Bencher<'_, '_>) {
+/// A node on containerd 2.4.
+fn nri() -> &'static Node {
     let node = Node::start("v2.4.3");
     assert_eq!(node.decider.identity().path(), "nri");
-    bencher.bench_local(|| assert_eq!(node.decide(), allowed()));
+    Box::leak(Box::new(node))
 }
 
-/// The decision on containerd 2.3's path: the image store lookup, the chain ID kept, one snapshot `Stat` (D170).
-#[divan::bench(sample_count = 2000, sample_size = 1)]
-fn decide_annotation(bencher: Bencher<'_, '_>) {
+// The decision on containerd 2.4's path, the identity in the request (D169).
+#[library_benchmark(setup = nri)]
+#[bench::containerd24()]
+fn decide_nri(node: &'static Node) -> Decision {
+    black_box(node.decide())
+}
+
+/// A node on containerd 2.3.
+fn annotation() -> &'static Node {
     let node = Node::start("v2.3.8");
     assert_eq!(node.decider.identity().path(), "annotation");
-    bencher.bench_local(|| assert_eq!(node.decide(), allowed()));
+    Box::leak(Box::new(node))
 }
 
-/// The whole `CreateContainer` on each path, with the `gate` audit event written or not (D37): the request decoded, the
-/// decision, its metrics and the answer encoded and written. The verdict is kept, and `enforce` allows.
-#[divan::bench(
-    sample_count = 2000,
-    sample_size = 1,
-    consts = [false, true],
-    args = [Path::Nri, Path::Annotation, Path::ImageId],
-)]
-fn request<const AUDIT: bool>(bencher: Bencher<'_, '_>, path: Path) {
-    let mut wire = Wire::start(path, AUDIT);
-    bencher.bench_local(|| assert_eq!(wire.create(), Answer::Allow));
+// The decision on containerd 2.3's path: the image store lookup, the chain ID kept, one snapshot `Stat` (D170). The
+// fake containerd answers on its own thread: its side counts zero.
+#[library_benchmark(setup = annotation)]
+#[bench::containerd23()]
+fn decide_annotation(node: &'static Node) -> Decision {
+    black_box(node.decide())
 }
+
+/// The gate on `path`, writing each `gate` audit event to nowhere when `audit` is set.
+fn wire(path: Path, audit: bool) -> Wire {
+    Wire::start(path, audit)
+}
+
+// The whole `CreateContainer` on each path, with the `gate` audit event written or not (D37): the request decoded, the
+// decision, its metrics and the answer encoded and written. The verdict is kept, and `enforce` allows. The wire is
+// returned, so that its drop is not counted.
+#[library_benchmark(setup = wire)]
+#[bench::nri(Path::Nri, false)]
+#[bench::annotation(Path::Annotation, false)]
+#[bench::image_id(Path::ImageId, false)]
+#[bench::nri_audit(Path::Nri, true)]
+#[bench::annotation_audit(Path::Annotation, true)]
+#[bench::image_id_audit(Path::ImageId, true)]
+fn request(mut wire: Wire) -> Wire {
+    assert_eq!(wire.create(), Answer::Allow);
+    black_box(wire)
+}
+
+library_benchmark_group!(
+    name = agent,
+    benchmarks = [decide_nri, decide_annotation, request]
+);
+
+main!(
+    config = LibraryBenchmarkConfig::default().tool(Dhat::default()),
+    library_benchmark_groups = agent
+);

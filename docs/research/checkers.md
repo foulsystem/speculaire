@@ -49,7 +49,8 @@ Crates already in use (tokio, axum, hyper, http, tonic, prost, serde, toml, clap
 | tempfile | trigger: M2 `configure` | `NamedTempFile::persist` is D55's temporary file then rename; also test directories. |
 | insta | trigger: M2 `configure` | Snapshot tests of rewritten `hosts.toml` and `registries.conf.d` files, where an exact string assert would hide the diff. |
 | arc-swap | used: `speculaire-runtime` holds the registry config in an `ArcSwap` (D91) | One way to hand reloaded state to the request path (D47); `tokio::sync::watch` stays for a task that must wake. |
-| divan | adopt: `just bench-micro` (D104) | Micro-benchmarks of the reflector's index lookup and of blob hashing (D7) and of the seeds' rendezvous hashing (D51). Over criterion: a `#[divan::bench]` attribute and throughput counters with less code, and four crates in the lockfile where criterion brings its plotting and statistics. Not in CI: shared runners' timings vary run to run. |
+| divan | replaced by gungraun (D344) | Timed the micro-benchmarks until D344. Shared runners' timings vary run to run, so it stayed out of CI; no release since 2025-04. |
+| gungraun | adopt: `just bench-micro` (D344) | Instructions (Callgrind) and heap bytes and blocks (DHAT) of each micro-benchmark, which repeat on one runner. Over criterion and divan: counts, not times; DHAT also sees C's allocations (aws-lc's). foulwaf runs it the same way (its D112). |
 | dhat | adopt as Valgrind's DHAT: `just valgrind` (D104, D116) | The reflector's heap under the short load scenario, and the agents' during a peer pull; `deep` keeps the profiles as an artifact. The `dhat` crate would need its own global allocator in the binary. |
 | release-plz, cargo-release | trigger: M5 release | Compare with dedens' release recipes, which D27 ports. |
 | rustix | trigger: the first raw socket call | Peer credentials on the NRI socket, if a decision asks for them. |

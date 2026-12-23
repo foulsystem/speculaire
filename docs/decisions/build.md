@@ -507,7 +507,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** the gate and the policy exist (then D35's third run applies in full), or a run passes 45 minutes.
 
 
-## D107: Hot paths borrow, reuse and keep fixed sizes on the stack; each change shows its saving (amends D13; amended by D189)
+## D107: Hot paths borrow, reuse and keep fixed sizes on the stack; each change shows its saving (amends D13; amended by D189, D344)
 
 - **Decision:** code on a per-request, per-blob, per-frame or per-agent path follows these rules, in this order:
   - **Borrow:** parse into types that borrow the input (`&str`, `&[u8]`) and convert to owned data once, where it must outlive the input. Share a buffer that outlives one owner as `bytes::Bytes`, sliced, never copied.
@@ -516,7 +516,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Fixed layouts:** a binary header of fixed layout (the D105 frame length, NRI's ttrpc header) is read and written through `zerocopy` types (`FromBytes`, `IntoBytes`, `big_endian::U32`), not by hand-shifted bytes. `unsafe_code` stays `deny`: `zerocopy`'s derives are the only way to such layouts.
   - Cold paths (startup, config reload, errors) stay plain: owned `String`s and `Vec`s where they read better.
 - **Because:** the reflector's memory was its connections' buffers (D104, D105: 49 KB per connection under gRPC, 9 KB with our framing), and pulls through speculaire trail Spegel's by up to 0.8 s (D106). Allocations and copies on hot paths cost both, and the allocator's secure mode (D46) makes each allocation dearer.
-- **Proof:** a change made for speed or memory names its measure in the commit body: `just bench-micro`, a DHAT profile from `just valgrind`, `just load`, or `just bench`. A change that only removes an allocation or a copy, keeping the code as clear, needs no measure.
+- **Proof:** a change made for speed or memory names its measure in the commit body: `just bench-micro-diff`'s instructions and allocations (D344), a DHAT profile from `just valgrind`, `just load`, or `just bench`. A change that only removes an allocation or a copy, keeping the code as clear, needs no measure.
 - **Cost:** lifetimes in parsed types, and `zerocopy` (a Google crate with no runtime dependencies) to vet (D71).
 - **Revisit when:** a lifetime spreads through more than one crate's public API, which then takes owned or `Bytes` data instead.
 
@@ -1702,6 +1702,36 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - A shard slower than 120 minutes never tests its tail, and the badge scores only the tested part.
   - `badges` is a branch the ruleset does not guard: anyone who can push may rewrite the badge.
 - **Revisit when:** shards keep under 30 minutes for a month (the whole tree in one night, 8 jobs at a time), most shards stop untested for a week (more shards, or fewer a night), the account's concurrency changes, or a scheduled workflow moves into 03:50–06:20.
+
+## D344: Micro-benchmarks count instructions and allocations under gungraun, base against head (amends D104, D107)
+
+- **Decision:**
+  - **Tool:** gungraun 0.20.2 replaces divan in the `benches/micro.rs` of `crates/{agent,mirror,oci,reflect,runtime,verify}`. Callgrind counts the instructions and DHAT the heap bytes and blocks of the benchmark function alone. What it borrows is built in `setup`, which neither counts, and leaked, so that no drop counts either. Runtimes are `current_thread`: gungraun counts the benchmark's thread, and work on another counts zero.
+  - **Benchmarks (32):** `agent` `decide_nri`, `decide_annotation`, `request` (3 paths, audit off and on); `mirror` `hash` (sha256, sha512); `oci` `digest_parse`, `digest_clone`, `digest_lookup`, `reference_parse` (3), `chain`; `reflect` `seed`, `lookup` (3 zone modes), `fill`, `read`, `write`, `parse`; `runtime` `unchanged`, `changed`, `store_get`, `identity_check`; `verify` `lookup`, `save_10k`, `load_10k`. `lookup` and `fill` run on a hundredth of D33's fleet: 1k agents × 200 blobs from a pool of 2k, still about 100 holders a digest; `lookup` seeds its random draw. divan's `read_all` and `stream` leave: a blob's reads run on tokio's blocking pool and count zero.
+  - **`just bench-micro [args]`** runs them in the `profile` image (D116) under Docker, macOS included, with Docker's seccomp profile off, which refuses the `personality` call by which gungraun turns address randomisation off. Results go to `target/gungraun/results`; the arguments go to gungraun (a filter, `--save-baseline`). The image installs `gungraun-runner` at the library's version in `Cargo.lock`, which `just image` passes as a build argument.
+  - **`just bench-micro-diff [base]`,** from foulwaf's `gungraun-diff` (its D112): the benchmarks of `base` (default `origin/main`) from `git archive`, then the checkout's against them, and a Markdown table of instructions, bytes and blocks, each with its change in percent. A base without gungraun gives the checkout's numbers alone.
+  - **Compared counts are x86_64's.** Callgrind on arm64 loses call stacks now and then, so a count there is for a quick look.
+  - Wall-clock times stay with `just bench` (D35) and `just load` (D33).
+- **Because:**
+  - divan timed: shared runners' times vary run to run, so D104 kept it out of CI and each Measured line was one laptop's median. A count repeats on one runner (Measured). divan has had no release since 2025-04.
+  - divan counted allocations through Rust's global allocator alone. DHAT sees C's too: D167's `chain` "no allocation" is 15 of 120 B, aws-lc's hash context.
+  - The `profile` image is pinned by digest and tracked by Renovate, and its Valgrind (3.24, Debian trixie) is above the 3.20 gungraun is tested with: no second image, unlike foulwaf's.
+- **Measured (2026-12-23):**
+  - **Repeatability,** two runs of one commit on `ubuntu-26.04` (AMD EPYC 9V45, 4 CPUs; run 51427397020, attempts 1 and 2, on the 32 benchmarks): bytes and blocks identical on all; instructions identical on 18, within 0.1 % on 11 (the largest `request` `image_id_audit` 0.061 %, `lookup` `zoneless` 0.054 %), and past it on three: `decide_annotation` 0.82 % (78 321 and 78 960) and `identity_check` 0.16 % (67 286 and 67 394), whose gRPC round trip to the fake containerd's thread varies in the HTTP/2 client and its waits, and `save_10k` 0.12 % (65 429 606 and 65 507 858), as `cache::save` sorts the entries of a std `HashMap`, whose order its random seed changes each run (`crates/verify/src/cache.rs:133-143`). The spike's run 51386007778 had shown three more, fixed before: `request` on containerd moved 30–40 %, as the fake's second image listing, asked before setup ended, was answered inside the count; setup now runs the tasks 200 ms past it. `lookup` drew its holders unseeded (up to 5 %). `stream` (6.7 %) left.
+  - **Threads:** `decide_annotation` on tokio's multi-thread runtime counts 32 118 instructions and 21 blocks, on `current_thread` 78 325 and 38: 59 % of the instructions and 17 allocations ran on workers.
+  - **Time:** the whole run takes about 50 s with a warm build on an Apple M5 (Docker, arm64), 68 s on the runner; a cold build adds about 2 min (CI: 286 s in all).
+  - **Hash path:** under Valgrind on x86_64, aws-lc 0.48 takes its AVX code for SHA-256 and SHA-512, as Valgrind shows an Intel CPU without SHA extensions. The runner's AMD CPU takes SHA-NI for SHA-256 and C for SHA-512, as aws-lc picks AVX on Intel only (`aws-lc-sys-0.48.0/aws-lc/crypto/fipsmodule/sha/internal.h:268,278,298`, `sha256.c:338-360`, `sha512.c:633-651`). On arm64 Valgrind and the M5 take the same SHA-256 instructions.
+  - **Full fleet:** under Callgrind, `fill`'s setup for D33's whole fleet peaks at 6.58 GB and takes 348 s (natively 159 MB and 5 s), past Docker Desktop's 8 GB. `lookup` counts 246 923, 247 311 and 248 027 instructions at 100, 400 and 1 000 agents.
+- **Cost:**
+  - A count is not a time: cache misses, mispredicted branches and I/O waits cost nothing in it.
+  - The allocator is glibc's on the runner's architecture, not the shipped musl and mimalloc (D46).
+  - Work on other threads counts zero: the blocking pool's file I/O, the fake containerd's side of `identity_check` and `decide_annotation`, the relay.
+  - `hash` counts aws-lc's AVX path on x86_64, which production takes on neither SHA: it shows our piece loop and its allocations, not production's hashing.
+  - Three counts move between runs of one commit: `decide_annotation` about 0.8 % and `identity_check` about 0.2 % (the gRPC round trip to the fake containerd's thread), `save_10k` about 0.15 % (the sort of a `HashMap`'s entries). The others stay under 0.1 %.
+  - No count reaches D33's full fleet: its peak heap is `just load`'s and `just valgrind`'s.
+  - On macOS the run goes through Docker, and arm64's counts are not compared.
+- **Revisit when:** Valgrind's arm64 call stacks hold (then arm64 counts compare too); or the relay's chunk path gets a part that runs on one thread, which a benchmark can then count (dropped from this switch, as its I/O runs on other threads); or a count other than `decide_annotation`'s, `identity_check`'s and `save_10k`'s moves past 0.1 % between runs of one commit.
+
 
 ## D347: A failed e2e pull saves the node's state beside the journals, and the e2e agents log the peer fetch at debug (amends D69)
 
