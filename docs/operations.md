@@ -290,3 +290,14 @@ Histograms are native and served only over protobuf, so Prometheus must have nat
 ## Pull requests: `dependency-review` fails with "fetch failed"
 
 For contributors. `dependency-review`, a check the `main` ruleset requires, blocks the network but for the GitHub API, the Scorecard API and deps.dev. For a dependency whose repository the GitHub API does not know, it asks deps.dev, and fails with `fetch failed` when deps.dev does not answer. It says nothing about the dependency: rerun the job (`gh run rerun <run-id> --failed`). RustSec advisories against crates already in `Cargo.lock` come from the daily `advisories` run and its issue, outside the required checks (D339).
+
+
+## Pull requests: reading `gungraun`'s table
+
+For contributors. On a pull request that changes `crates/` or the build, the `gungraun` job runs the micro-benchmarks of the base, then of the head, on one runner, and writes their table to the job's summary: instructions (Callgrind), then bytes and blocks allocated (DHAT), each with its change against the base (D344). It fails nothing.
+
+- A count compares only with one from the same runner and Valgrind: the table's own base, not another run's numbers, nor a laptop's. `just bench-micro-diff` on a Mac runs arm64, whose counts are not compared.
+- How much a row moves on its own depends on its kind (D344): `decide_annotation`, `identity_check` and every `request` (the fake containerd's round trips and the NRI wire) up to about 1 % in instructions, and `decide_annotation`'s bytes and blocks by about 0.2 % and 2 blocks; `save_10k` up to about 0.15 % (it sorts a `HashMap`'s entries, whose order changes each run); every other row under 0.1 %. A change past that is the code's.
+- A count is not a time: cache misses and I/O waits cost nothing, and work on other threads counts zero. `hash` counts aws-lc's AVX path, which the runner does not take natively. Times are `just bench`'s and `just load`'s.
+- `inf` is a change from 0, such as a first allocation; `new` a benchmark the base lacks.
+- Callgrind's and DHAT's files are the job's `gungraun` artifact.

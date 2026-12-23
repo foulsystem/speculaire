@@ -27,7 +27,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - Reflector RSS exceeds 1 GiB.
   - Keeping `reflector.members` in sync by hand becomes painful. Then derive it from control-plane `Node` objects.
 
-## D33: Reconnects are jittered, and reflector scale is load-tested (amends D2; amended by D98, D104, D202, D206, D224, D274, D275)
+## D33: Reconnects are jittered, and reflector scale is load-tested (amends D2; amended by D98, D104, D202, D206, D224, D274, D275, D344)
 
 - **Decision:**
   - After a stream drops, the agent waits a random delay between 0 and 5 s, then retries with exponential backoff and full jitter, from 1 s up to 60 s.
@@ -37,6 +37,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
     - server-side lookup p99 at most 500 µs;
     - every agent resynced within 60 s after the reflector restarts.
   - `just load` runs the test. The nightly `load` workflow (D27) runs it on amd64 and arm64, and a missed target fails the run.
+  - A pull request sees the index's instructions and allocations in `gungraun.yml`'s table (D344); RSS and times stay this test's.
 - **Because:**
   - D2's memory figure is an estimate, and its revisit trigger (RSS above 1 GiB) needs a measurement.
   - Without jitter, 10k agents reconnect in the same second after a reflector restart, and send 10k snapshots at once.
@@ -114,7 +115,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - **Running:** `just load` runs both musl binaries in the build image, with the open-files limit at 1048576 and local ports from 1024 to 65535. Its arguments go to `speculaire-loadgen`. `load.yml` runs it nightly and on dispatch, whose `args` input it passes on, on `ubuntu-26.04` and `ubuntu-26.04-arm`, and puts the report in the job summary.
   - **What an agent costs the reflector:** a `Snapshot` chunk holds at most 25 digests (`SNAPSHOT_CHUNK`, D97), about 1.8 KB of sha256 text. The API's codec, `crates/reflect/src/codec.rs`, sends each message on its own, from a 1 KiB buffer, and receives into 4 KiB, which two such chunks fit. An agent may send 8 KiB on its stream, and HTTP/2's default of 64 KiB on its connection, before the reflector reads them. The index keys a digest by its bytes, inline (`Key`), made outside its lock; a snapshot costs one map access a digest. Until its last chunk, a snapshot is a bitmap of digest numbers in the agent's entry (`Index::stage`), which the last chunk swaps in (`Index::commit`).
   - **Restart:** a stopping reflector empties its index at once (`Index::close`), before its streams end.
-  - **Micro-benchmarks:** gungraun (D344), in `benches/micro.rs` of `crates/reflect` (index lookup in a hundredth of D33's fleet) and of `crates/mirror` (blob hashing, D7). A `bench` feature exposes the private index and hash to them. `just bench-micro` runs them.
+  - **Micro-benchmarks:** gungraun (D344), in `benches/micro.rs` of `crates/reflect` (index lookup in a hundredth of D33's fleet) and of `crates/mirror` (blob hashing, D7). A `bench` feature exposes the private index and hash to them. `just bench-micro` runs them, and `gungraun.yml` on each pull request that changes `crates/`.
   - **Valgrind:** `just valgrind` runs the glibc build of the reflector under 100 agents, in memcheck, where a definite leak fails it, then in DHAT. `deep`'s `valgrind` job runs it on each pull request, informational like `careful` (D76), and keeps DHAT's profiles.
   - **Mutants (D74):** cargo-mutants skips `apps/loadgen/`, flags over `speculaire_load::run`, which the `load` workflow runs, and `crates/reflect/src/bench.rs`, benchmark support. `.cargo/mutants.toml` gives its reason for each load-generator mutant it skips.
 - **Because:**

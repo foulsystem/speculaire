@@ -1,0 +1,81 @@
+# Ported from foulwaf `.github/workflows/gungraun.yml` at 8098fad (D112 there; D344 here).
+name: gungraun
+
+# The micro-benchmarks' instruction counts and heap allocations (D344): `just bench-micro-diff` runs them on the base,
+# then on the head, in one job on one runner, and writes the table of their difference to the job's summary. On a pull
+# request the base is the tip of the base branch that the merge commit is built on; on main, the commit before the
+# push; by hand, main. On a change to what the benchmarks build or measure. Informational: outside `required`, and the
+# job never fails the run. Wall-clock times are `just bench`'s and `just load`'s (D33, D35).
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "crates/**"
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - justfile
+      - build/Containerfile
+      - build/bench-micro-diff.jq
+      - .github/workflows/gungraun.yml
+  pull_request:
+    # As `push`'s.
+    paths:
+      - "crates/**"
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - justfile
+      - build/Containerfile
+      - build/bench-micro-diff.jq
+      - .github/workflows/gungraun.yml
+  workflow_dispatch:
+
+# A new push cancels the running check.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Each job grants only what it needs.
+permissions: {}
+
+jobs:
+  gungraun:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The base is read from the history.
+          fetch-depth: 0
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+        with:
+          # renovate: datasource=crate depName=just
+          just-version: "1.59.0"
+      - shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          {
+            echo "## Instructions and allocations against ${BASE:-origin/main}"
+            echo
+            just bench-micro-diff "${BASE:-origin/main}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # gungraun's results, Callgrind's and DHAT's files included, for a closer look.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gungraun
+          path: target/gungraun/results
+          if-no-files-found: ignore
+          retention-days: 14
