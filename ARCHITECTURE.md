@@ -79,7 +79,7 @@ The verifier works asynchronously, so the gate never waits on the network.
    - a gate cache miss (D172).
 2. **Discover** referrers for the index digest and the platform manifest digest. Try sources in this order (D126):
    1. the artifact store;
-   2. peers, through the reflector;
+   2. peers, through the reflector; an artifact they name but do not give sends the whole root upstream (D336);
    3. upstream, using the *registry config* for endpoints, TLS and credentials: the referrers API, then the `sha256-<hex>` fallback tag, then the cosign legacy `.sig` tag. `.att` tags are ignored (D43).
 
    BuildKit attestation manifests come from the image index itself (D49).

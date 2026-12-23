@@ -79,6 +79,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **CRI-O:** a blob whose manifest gives no size comes from upstream only (D306).
 - **CRI-O:** it watches `registries.conf.d` only if the directory existed when it started, else reads `configure`'s drop-in at its next restart. A pull within 200 ms of `unconfigure` fails over to its next source (D201).
 - **A registry that answers 5xx** to one request of an image's artifact discovery leaves the image `Unverifiable` until it answers again, even when its other artifacts would pass it (D322).
+- **Peers that name an artifact they do not give** send the image's artifact discovery upstream, and while upstream is unreachable leave the image `Unverifiable`, even when its other artifacts would pass it (D336).
 - **Registries learn the agent's version** from its `User-Agent` (D111).
 - **The chart's agent** keeps the node's `/etc/resolv.conf` as it started: a node that replaces the file by a rename, as DHCP clients do, reaches the agent at its next restart (D277).
 - **Prewarm:** a node downloads layers it already runs, and on containerd keeps each twice, as a blob and as a snapshot (D195). Upstream pulls of each image grow with the zones, `prewarm.seeds` per zone (D220).
