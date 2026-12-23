@@ -73,7 +73,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Revisit when:** D33's load test misses a target, or a node legitimately holds more than 100k digests.
 
 
-## D98: The agent's reflector client (amends D2, D33; amended by D102, D103, D105, D132, D275)
+## D98: The agent's reflector client (amends D2, D33; amended by D102, D103, D105, D132, D275, D334)
 
 - **Decision:**
   - **Members:** the agent dials `reflector.url` itself, accepting any node of the cluster (`Credentials::client_any`), and reads the node of the certificate that answered. A `Members` answer whose node is not in its own list is ignored, like a failed call: the agent keeps the last list and retries with D33's backoff. The channel is never dialled again behind the agent's back, so every answer comes from the checked connection.
@@ -520,3 +520,21 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Decision:** `frame::Writer`, on both ends, encodes each frame into one buffer, kept between frames as D117 keeps the reader's: exactly the largest frame's size, freed after one over 1 KiB (`frame::KEEP`). An agent builds its `Snapshot` and `Delta` from its own slices of digests instead of a copy of them.
 - **Because:** D107 has a hot path reuse its buffers. `frame::write` allocated each frame, and the agent copied each chunk of digests into a `Request` before encoding it.
 - **Measured:** `just bench-micro`, `speculaire-reflect`'s `write` (100 answers of 8 peers through one writer), on an Apple M5: 1 allocation and 215 B, against 100 and 21.7 KB; median 9.4 µs, against 10.3 µs.
+
+## D334: A refreshed `Members` list counts only from a node of the last list taken (amends D98)
+
+- **Decision:**
+  - **Refresh:** once the agent took a list, a `Members` answer counts only when the node of the certificate that answered is in that list, besides the list it returns (D98). Any other is ignored like a failed call, and the last list stays.
+  - **First list:** before the agent took one, a list counts from any node it names, as in D98. Nothing is kept across a restart, so each start takes its first list so.
+  - **Cut off:** once the agent's refreshes have found no stream to a member up for 60 s, the last list vouches for nothing, and the first list's rule applies until a stream is up again.
+  - **Static list:** the agent does not read its own `reflector.members`; only a reflector does (D2).
+- **Because:**
+  - D98 trusted a list because a listed reflector gave it, but on refresh "listed" was the answerer's own claim. Whoever steered the load balancer's address and held any node's key could answer a list of itself alone, and the agent dropped its streams to the members for it: every lookup, announcement and push went to that node (D184).
+  - A rolling update keeps the other streams up, or brings a restarted member back within D33's 0 to 5 s, so each refresh meets a member of the last list. An answer from a member just added is refused, and the next attempt, at most 10 s later (D275), may reach another.
+  - The cut-off makes a list replaced whole recoverable, as a reflector rollout that shares no node with the last list must be: the old members' streams fail, and within 60 s and one retry the agent takes the new list. It opens no more than a restart of the agent opens, and an attacker must first cut the agent off from every member for 60 s.
+  - The agent's `reflector.members` would also guard the first list, but a copy a member change left stale would strand the agent until its config changed.
+- **Cost:**
+  - A list replaced whole leaves the agents without a reflector for up to 70 s.
+  - A member removed from the list but still running keeps the agents that stream to it on the old list until it stops.
+  - At its start, or once cut off for 60 s, the agent still trusts D98's first list.
+- **Revisit when:** the agent reads `reflector.members`, which could then vouch for the first list too.
