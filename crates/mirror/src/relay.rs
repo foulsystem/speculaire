@@ -362,6 +362,13 @@ impl Relay {
     /// Learns what is below a manifest served for `name`, and keeps it in the cache.
     async fn hold(&self, name: &str, digest: &Digest, bytes: &[u8], children: &[Descriptor]) {
         self.learn(name, digest, children);
+        // A manifest kept already is only served again, which moves it in the eviction order as a write would. One of
+        // another size, torn by a crash, is written again.
+        if let Ok(Some(blob)) = self.cache.open(digest).await
+            && blob.size() == bytes.len() as u64
+        {
+            return;
+        }
         if let Err(err) = self.keep(digest, bytes).await {
             warn!(error = %err, digest = %digest, "the blob cache could not keep a manifest");
         }
