@@ -784,13 +784,15 @@ e2e-up runtime version kubernetes="": e2e-tools
     docker cp "$envoy_config" "$cluster-lb:/etc/envoy/envoy.yaml"
     docker start "$cluster-lb" >/dev/null
     url="https://$(socket "$(address "$cluster-lb")" 7483)"
-    # The reference config, at log.filter "info" so that a healthy start leaves entries in the journal, with peers on.
+    # The reference config, with peers on, at log.filter "info" so that a healthy start leaves entries in the journal,
+    # and "debug" for the peer fetch and the lookup client, whose failures a failed pull's journal needs (D347).
     agent_config="{{ e2e_dir }}/$cluster.toml"
+    filter='info,speculaire_mirror::fetch=debug,speculaire_reflect::client=debug'
     # The trusted root the upstreams pinned on every node: the agents never reach Sigstore's TUF repository.
-    sed -e 's/^#filter = "warn"$/filter = "info"/' -e "s|^#url = \"\"$|url = \"$url\"|" \
+    sed -e "s/^#filter = \"warn\"$/filter = \"$filter\"/" -e "s|^#url = \"\"$|url = \"$url\"|" \
         -e "s|^#members = \[\]$|members = [$members]|" \
         -e 's|^#trusted_root = ""$|trusted_root = "/etc/speculaire/trusted_root.json"|' packaging/config.toml >"$agent_config"
-    grep -q '^filter = "info"$' "$agent_config"
+    grep -qxF "filter = \"$filter\"" "$agent_config"
     grep -q '^trusted_root = ' "$agent_config"
     grep -q '^url = ' "$agent_config"
     grep -q '^members = ' "$agent_config"
@@ -849,6 +851,7 @@ e2e-test runtime version kubernetes="" *args:
     SPECULAIRE_E2E_CLUSTER="$cluster" SPECULAIRE_E2E_RUNTIME='{{ runtime }}' SPECULAIRE_E2E_RELEASE="$release" \
         SPECULAIRE_E2E_KUBERNETES="$kubernetes" SPECULAIRE_E2E_IP_FAMILY="$family" SPECULAIRE_E2E_SCRAPES="$scrapes" \
         SPECULAIRE_E2E_INSTALL="$install" SPECULAIRE_E2E_CHART="{{ e2e_chart }}" \
+        SPECULAIRE_E2E_JOURNALS="{{ e2e_dir }}/journals/$cluster" \
         cargo test -p e2e --locked ${suites[@]+"${suites[@]}"} -- --ignored --test-threads=1 {{ args }}
     # The suites scrape each agent before they stop it; this scrapes the agents the last suite left running (D182).
     mkdir -p "$scrapes"

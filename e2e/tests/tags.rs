@@ -15,16 +15,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use e2e::balancer::PORT;
 use e2e::node::{ConfigEdit, PEER_PORT, addresses};
 use e2e::reflector::Holder;
-use e2e::upstream::{Digest, Kind, SIGNED, Upstream};
+use e2e::upstream::{Digest, Image, Kind, SIGNED, Upstream};
 use e2e::{Cluster, until};
 
 const PEER: &str = r#"speculaire_tag_lookups_total{result="peer"}"#;
 const MISS: &str = r#"speculaire_tag_lookups_total{result="miss"}"#;
 
-/// The cluster, its three nodes, and the upstream of [`SIGNED`].
+/// The cluster, its three nodes, the upstream of [`SIGNED`] and [`SIGNED`] there.
 struct Nodes {
     cluster: Cluster,
     upstream: Upstream,
+    signed: Image,
     a: String,
     b: String,
     c: String,
@@ -39,9 +40,11 @@ impl Nodes {
             cluster.control_plane(),
         );
         let upstream = cluster.upstream(Kind::Plain);
+        let signed = upstream.image(SIGNED).unwrap();
         Self {
             cluster,
             upstream,
+            signed,
             a,
             b,
             c,
@@ -52,16 +55,13 @@ impl Nodes {
         self.cluster.sh(node, script).unwrap()
     }
 
-    /// `<upstream>/<repository>:<tag>`.
-    fn reference(&self, image: &str) -> String {
-        format!("{}/{image}", self.upstream.address())
-    }
-
-    fn pulled(&self, node: &str, reference: &str) {
-        let pull = self
-            .cluster
-            .exec_output(node, &["crictl", "pull", reference])
-            .unwrap();
+    /// Pulls `image` by its tag on `node`; a failure leaves a capture of the node's state, with the lookups of the tag's
+    /// key and of the image's blobs (D347).
+    fn pulled(&self, node: &str, image: &Image) {
+        let keys: Vec<Digest> = std::iter::once(self.key(&image.reference))
+            .chain(image.blobs.iter().cloned())
+            .collect();
+        let pull = self.cluster.pull(node, &image.reference, &keys).unwrap();
         assert!(pull.success, "{node}: {pull:?}");
     }
 
@@ -140,12 +140,12 @@ impl Nodes {
     }
 
     /// A holds [`SIGNED`], and no other node does.
-    fn only_a_holds_signed(&self) -> String {
-        let reference = self.reference(SIGNED);
-        self.rmi(&reference);
-        self.wait_holders(&reference, &[]);
-        self.pulled(&self.a, &reference);
-        self.wait_holders(&reference, &[&self.a]);
+    fn only_a_holds_signed(&self) -> &str {
+        let reference = &self.signed.reference;
+        self.rmi(reference);
+        self.wait_holders(reference, &[]);
+        self.pulled(&self.a, &self.signed);
+        self.wait_holders(reference, &[&self.a]);
         reference
     }
 }
@@ -185,9 +185,9 @@ fn a_tag_pulled_on_a_resolves_on_b_from_a_while_b_cannot_reach_upstream() {
     let nodes = Nodes::new();
     let reference = nodes.only_a_holds_signed();
     // B serves only what upstream gave it within 5 minutes, and keeps it during an outage (D298): it pulls once first.
-    nodes.pulled(&nodes.b, &reference);
+    nodes.pulled(&nodes.b, &nodes.signed);
     nodes.sh(&nodes.b, &format!("crictl rmi {reference}"));
-    nodes.wait_holders(&reference, &[&nodes.a]);
+    nodes.wait_holders(reference, &[&nodes.a]);
     let (pulls, peer) = (
         nodes.upstream_pulls(&nodes.b, SIGNED),
         nodes.metric(&nodes.b, PEER),
@@ -198,7 +198,7 @@ fn a_tag_pulled_on_a_resolves_on_b_from_a_while_b_cannot_reach_upstream() {
             .reject(&nodes.b, nodes.upstream.address())
             .unwrap();
         let start = Instant::now();
-        nodes.pulled(&nodes.b, &reference);
+        nodes.pulled(&nodes.b, &nodes.signed);
         println!("B pulled {SIGNED} by tag from A in {:?}", start.elapsed());
         // Read before upstream is reachable again: then B's discovery may ask it for the image's artifacts (D121).
         assert_eq!(
@@ -211,7 +211,7 @@ fn a_tag_pulled_on_a_resolves_on_b_from_a_while_b_cannot_reach_upstream() {
         nodes.metric(&nodes.b, PEER) > peer,
         "B resolved no tag from peers"
     );
-    nodes.rmi(&reference);
+    nodes.rmi(reference);
     // Discovery warned that upstream did not answer for the image's artifacts (D121): `unit.rs` reads the journal.
     nodes.cluster.reset_agent(&nodes.b).unwrap();
 }
@@ -231,7 +231,7 @@ fn with_resolve_tags_off_c_resolves_the_tag_a_holds_upstream() {
         // The reload is read at once, but no readiness tells when: the first pull may still ask peers.
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            nodes.pulled(&nodes.c, &reference);
+            nodes.pulled(&nodes.c, &nodes.signed);
             if nodes.upstream_pulls(&nodes.c, SIGNED) > pulls {
                 break;
             }
@@ -246,7 +246,7 @@ fn with_resolve_tags_off_c_resolves_the_tag_a_holds_upstream() {
             "C resolved more than one pull from peers"
         );
     }
-    nodes.rmi(&reference);
+    nodes.rmi(reference);
 }
 
 #[test]
@@ -260,7 +260,7 @@ fn a_tag_no_node_holds_resolves_upstream() {
     let repository = format!("tags/{nanos}");
     let image = nodes.upstream.push(&repository, 1 << 10).unwrap();
     let miss = nodes.metric(&nodes.b, MISS);
-    nodes.pulled(&nodes.b, &image.reference);
+    nodes.pulled(&nodes.b, &image);
     assert!(
         nodes.upstream_pulls(&nodes.b, &format!("{repository}:1")) > 0,
         "B did not resolve the tag upstream"

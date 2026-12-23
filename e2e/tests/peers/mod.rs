@@ -51,9 +51,10 @@ impl Nodes {
             .unwrap()
     }
 
+    /// Pulls `image` on `node`; a failure leaves a capture of the node's state (D347).
     pub(crate) fn pull(&self, node: &str, image: &Image) -> Output {
         self.cluster
-            .exec_output(node, &["crictl", "pull", &image.reference])
+            .pull(node, &image.reference, &image.blobs)
             .unwrap()
     }
 

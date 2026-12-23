@@ -108,6 +108,20 @@ impl Upstream {
             .parse()
     }
 
+    /// The image `reference`, `<repository>:<tag>` of one platform's manifest such as [`SIGNED`], with its blobs.
+    ///
+    /// # Errors
+    ///
+    /// When `regctl` fails or prints no image manifest.
+    pub fn image(&self, reference: &str) -> Result<Image, Failure> {
+        let reference = format!("{}/{reference}", self.name);
+        let manifest = self.regctl(&format!(
+            "regctl manifest get --format raw-body {reference}"
+        ))?;
+        let blobs = blobs(&manifest).ok_or_else(|| fail("regctl manifest get", &manifest))?;
+        Ok(Image { reference, blobs })
+    }
+
     /// Pushes a new image, `<repository>:1`, of one layer of `size` random bytes: no node holds any of its blobs.
     ///
     /// # Errors

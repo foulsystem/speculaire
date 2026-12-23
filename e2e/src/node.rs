@@ -1015,7 +1015,7 @@ impl Drop for ConfigEdit {
 }
 
 /// What an agent's `/metrics` answered, in the Prometheus text format.
-pub struct Metrics(String);
+pub struct Metrics(pub(crate) String);
 
 impl Metrics {
     /// The value of `series`, written as the agent writes it, such as

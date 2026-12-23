@@ -162,12 +162,12 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Revisit when:** —
 
 
-## D69: The unit is `Type=notify`, with a 30 s watchdog, and restarts on failure (amends D39, D53; amended by D204, D211)
+## D69: The unit is `Type=notify`, with a 30 s watchdog, and restarts on failure (amends D39, D53; amended by D204, D211, D347)
 
 - **Decision:**
   - `packaging/speculaire.service` runs `/usr/bin/speculaire agent` with `Type=notify`, `ExecReload=/bin/kill -HUP $MAINPID` (D30), `Restart=on-failure`, `WatchdogSec=30s` and `TimeoutStopSec=20s` (D39), `RuntimeDirectoryMode=0700` and `RuntimeDirectoryPreserve=yes` (D31), and D53's settings. It starts after `network-online.target`, `containerd.service` and `crio.service`, whichever exist.
   - The agent sends `READY=1` once the mirror listens (D45), `STOPPING=1` first on SIGTERM (D39, step 1), and `WATCHDOG=1` every half of `WATCHDOG_USEC` from a task of its tokio runtime. Outside systemd, without `NOTIFY_SOCKET`, it sends nothing, and a kubelet probe on `/livez` stands in for the watchdog (D204).
-  - e2e (D27) installs the unit, the binary and `packaging/config.toml` at the packages' paths on every node of every leg (D63), with `log.filter = "info"` so the journal holds entries to check, and runs the suites against the running unit.
+  - e2e (D27) installs the unit, the binary and `packaging/config.toml` at the packages' paths on every node of every leg (D63), with `log.filter = "info"` so the journal holds entries to check, and `debug` for the peer fetch and the lookup client (D347), and runs the suites against the running unit.
 - **Because:**
   - `Type=notify` makes `systemctl start` wait for the listener, so a unit that cannot bind fails its start instead of running half-started. It does not wait for a reflector's API, which waits for the kubelet certificate (D16): `/readyz` reports that one.
   - A runtime whose worker threads all block stops scheduling the ping task; systemd then kills it with SIGABRT and `Restart=on-failure` starts it again. 30 s is well past any pause the agent should have, and short against the 15 min of a pod that waits on a blocked gate.

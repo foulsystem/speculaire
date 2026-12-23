@@ -7,6 +7,7 @@
 //! The peer harness (D94): `just e2e-up` also starts the cluster's [`upstream`] registry and its reflectors'
 //! [`balancer`], pulling Docker Hub's images through its mirrors ([`hub`]); [`node`] stops, slows and corrupts a node
 //! for the peer suites, [`reflector`] calls a reflector, and [`prewarm`] writes the reflectors' `prewarm.images`.
+//! [`Cluster::pull`] pulls for the suites, and a failed pull leaves a [`capture`] of the node's state (D347).
 
 use std::fmt;
 use std::path::PathBuf;
@@ -15,6 +16,7 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 pub mod balancer;
+pub mod capture;
 pub mod catalog;
 pub mod daemonset;
 pub mod hub;
@@ -101,6 +103,8 @@ pub struct Cluster {
     kubernetes: String,
     /// The directory of the leg's scrapes, which [`Cluster::scrape`] adds to (D182).
     scrapes: Option<PathBuf>,
+    /// The directory of the cluster's journals, which [`Cluster::capture`] adds to (D347).
+    journals: Option<PathBuf>,
 }
 
 impl Cluster {
@@ -144,6 +148,7 @@ impl Cluster {
             kubernetes: var("SPECULAIRE_E2E_KUBERNETES"),
             // Unset for the upstreams' binary, which runs before the agents.
             scrapes: std::env::var_os("SPECULAIRE_E2E_SCRAPES").map(PathBuf::from),
+            journals: std::env::var_os("SPECULAIRE_E2E_JOURNALS").map(PathBuf::from),
         }
     }
 

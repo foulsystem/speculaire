@@ -100,8 +100,8 @@ jobs:
           KUBERNETES: ${{ matrix.leg.kubernetes }}
           SPECULAIRE_E2E_IP_FAMILY: dual
         run: just e2e "$RUNTIME" "$VERSION" "$KUBERNETES"
-      # The journals, or the pods' logs, `just e2e` saved before deleting a cluster whose suites failed, and the scrapes
-      # of the catalog check.
+      # The journals, or the pods' logs, `just e2e` saved before deleting a cluster whose suites failed, with the captures
+      # of failed pulls in their `captures` (D347), and the scrapes of the catalog check.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
