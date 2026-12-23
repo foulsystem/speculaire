@@ -197,10 +197,55 @@ mutants *args:
     cd "$tree"
     CARGO_TARGET_DIR="$build" cargo mutants --in-place --timeout 240 --output "$out" "$@"
 
-# Mutation testing of the code changed since the branch left `base` (`--in-diff`): minutes, where `just mutants`
-# takes longer. `args` as for `just mutants`: just mutants-diff origin/main --iterate
-# Two passes, with the result of one over the workspace's tests (D293): each mutant against its own package's tests,
-# then those it missed or timed out on against every package's (`--iterate`). Exit 2 is missed mutants, 3 timeouts.
+# Ported from foulwaf `justfile` at v0.2.0 (D96 there; D293, D342 here).
+# Mutation testing in two passes, with the result of one over the workspace's tests (D293, D342), of the mutants
+# cargo-mutants' arguments choose (`--in-diff`, `--shard`, `-f`): each against its own package's tests, then those it
+# missed or timed out on against every package's. The second pass skips the baseline, which the first ran or skipped
+# on the same tree. The counts of both passes go to target/mutants/outcomes.json. Exit 2 is missed mutants, 3
+# timeouts; with `--list`, only lists.
+[positional-arguments]
+mutants-twice *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for arg; do
+        if [[ "$arg" == --list ]]; then exec {{ just_executable() }} mutants "$@"; fi
+    done
+    out=target/mutants
+    first="$out/mutants.out"
+    # A filter without mutants leaves no `mutants.out`, and a first pass no `mutants.out.old`: none may be left from an
+    # earlier run.
+    rm -rf "$first" "$first.old" "$out/outcomes.json"
+    status=0
+    {{ just_executable() }} mutants --test-workspace=false "$@" || status=$?
+    case $status in
+    0)
+        if [[ -d "$first" ]]; then
+            jq '{total_mutants, caught, missed, timeout, unviable}' "$first/outcomes.json" > "$out/outcomes.json"
+        fi
+        exit 0
+        ;;
+    2 | 3) ;;
+    *) exit "$status" ;;
+    esac
+    # `--iterate` drops the previously caught mutants before `--shard` splits the rest, so the second pass marks every
+    # mutant of the tree but the first pass's missed and timed-out ones as caught, and is given no filter. Names compare
+    # without colours, which `CARGO_TERM_COLOR` would otherwise add.
+    {{ just_executable() }} mutants --list --colors=never \
+        | { grep -vxF -f <(cat "$first/missed.txt" "$first/timeout.txt") || [[ $? -eq 1 ]]; } \
+        > "$first/previously_caught.txt"
+    status=0
+    {{ just_executable() }} mutants --iterate --baseline=skip || status=$?
+    case $status in
+    0 | 2 | 3) ;;
+    *) exit "$status" ;;
+    esac
+    jq -s '.[0] as $a | .[1] as $b | {total_mutants: $a.total_mutants, caught: ($a.caught + $b.caught),
+        missed: $b.missed, timeout: $b.timeout, unviable: ($a.unviable + $b.unviable)}' \
+        "$out/mutants.out.old/outcomes.json" "$first/outcomes.json" > "$out/outcomes.json"
+    exit "$status"
+
+# Mutation testing of the code changed since the branch left `base` (`--in-diff`), in `mutants-twice`'s two passes:
+# minutes, where `just mutants` takes longer. `args` as for `just mutants`.
 [positional-arguments]
 mutants-diff base="origin/main" *args:
     #!/usr/bin/env bash
@@ -208,14 +253,7 @@ mutants-diff base="origin/main" *args:
     shift
     mkdir -p target/mutants
     git diff "{{ base }}...HEAD" > target/mutants/branch.diff
-    diff="$(pwd)/target/mutants/branch.diff"
-    status=0
-    {{ just_executable() }} mutants --in-diff "$diff" --test-workspace=false "$@" || status=$?
-    case $status in
-    0) ;;
-    2 | 3) {{ just_executable() }} mutants --in-diff "$diff" --iterate "$@" ;;
-    *) exit "$status" ;;
-    esac
+    {{ just_executable() }} mutants-twice --in-diff "$(pwd)/target/mutants/branch.diff" "$@"
 
 # The exclusions of .cargo/mutants.toml that match no mutant or file (D74), each listed, failing if any. Mutants are
 # listed without the configuration, with no build, and without colours, which CI's `CARGO_TERM_COLOR=always` would
