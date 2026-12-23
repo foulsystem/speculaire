@@ -528,7 +528,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Revisit when:** a runtime the agent supports keeps a blob without checking its digest.
 
 
-## D267: On containerd, a peer's wrong blob fails each pull of it until the garbage collector aborts its ingest (amends D244)
+## D267: On containerd, a peer's wrong blob fails each pull of it until the garbage collector aborts its ingest (amends D244; amended by D346)
 
 - **Decision:**
   - **Accepted:** the agent does nothing about the ingest a wrong blob leaves in containerd. Each pull of the blob on the node fails with the same wrong digest until containerd's next garbage collection aborts the ingest, about a second after the failed pull; kubelet's first back-off, 10 s, outlasts it, so a pod sees one failed pull, as D244 said.
@@ -660,3 +660,19 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - The kind `bench` workflow, 4 rounds, on 2026-12-23, run 51279912564 from `6cd3b74`, with the sync before the last chunk, against run 51279917607 of main at `f5f168a`, dispatched 2 s apart: speculaire's p50 over the 16 cells, geo-mean ratio 0.96 to main (create 0.96, update 0.95); update p50 −0.01 s median (−0.24 to +0.19 s). The baseline, no mirror and so no code of either, came out at 0.85: within the runs' noise. That bench runs containerd only, where nothing writes the blob cache (D244): it shows that path unchanged, and nothing of the sync's cost.
   - That cost, timed as `sync -d` of a file just written, five times each, in Docker Desktop's Linux VM on an Apple SSD: 2–5 ms for 3 MB, 11–26 ms for 25 MB, 43–61 ms for 100 MB, about 0.5 ms per MB. No bench pulls through the CRI-O relay.
 - **Revisit when:** pulls of one blob at once are seen fetching it twice, or commits queue behind a disk slower than the pulls.
+
+
+## D346: On containerd, a peer's wrong blob fails pulls until containerd's next periodic collection, which the fetch e2e test runs itself (amends D267)
+
+- **Decision:**
+  - **Cost corrected:** the ingest a peer's wrong blob leaves goes at containerd's next periodic garbage collection, not about a second after the failed pull: every 49 times containerd's mean collection time, past 10 s on loaded CI runners. kubelet's first back-off can end inside that window, so a pod may see more than one failed pull. The agent still does nothing about the ingest (D267).
+  - **Test:** after a failed pull on containerd, `ingest_gone` in `e2e/tests/fetch.rs` runs a collection at each poll that still lists the layer's ingest, `ctr -n k8s.io leases create`, then `ctr -n k8s.io leases delete --sync` of that lease, and still waits at most 10 s. The retry then checks what D244 and D267 mean: once containerd drops the ingest, the pull starts over and gets the blob from C.
+  - **Saved blob:** the test copies the layer it corrupts on A to `/var/tmp/<hex>.e2e`, outside containerd's content store and the blob cache, and a guard moves it back right after B's first pull, also when the test panics.
+- **Because:**
+  - The test failed twice in about 200 CI runs, B's containerd still holding the ingest 10 s after the failed pull: run 51354157949 (unit mode, containerd 2.4, Kubernetes 1.35) and run 50412198803 (DaemonSet mode, containerd 2.4, Kubernetes 1.37, arm64). In the second, B's containerd failed the pull at 00:41:52.96 and nothing collected its ingest by the panic at 00:42:03.
+  - At containerd v2.4.3, with the default `deletion_threshold = 0` (`plugins/gc/scheduler.go:95`), a deletion, such as the pull's lease ending, starts a collection at once only when none is scheduled (`:280-288`). After each collection the next always is (`:350`), at 49 times the mean collection time, the mean over `pause_threshold` 0.02 less itself, at least 245 ms (`:237`, `:335-347`). D267 measured 65–243 ms on an idle Mac; a mean collection of 205 ms or more on a loaded runner puts the next one past 10 s.
+  - `ctr leases delete --sync` waits for a collection it triggers (`cmd/ctr/commands/leases/leases.go:169-189`, `plugins/leases/local.go:63-83`, `plugins/gc/scheduler.go:187-218`); containerd 2.3's `ctr` has the flag too. The collection aborts only an ingest no lease holds, the state the test waits for: it removes the wait for the runner's cadence and nothing the test checks.
+  - The copy used to sit beside the blob, as `<hex>.e2e` in `blobs/sha256`, from before B's pull to the test's end, and the panic left it there. containerd's content collection walks every file there, fails to delete a name that is no digest, and stops before deleting the blobs left to walk and aborting any ingest on disk (`plugins/content/local/store.go:284-300`, `core/metadata/content.go:916-926`): A's journal in both runs logs `invalid digest for blob path` and `content garbage collection failed` at each collection after.
+- **Cost:** a pod on a containerd node may see several failed pulls of a peer's wrong blob, kubelet's back-off doubling between them (`docs/support.md` § Known limits).
+- **Measured:** on a kind cluster of containerd 2.4.3 and Kubernetes 1.37 on an M-series Mac, the test passed 4 runs in 4, containerd dropping the ingest 38–419 ms after the failed pull, and left no `.e2e` file on any node. The CI failures are runs 51354157949 and 50412198803.
+- **Revisit when:** containerd discards an ingest whose digest mismatches at `Commit`, or its garbage collector's schedule changes.

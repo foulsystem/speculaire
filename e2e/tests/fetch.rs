@@ -24,6 +24,9 @@ use peers::Nodes;
 const STALL: Duration = Duration::from_secs(5);
 const UPLOADED: &str = r#"speculaire_peer_uploads_total{result="served"}"#;
 const UPLOAD_BYTES: &str = "speculaire_peer_upload_bytes_total";
+/// Runs one of containerd's garbage collections and waits for it: deleting a lease with `--sync` does (D346).
+const COLLECT: &str =
+    r#"lease=$(ctr -n k8s.io leases create) && ctr -n k8s.io leases delete --sync "$lease""#;
 
 /// A change to a node's config, put back when this drops; the agent restarts with an empty journal both times, so the
 /// warnings a test causes do not reach `unit.rs`.
@@ -72,6 +75,41 @@ impl Drop for Changed<'_> {
         if self.nodes.cluster.reset_agent(&self.node).is_ok() {
             e2e::cleanup(&self.node, [self.nodes.cluster.wait_connected(&self.node)]);
         }
+    }
+}
+
+/// A blob a node serves its peers, copied outside the store it lives in and put back when this drops, also when a test
+/// panics: a file left among containerd's blobs fails each of its content collections (D346).
+struct Saved<'a> {
+    nodes: &'a Nodes,
+    node: &'a str,
+    path: String,
+    copy: String,
+}
+
+impl<'a> Saved<'a> {
+    fn new(nodes: &'a Nodes, node: &'a str, digest: &Digest) -> Self {
+        let (path, copy) = (
+            nodes.cluster.blob_path(digest),
+            format!("/var/tmp/{}.e2e", digest.hex()),
+        );
+        nodes.sh(node, &format!("cp -p {path} {copy}"));
+        Self {
+            nodes,
+            node,
+            path,
+            copy,
+        }
+    }
+}
+
+impl Drop for Saved<'_> {
+    fn drop(&mut self) {
+        let script = format!("mv {} {}", self.copy, self.path);
+        e2e::cleanup(
+            self.node,
+            [self.nodes.cluster.sh(self.node, &script).map(drop)],
+        );
     }
 }
 
@@ -267,9 +305,6 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
     let image = nodes.image(1 << 20);
     both(&image);
     let layer = &image.blobs[1];
-    let path = nodes.cluster.blob_path(layer);
-    nodes.sh(&nodes.a, &format!("cp -p {path} {path}.e2e"));
-    nodes.cluster.corrupt_blob(&nodes.a, layer).unwrap();
     let mismatches = nodes.metric(
         &nodes.b,
         r#"speculaire_peer_fetches_total{result="digest_mismatch",zone="none"}"#,
@@ -277,8 +312,11 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
     {
         // C answers 300 ms late, past any hedge delay on kind's network, so A wins the race (D159).
         let _late = nodes.cluster.netem(&nodes.c, "delay 300ms").unwrap();
+        let saved = Saved::new(&nodes, &nodes.a, layer);
+        nodes.cluster.corrupt_blob(&nodes.a, layer).unwrap();
         // The runtime gets all but the last chunk and refuses the blob: the pull fails, and the retry goes to C (D244).
         let pull = nodes.pull(&nodes.b, &image);
+        drop(saved);
         if !pull.success {
             println!("the first pull failed: {}", pull.stderr.trim());
             if nodes.cluster.runtime() == Runtime::Containerd {
@@ -288,8 +326,8 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
             nodes.pulled(&nodes.b, &image);
         }
     }
-    nodes.sh(&nodes.a, &format!("mv {path}.e2e {path}"));
     // What B keeps is the blob: containerd's content store, or the blob cache on CRI-O.
+    let path = nodes.cluster.blob_path(layer);
     let kept = nodes.sh(&nodes.b, &format!("sha256sum < {path} | cut -d' ' -f1"));
     assert_eq!(kept.trim(), layer.hex());
     assert!(
@@ -339,14 +377,21 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
 }
 
 /// Waits until containerd on `node` holds no ingest of `digest`; returns how long it waited. A pull of the blob before
-/// then commits the failed ingest again without a request, until the garbage collector aborts it; kubelet's first
-/// back-off, 10 s, bounds the wait (D267).
+/// then commits the failed ingest again without a request, until a garbage collection aborts it once the pull's lease
+/// ends (D267). containerd's next collection can be more than kubelet's first back-off, 10 s, away on a loaded runner,
+/// so each poll that still finds the ingest runs one (D346).
 fn ingest_gone(nodes: &Nodes, node: &str, digest: &Digest) -> Duration {
     let start = Instant::now();
     let active = || nodes.sh(node, "ctr -n k8s.io content active");
     until(
         Duration::from_secs(10),
         || format!("{node} still holds the ingest of {digest}: {}", active()),
-        || !active().contains(digest.hex()),
+        || {
+            let held = active().contains(digest.hex());
+            if held {
+                nodes.sh(node, COLLECT);
+            }
+            !held
+        },
     ) - start
 }
