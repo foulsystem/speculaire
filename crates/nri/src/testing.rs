@@ -1,18 +1,22 @@
-//! NRI's runtime side, as much as a plugin needs to register: for tests that run where there is no runtime (D168).
+//! NRI's runtime side, as much as a plugin needs to register, and a recording [`Handler`]: for tests that run where
+//! there is no runtime (D168).
 
 use std::collections::HashMap;
+use std::future::{self, Future};
 use std::io;
 use std::pin::pin;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use prost::Message as _;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite};
+use tokio::time::Instant;
 use zerocopy::IntoBytes as _;
 
-use crate::api::{self, ConfigureRequest, Empty, SynchronizeRequest};
+use crate::api::{self, ConfigureRequest, Container, Empty, PodSandbox, SynchronizeRequest};
 use crate::mux::{ConnId, Connections, Mux};
 use crate::ttrpc::{self, Call, PLUGIN_SERVICE, RUNTIME_SERVICE, code};
-use crate::{Answer, MAX_PAYLOAD, create, frame};
+use crate::{Answer, Configuration, Handler, MAX_PAYLOAD, OnFailure, create, frame};
 
 /// What a runtime tells the plugin in `Configure`.
 #[derive(Clone, Debug)]
@@ -224,6 +228,80 @@ pub fn agrees(read: &create::Request<'_>, decoded: &api::CreateContainerRequest)
     pods && containers
 }
 
+/// The rejection of the containers named `reject` by [`Recorder`].
+pub const REJECTION: &str = "rejected";
+
+/// Records what it is given, and answers by container name: `now` at once with a rejection, `hold` never, `slow`
+/// after a second, `reject` with [`REJECTION`], any other with Allow. Configure answers `Reject` when
+/// `rejects_on_failure`.
+#[derive(Debug, Default)]
+pub struct Recorder {
+    /// Whether Configure answers `Reject`.
+    pub rejects_on_failure: bool,
+    /// Each Configure's configuration.
+    pub configured: Mutex<Vec<Configuration>>,
+    /// Each Synchronize's pods and containers.
+    pub synchronized: Mutex<Vec<(Vec<PodSandbox>, Vec<Container>)>>,
+    /// Each CreateContainer's deadline, from when the handler was called.
+    pub deadlines: Mutex<Vec<Duration>>,
+}
+
+impl Handler for Recorder {
+    fn configure(&self, configuration: &Configuration) -> OnFailure {
+        self.configured
+            .lock()
+            .expect("no test panics holding it")
+            .push(configuration.clone());
+        if self.rejects_on_failure {
+            OnFailure::Reject
+        } else {
+            OnFailure::Allow
+        }
+    }
+
+    fn synchronize(&self, pods: Vec<PodSandbox>, containers: Vec<Container>) {
+        self.synchronized
+            .lock()
+            .expect("no test panics holding it")
+            .push((pods, containers));
+    }
+
+    fn create_container(
+        &self,
+        request: &create::Request<'_>,
+        deadline: Instant,
+    ) -> impl Future<Output = Answer> + Send {
+        self.deadlines
+            .lock()
+            .expect("no test panics holding it")
+            .push(deadline - Instant::now());
+        let name = request
+            .container
+            .map(|c| c.name.to_owned())
+            .unwrap_or_default();
+        async move {
+            match name.as_str() {
+                "hold" => future::pending().await,
+                "slow" => {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    Answer::Allow
+                }
+                "reject" => Answer::Reject(REJECTION.to_owned()),
+                _ => Answer::Allow,
+            }
+        }
+    }
+
+    fn answer_now(&self, request: &create::Request<'_>) -> Option<Answer> {
+        let now = request.container.is_some_and(|c| c.name == "now");
+        now.then(|| Answer::Reject("at once".to_owned()))
+    }
+
+    fn overloaded(&self, _: &create::Request<'_>) -> Answer {
+        Answer::Reject("overloaded".to_owned())
+    }
+}
+
 fn millis(duration: Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
@@ -232,11 +310,8 @@ fn millis(duration: Duration) -> i64 {
 mod tests {
     use std::future::ready;
 
-    use tokio::time::Instant;
-
     use super::*;
-    use crate::api::{Container, CreateContainerRequest, PodSandbox};
-    use crate::{Configuration, Handler, OnFailure};
+    use crate::api::CreateContainerRequest;
 
     /// Allows the container named `allowed`, and rejects every other.
     struct Allowing;
