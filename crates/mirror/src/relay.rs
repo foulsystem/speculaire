@@ -22,7 +22,7 @@ use http_body_util::{BodyExt as _, Limited, StreamBody};
 use hyper::Response;
 use hyper::body::{Frame, Incoming};
 use speculaire_oci::hash::{self, Hash};
-use speculaire_oci::manifest::{self, Descriptor};
+use speculaire_oci::manifest::{self, Children, Descriptor};
 use speculaire_oci::reference::Digest;
 use speculaire_registry::{Client, Request, Response as Upstreamed};
 use speculaire_runtime::content::{Content as _, Error};
@@ -170,22 +170,19 @@ impl Relay {
         }
     }
 
-    /// The digests of the listed images and of everything below them, as far as the cache holds the manifests.
+    /// The digests of the listed images and of everything below them, as far as the cache holds the manifests. Only
+    /// manifests are read: an image's ID is its config, and an image manifest's config and layers have nothing below.
     async fn protected(&self) -> HashSet<Digest> {
         let mut protected = HashSet::new();
-        let listed: Option<Vec<Digest>> = self.listed.borrow().as_ref().map(|list| {
-            list.images()
-                .flat_map(|image| {
-                    std::iter::once(&image.id)
-                        .chain(image.repo_digests.iter().map(|repo| &repo.digest))
-                })
-                .cloned()
-                .collect()
-        });
-        let mut pending = listed.unwrap_or_else(|| {
+        let mut pending = Vec::new();
+        if let Some(list) = self.listed.borrow().as_ref() {
+            for image in list.images() {
+                protected.insert(image.id.clone());
+                pending.extend(image.repo_digests.iter().map(|repo| repo.digest.clone()));
+            }
+        } else {
             warn!("the runtime's image list is not read yet: the blob cache evicts without it");
-            Vec::new()
-        });
+        }
         while let Some(digest) = pending.pop() {
             if !protected.insert(digest.clone()) {
                 continue;
@@ -198,8 +195,12 @@ impl Relay {
             let Ok(bytes) = blob.read_all(manifest::MAX_SIZE).await else {
                 continue;
             };
-            if let Ok(children) = manifest::descriptors(&bytes) {
-                pending.extend(children.into_iter().map(|child| child.digest));
+            match manifest::children(&bytes) {
+                Ok(Children::Index { manifests }) => pending.extend(manifests),
+                Ok(Children::Image { config, layers }) => {
+                    protected.extend(std::iter::once(config).chain(layers));
+                }
+                Err(_) => {}
             }
         }
         protected
