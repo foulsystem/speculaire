@@ -51,6 +51,15 @@ pub mod proto {
     include!(concat!(env!("OUT_DIR"), "/speculaire.reflect.v1.rs"));
 }
 
+/// The first 72 bytes of `text`, a peer's, then `…` if it goes on: what an error or a log quotes of a frame's string,
+/// which may be 4 MiB.
+fn clip(text: &str) -> String {
+    match text.split_at(text.floor_char_boundary(72)) {
+        (all, "") => all.to_owned(),
+        (start, _) => format!("{start}…"),
+    }
+}
+
 /// A connection to the reflector at `address`, over the TLS of `tls` (`Credentials::client` of the member's node) and
 /// [`frame::ALPN`]; it then carries [`frame`]s.
 ///

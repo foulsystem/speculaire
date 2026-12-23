@@ -114,7 +114,7 @@ impl TryFrom<proto::AgentMessage> for Request {
                     peer: hello
                         .peer_address
                         .parse()
-                        .map_err(|_| Malformed::Address(hello.peer_address))?,
+                        .map_err(|_| Malformed::Address(crate::clip(&hello.peer_address)))?,
                     zone: Zone::optional(&hello.zone)?,
                     node: hello.node,
                 }))
@@ -135,7 +135,7 @@ impl TryFrom<proto::AgentMessage> for Request {
             }
             agent_message::Message::Lookup(lookup) => Self::Lookup(Lookup {
                 id: lookup.id,
-                digest: digest(lookup.digest)?,
+                digest: digest(&lookup.digest)?,
             }),
             agent_message::Message::Members(proto::MembersRequest {}) => Self::Members,
             agent_message::Message::Ping(proto::Ping {}) => Self::Ping,
@@ -183,15 +183,15 @@ impl From<Request> for proto::AgentMessage {
 }
 
 /// A digest an agent sent: `<algorithm>:<encoded>`, with an algorithm the OCI image spec registers.
-fn digest(text: String) -> Result<Key, Malformed> {
-    Key::parse(&text).ok_or(Malformed::Digest(text))
+fn digest(text: &str) -> Result<Key, Malformed> {
+    Key::parse(text).ok_or_else(|| Malformed::Digest(crate::clip(text)))
 }
 
 /// The digests of a chunk, collected into one allocation: collecting a `Result` would grow the `Vec` as it goes.
 fn digests(texts: Vec<String>) -> Result<Vec<Key>, Malformed> {
     let mut keys = Vec::with_capacity(texts.len());
     for text in texts {
-        keys.push(digest(text)?);
+        keys.push(digest(&text)?);
     }
     Ok(keys)
 }
@@ -246,6 +246,19 @@ mod tests {
         for address in ["10.0.0.1", "node-a:7484", "fd00::1:7484", ""] {
             let refused = Request::try_from(hello(address, "")).unwrap_err();
             assert_eq!(refused.reason(), Reason::Address, "{address}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_quotes_a_clip_of_the_node_s_text() {
+        let long = "\u{1}".repeat(1 << 20);
+        let lookup = message(agent_message::Message::Lookup(proto::LookupRequest {
+            digest: long.clone(),
+            id: 0,
+        }));
+        for message in [hello(&long, ""), hello("10.0.0.1:7484", &long), lookup] {
+            let refused = Request::try_from(message).unwrap_err().to_string();
+            assert!(refused.len() < 1024, "{} bytes", refused.len());
         }
     }
 
