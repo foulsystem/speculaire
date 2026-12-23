@@ -471,78 +471,17 @@ fn configuration(request: ConfigureRequest) -> Configuration {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use tokio::io::AsyncWriteExt;
     use tokio::task::JoinHandle;
 
     use super::*;
     use crate::api::CreateContainerRequest;
+    use crate::testing::{REJECTION, Recorder};
     use crate::ttrpc::proto::Response;
 
     const SECOND: Duration = Duration::from_secs(1);
-
-    /// Records what it is given, and answers by container name: `now` at once with a rejection, `hold` never, `slow`
-    /// after a second, `reject` with a rejection, any other with Allow. Configure answers `Reject` when
-    /// `rejects_on_failure`.
-    #[derive(Debug, Default)]
-    struct Recorder {
-        rejects_on_failure: bool,
-        configured: Mutex<Vec<Configuration>>,
-        synchronized: Mutex<Vec<(Vec<PodSandbox>, Vec<Container>)>>,
-        /// Each CreateContainer's deadline, from when the handler was called.
-        deadlines: Mutex<Vec<Duration>>,
-    }
-
-    impl Handler for Recorder {
-        fn configure(&self, configuration: &Configuration) -> OnFailure {
-            self.configured.lock().unwrap().push(configuration.clone());
-            if self.rejects_on_failure {
-                OnFailure::Reject
-            } else {
-                OnFailure::Allow
-            }
-        }
-
-        fn synchronize(&self, pods: Vec<PodSandbox>, containers: Vec<Container>) {
-            self.synchronized.lock().unwrap().push((pods, containers));
-        }
-
-        fn create_container(
-            &self,
-            request: &create::Request<'_>,
-            deadline: Instant,
-        ) -> impl Future<Output = Answer> + Send {
-            self.deadlines
-                .lock()
-                .unwrap()
-                .push(deadline - Instant::now());
-            let name = request
-                .container
-                .map(|c| c.name.to_owned())
-                .unwrap_or_default();
-            async move {
-                match name.as_str() {
-                    "hold" => future::pending().await,
-                    "slow" => {
-                        tokio::time::sleep(SECOND).await;
-                        Answer::Allow
-                    }
-                    "reject" => Answer::Reject("rejected".to_owned()),
-                    _ => Answer::Allow,
-                }
-            }
-        }
-
-        fn answer_now(&self, request: &create::Request<'_>) -> Option<Answer> {
-            let now = request.container.is_some_and(|c| c.name == "now");
-            now.then(|| Answer::Reject("at once".to_owned()))
-        }
-
-        fn overloaded(&self, _: &create::Request<'_>) -> Answer {
-            Answer::Reject("overloaded".to_owned())
-        }
-    }
 
     /// The runtime's side of a session with [`serve`], over an in-memory socket.
     struct Runtime {
@@ -717,7 +656,7 @@ mod tests {
         let (code, message, _) = runtime.call("CreateContainer", &create("reject")).await;
         assert_eq!(
             (code, message.as_str()),
-            (code::FAILED_PRECONDITION, "rejected")
+            (code::FAILED_PRECONDITION, REJECTION)
         );
         let (code, _, _) = runtime.call("CreateContainer", &create("nginx")).await;
         assert_eq!(code, code::OK);

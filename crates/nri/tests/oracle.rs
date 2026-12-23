@@ -5,87 +5,22 @@
 #![expect(clippy::panic, reason = "a test file: its helpers report by panicking")]
 
 use std::collections::BTreeSet;
-use std::future::{self, Future};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use speculaire_nri::api::{Container, PodSandbox};
+use speculaire_nri::testing::{REJECTION, Recorder};
 use speculaire_nri::version::{self, InferError};
-use speculaire_nri::{
-    Answer, Configuration, End, Handler, MuxError, NriVersion, OnFailure, REGISTRATION_TIMEOUT,
-    create, serve,
-};
+use speculaire_nri::{Configuration, End, MuxError, NriVersion, REGISTRATION_TIMEOUT, serve};
 use speculaire_oracle_harness::Oracle;
 use speculaire_oracle_harness::nri::{
     self as oracle_nri, Create, Start, State, Verdict, VersionAnswer, VersionCase,
 };
-use tokio::time::Instant;
 
 /// A plugin connects, registers and synchronizes well within this.
 const SETTLE: Duration = Duration::from_secs(30);
-
-/// Records what it is given; rejects the containers named `reject`, holds those named `hold` past any deadline.
-/// Configure answers `Reject` when `rejects_on_failure`.
-#[derive(Debug, Default)]
-struct Recorder {
-    rejects_on_failure: bool,
-    configured: Mutex<Vec<Configuration>>,
-    synchronized: Mutex<Vec<(Vec<PodSandbox>, Vec<Container>)>>,
-    /// Each CreateContainer's deadline, from when the handler was called.
-    deadlines: Mutex<Vec<Duration>>,
-}
-
-const REJECTION: &str = "speculaire: no verified signature";
-
-impl Handler for Recorder {
-    fn configure(&self, configuration: &Configuration) -> OnFailure {
-        self.configured
-            .lock()
-            .expect("no test panics holding it")
-            .push(configuration.clone());
-        if self.rejects_on_failure {
-            OnFailure::Reject
-        } else {
-            OnFailure::Allow
-        }
-    }
-
-    fn synchronize(&self, pods: Vec<PodSandbox>, containers: Vec<Container>) {
-        self.synchronized
-            .lock()
-            .expect("no test panics holding it")
-            .push((pods, containers));
-    }
-
-    fn create_container(
-        &self,
-        request: &create::Request<'_>,
-        deadline: Instant,
-    ) -> impl Future<Output = Answer> + Send {
-        self.deadlines
-            .lock()
-            .expect("no test panics holding it")
-            .push(deadline - Instant::now());
-        let name = request
-            .container
-            .map(|c| c.name.to_owned())
-            .unwrap_or_default();
-        async move {
-            match name.as_str() {
-                "reject" => Answer::Reject(REJECTION.to_owned()),
-                "hold" => future::pending().await,
-                _ => Answer::Allow,
-            }
-        }
-    }
-
-    fn overloaded(&self, _: &create::Request<'_>) -> Answer {
-        Answer::Reject("overloaded".to_owned())
-    }
-}
 
 /// Runs the plugin on `socket` in a thread of its own, until its session ends.
 fn plugin(

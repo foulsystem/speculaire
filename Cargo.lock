@@ -3133,6 +3133,7 @@ dependencies = [
  "prost",
  "prost-build",
  "shuttle",
+ "speculaire-nri",
  "speculaire-oracle-harness",
  "tempfile",
  "thiserror",
