@@ -464,11 +464,11 @@ async fn with_check_access_off_every_manifest_is_open_unchecked_and_vouched_for_
     let clearance = checking(&upstream).await;
     // Each change is logged once, a value set again not at all.
     let capture = crate::fetch::tests::Capture::default();
-    let guards = capture.install();
+    let guard = capture.install();
     for checking in [true, false, false] {
         clearance.set(checking);
     }
-    drop(guards);
+    drop(guard);
     let printed = capture.printed();
     assert_eq!(
         printed.matches("mirror.check_access is").count(),
@@ -522,7 +522,7 @@ async fn a_tag_from_peers_is_served_only_when_upstream_names_its_digest() {
         })
     });
     let capture = crate::fetch::tests::Capture::default();
-    let guards = capture.install();
+    let guard = capture.install();
     // The digest upstream names: served.
     assert_eq!(
         from_peers(&named, Reference::Tag("1"), DIGEST).await,
@@ -544,7 +544,7 @@ async fn a_tag_from_peers_is_served_only_when_upstream_names_its_digest() {
         from_peers(&unnamed, Reference::Digest(DIGEST), DIGEST).await,
         Some(Digest::parse(DIGEST).unwrap())
     );
-    drop(guards);
+    drop(guard);
     let printed = capture.printed();
     assert!(
         printed.contains(" INFO ")

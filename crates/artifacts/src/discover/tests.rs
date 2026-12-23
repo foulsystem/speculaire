@@ -750,21 +750,26 @@ impl std::io::Write for Capture {
     }
 }
 
+/// A dispatcher registered for the rest of the process, so that tracing-core never again counts one alone. With one
+/// alone, a thread registering a callsite takes its interest from its own default; another test's thread, with none,
+/// caches `never` there, even over what an install rebuilt meanwhile, and the capturing thread records nothing there
+/// (tracing-core 0.1.36 `src/callsite.rs:319`, `:546`, `:556`, `:565`).
+static OTHER: std::sync::LazyLock<tracing::Dispatch> = std::sync::LazyLock::new(|| {
+    tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
+});
+
 impl Capture {
     /// Records this thread's events until the guard drops.
-    fn install(&self) -> (tracing::subscriber::DefaultGuard, tracing::Dispatch) {
+    fn install(&self) -> tracing::subscriber::DefaultGuard {
+        std::sync::LazyLock::force(&OTHER);
         let sink = self.clone();
-        let guard = tracing::subscriber::set_default(
+        tracing::subscriber::set_default(
             tracing_subscriber::fmt()
                 .with_max_level(tracing::Level::DEBUG)
                 .with_ansi(false)
                 .with_writer(move || sink.clone())
                 .finish(),
-        );
-        // A second dispatcher keeps the callsites' interest `sometimes`, so that one another test's thread hits first
-        // still records here (tracing-core 0.1.36 `src/callsite.rs:319`, `:546`, `:565`).
-        let other = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-        (guard, other)
+        )
     }
 
     /// The lines that say a host does not answer.
