@@ -61,10 +61,6 @@ impl Checked {
             Self::Open(_) => 3,
         }
     }
-
-    const fn label(&self) -> &'static str {
-        Self::LABELS[self.rank()]
-    }
 }
 
 /// Whether the node may serve a reference, as the last check found.
@@ -347,7 +343,7 @@ impl Clearance {
         debug!(
             name,
             reference = text,
-            checked = telling.label(),
+            checked = ?telling,
             "upstream does not serve the node"
         );
         telling
