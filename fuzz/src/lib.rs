@@ -121,21 +121,47 @@ pub fn config_values(data: &[u8]) {
 
 /// containerd's `config.toml` and the files it imports, as the agent reads them (D17).
 ///
-/// The input is the file; its imports resolve in a temporary directory, or wherever the input points them. Text that
-/// loads yields registry settings that validate or are refused, without a panic.
+/// The input is `config.toml` up to its first NUL and `import.toml` after it, both in a temporary directory. An input
+/// that imports a path outside it, absolute or through `..`, is skipped: reading the host's files makes the target
+/// depend on the host, and `/dev/zero` never ends. Text that loads yields registry settings that validate or are
+/// refused, without a panic.
 ///
 /// # Panics
 ///
 /// When loading panics, or the temporary directory cannot be made.
 pub fn containerd_config(data: &[u8]) {
+    let mut files = data.splitn(2, |byte| *byte == 0);
+    let config = files.next().unwrap_or_default();
+    let import = files.next().unwrap_or_default();
+    if [config, import].into_iter().any(imports_outside) {
+        return;
+    }
     let dir = tempfile::tempdir().expect("a temporary directory");
     let path = dir.path().join("config.toml");
-    std::fs::write(&path, data).expect("a writable temporary directory");
+    std::fs::write(&path, config).expect("a writable temporary directory");
+    std::fs::write(dir.path().join("import.toml"), import).expect("a writable temporary directory");
     if let Ok(raw) = containerd_config_file::load_raw(&path) {
         let _ = Registry::try_from(raw);
     }
     let _ = containerd_config_file::load_plugins(&path);
     let _ = containerd_config_file::load_snapshotters(&path);
+}
+
+/// Whether the containerd config `file` may import a path outside its directory: a string of a top-level array, which
+/// `imports` is under any case of its key, that is absolute or holds `..`.
+fn imports_outside(file: &[u8]) -> bool {
+    let Some(table) = std::str::from_utf8(file)
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+    else {
+        return false;
+    };
+    table
+        .values()
+        .filter_map(toml::Value::as_array)
+        .flatten()
+        .filter_map(toml::Value::as_str)
+        .any(|import| import.starts_with('/') || import.contains(".."))
 }
 
 /// A CRI-O `registries.conf` or drop-in (D66).
