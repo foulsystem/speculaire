@@ -1,5 +1,9 @@
 # Spéculaire
 
+[![CI](https://github.com/spnngl/speculaire/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/spnngl/speculaire/actions/workflows/ci.yml?query=branch%3Amain)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/spnngl/speculaire/badge)](https://scorecard.dev/viewer/?uri=github.com/spnngl/speculaire)
+[![License](https://img.shields.io/github/license/spnngl/speculaire)](LICENSE)
+
 A peer-to-peer container image mirror and supply-chain gate for the CRI runtimes containerd and CRI-O, written in Rust.
 
 > **Status:** releases, on the [GitHub releases](https://github.com/spnngl/speculaire/releases) page, stay `0.x`, where a minor may rename or remove a setting, a CLI flag or a metric after two minors of warnings (D251): try it in `audit` on a cluster you can rebuild first.

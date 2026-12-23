@@ -4,6 +4,9 @@ Copyright 2026 Lola Delannoy
 This product includes software ported from dedens (https://github.com/spnngl/dedens),
 Copyright 2026 Lola Delannoy, licensed under the Apache License, Version 2.0.
 
+This product includes software ported from foulwaf (https://github.com/foulsystem/foulwaf),
+Copyright 2026 Lola Delannoy, licensed under the Apache License, Version 2.0.
+
 This product includes software ported from containerd (https://github.com/containerd/containerd),
 Copyright The containerd Authors, licensed under the Apache License, Version 2.0.
 

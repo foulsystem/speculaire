@@ -73,7 +73,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - We port parts of containerd and NRI (D9, D17, D29), and Apache-2.0 §4 requires keeping their notices.
 - **Revisit when:** —
 
-## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316)
+## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316, D338)
 
 - **Decision:**
   - **Workflow:**
@@ -1581,3 +1581,22 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Because:** `just hub-pull` covers the recipes' images only; a plain `docker pull`, `docker run` or a `FROM` a recipe forgot, and an action's own image, counted against the runner's anonymous Docker Hub limit. The runner's dockerd now applies the order to all of them, as `foulsystem/.github`'s `rust-ci.yml` does at 84ed176.
 - **Cost:** `musl.yml` holds a copy of the action's file, which a change to one must make to the other. The file is a runner's dockerd setting, so a job that pulls through another client (kind's nodes, BuildKit in its container) keeps its own mirror list (D120).
 - **Revisit when:** D122 or D120 is.
+
+
+## D338: OpenSSF Scorecard scores `main` after each push and weekly, and the README shows the score (amends D27)
+
+- **Decision:**
+  - `scorecard.yml` runs ossf/scorecard-action v2.6.0 on `main` after each push, every Monday at 07:27 UTC and when a branch protection rule changes. It publishes the results to api.scorecard.dev, and a rejected publication fails the run; it uploads the SARIF to code scanning and as an artifact (5 days). It is foulwaf's `scorecard.yml` (foulwaf's D76).
+  - **Shape:** what the Scorecard API accepts from a publishing workflow, as the file's header lists it: no top-level `env` or `defaults`, write permissions only in the job (`security-events`, `id-token`), and only the steps harden-runner, checkout, scorecard-action, upload-artifact and upload-sarif. `cache-mode: none` keeps caches out of the job that signs the results; `.github/actionlint.yaml` lets the key through. harden-runner is in `audit`, as D316 has every new job.
+  - **Outside `required`** (D48), and its alerts outside the ruleset: most are about the repository's settings and history, not about a pull request's change. `alert.yml` watches its scheduled run (D314).
+  - **README badges:** CI, Scorecard and License. No OpenSSF Best Practices badge: the project is not registered at bestpractices.dev, and the badge needs its project number.
+  - **Not here:** the repository's settings (ruleset, push protection, private vulnerability reporting, Dependabot alerts) are the maintainer's.
+- **Because:**
+  - Scorecard reads the repository from outside, as a user weighing the project does: pinned actions, token permissions, SAST, fuzzing, dependency updates, security policy, branch protection. Its findings name what the checks CI runs do not see, the settings above among them.
+  - The weekly run keeps the Maintained check current when nothing is pushed; a change of a branch protection rule scores again at once.
+  - Monday 07:27 comes after every other schedule of the repository (02:00 to 05:00, and Monday's at 03:43 and 04:00) and their runs, and off the hour, when GitHub delays scheduled runs most.
+- **Cost:**
+  - One job per push to `main` and per week. `id-token: write` lets it sign the published results with the workflow's identity.
+  - The results, findings about settings included, are public on scorecard.dev.
+  - A weekly workflow holds `just ci-streak` until it has 3 scheduled runs (D250, D257).
+- **Revisit when:** the project is registered at bestpractices.dev, for its badge; the job's audited endpoints are known, for `block` (D316).

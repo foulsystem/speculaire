@@ -34,7 +34,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D24 [distribution](distribution.md): the peer API caps concurrent uploads and answers `503` beyond the cap (amended by D100, D102)
 - D25 [build](build.md): the license is Apache-2.0; ported code names its upstream file, and `NOTICE` keeps upstream copyrights
 - D26 [verification](verification.md): the policy and trust root are local files; the reflector pushes only the prewarm list (amended by D210)
-- D27 [build](build.md): CI and release copy dedens' conventions, plus a kind e2e matrix (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316)
+- D27 [build](build.md): CI and release copy dedens' conventions, plus a kind e2e matrix (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316, D338)
 - D28 [build](build.md): release images carry provenance and an SBOM, and e2e checks them with the gate (amended by D157, D194, D199, D252)
 - D29 [build](build.md): Go is a test oracle, never shipped: a fake NRI runtime, and upstream's own code to check our hosts, config, reference, platform and NRI-version ports (amended by D48, D70, D79, D162, D246)
 - D30 [agent](agent.md): one strict config file, reloaded on SIGHUP and when a poll finds a watched file changed; a bad reload keeps the old config (amended by D37, D47, D93, D154, D210, D241, D248, D259)
@@ -326,3 +326,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D336 [verification](verification.md): a manifest or blob peers list, or an index names, that no holder gives ends the peers' pass, nothing of theirs recorded, and the root goes upstream as when peers give none (amends D126, D322)
 - D331 [distribution](distribution.md): a tag from peers is served only when the sha256 of their manifest equals the `Docker-Content-Digest` of D298's `HEAD`, kept with its verdict; another digest or none is a fall through, counted (amends D123, D298, D310)
 - D337 [distribution](distribution.md): the blob cache syncs a blob's data before renaming it into `blobs/`, so a crash leaves it whole or absent, on a task spawned before CRI-O gets the last chunk; the directory is not synced, and shutdown does not wait for the task (amends D67)
+- D338 [build](build.md): OpenSSF Scorecard scores `main` after each push and weekly, publishes the score for the README's badge and uploads to code scanning; the README shows CI, Scorecard and License (amends D27)
