@@ -335,10 +335,12 @@ impl<W: AsyncWrite + Unpin> Announcer<'_, W> {
     async fn lookup(&mut self, ask: Ask) -> Result<(), FrameError> {
         let id = self.id;
         self.id += 1;
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, ask.answer);
+        {
+            let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+            // A caller that gave up dropped its receiver: its entry would wait for an answer that may never come.
+            pending.retain(|_, waiter| !waiter.is_closed());
+            pending.insert(id, ask.answer);
+        }
         self.send(Request::Lookup(Lookup {
             id,
             digest: ask.digest,
@@ -463,6 +465,30 @@ mod tests {
             pings += 1;
         }
         assert_eq!(pings, 1);
+    }
+
+    #[tokio::test]
+    async fn a_lookup_its_caller_gave_up_on_is_forgotten_at_the_next() {
+        let pending = Pending::default();
+        let mut announcer = Announcer {
+            io: Vec::new(),
+            seq: 0,
+            id: 0,
+            pending: &pending,
+        };
+        for n in 1..=2 {
+            // The caller's timeout drops its receiver, and the answer never comes.
+            let (answer, _) = oneshot::channel();
+            announcer
+                .lookup(Ask {
+                    digest: Key::from(&digest(n)),
+                    answer,
+                })
+                .await
+                .unwrap();
+        }
+        let pending = pending.into_inner().unwrap();
+        assert_eq!(pending.keys().collect::<Vec<_>>(), [&1]);
     }
 
     #[tokio::test]
