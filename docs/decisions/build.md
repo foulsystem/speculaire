@@ -374,7 +374,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - In PR #22, the upload failed with `Coverage upload failed (HTTP 404): Not Found` on `PUT /repos/spnngl/speculaire/code-coverage/report`, with Code Quality enabled and no code coverage setting in the repository's settings.
 - **Revisit when:** the upload API accepts this repository's reports: make a failed upload fail the job again, and check that a pull request lowering coverage is blocked. Or when the first pull request from a fork arrives.
 
-## D74: cargo-mutants tests the diff of each pull request, in shards, outside `required` (amends D27; amended by D125, D293, D341, D342)
+## D74: cargo-mutants tests the diff of each pull request, in shards, outside `required` (amends D27; amended by D125, D293, D341, D342, D343)
 
 - **Decision:**
   - `just mutants` runs cargo-mutants on a worktree of `HEAD`, with `.cargo/mutants.toml`: nextest as the test tool (D72), every feature, every package's tests for each mutant (`test_workspace`), `e2e/**` excluded. `fuzz/` is a workspace of its own, which cargo-mutants never lists, so it needs no glob (`just mutants-stale` reports one as matching no file). `just mutants-diff` limits the run to the mutants of a diff against `origin/main`; `just mutants-stale` fails on an exclusion that matches no mutant, naming it.
@@ -1667,6 +1667,41 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   The results are the same, in a fifth to an eighteenth of the time. The mutant missed both ways is `crates/registry-config/src/go.rs:351:21`, `>` to `>=` in `parse_duration`.
 - **Cost:** a mutant its package's tests miss is built and tested twice. The second pass finds the first's misses by name: if cargo-mutants' `--list` and `missed.txt` ever named a mutant differently, it would test the whole tree, until the job's timeout.
 - **Revisit when:** cargo-mutants applies `--shard` after `--iterate` itself, or changes how it names mutants.
+
+## D343: `mutants-nightly.yml` tests a seventh of the tree each night and serves a `mutants caught` badge (amends D74)
+
+- **Decision:**
+  - `mutants-nightly.yml` runs at 03:50 UTC, and by hand for a given seventh. cargo-mutants' `--shard k/56` splits the whole tree, and night d (Monday 0, Sunday 6) runs shards 8d to 8d + 7, each in its own job as a shard of `mutants.yml` runs (D79, D341, D342), without the diff. It is foulwaf's workflow (its D96), at v0.2.0.
+  - A shard job has 150 minutes. Inside it, `timeout` stops the mutants after 120 with SIGINT, which cargo-mutants takes as an interruption; the outcomes so far stay, and the shard's other mutants count as untested, as do those the first pass missed and the second did not reach: only the second runs the workspace's tests. It has no `--kill-after`: with one, Ubuntu 26.04's `timeout`, uutils', sends SIGKILL to its own process group as soon as the command exits and returns 137, an error. A run that ignores SIGINT ends at the job's timeout, an error too.
+  - Missed mutants, timeouts and untested mutants fail nothing; they go to the run's summary and to the shard's artifact. An error fails the run, and `alert.yml` keeps its issue (D314).
+  - The `badge` job alone has `contents: write`; it checks out no code. On the orphan `badges` branch it commits the seventh's counts (`mutants/seventh-<d>.json`: date, commit, run, caught, missed, timeout, unviable, untested) and its missed and timed-out mutants, then `mutants.json`, a shields endpoint: caught over caught, missed and timed out in the last run of each seventh, with "n/7 of the tree" until all seven have run. The README shows it.
+- **Budget,** at the nominal times of the crons (UTC). The account runs 20 jobs at once.
+
+  | Window | Other scheduled jobs | Shards |
+  |---|---|---|
+  | 02:00–02:20 | `load`: 10 | 0 |
+  | 02:17–03:20 | `e2e-nightly`: 31, queued at 20 | 0 |
+  | 03:00–03:30 (to 03:48 seen) | `fuzz`: 40, `bench`: 4, `betterleaks-github` (03:17): 1 | 0 |
+  | 03:43–04:15, Mondays | `next-runtimes`: 4 | 8 |
+  | 04:00–04:20 | `scale`: 3; Mondays `rapx`: 1 | 8 |
+  | 05:00 | `advisories`: 1 | 8 |
+  | 07:27, Mondays | `scorecard`: 1 | 0 |
+
+  From 03:50 to 06:20, at most 16 jobs run, on Mondays from 04:00 to 04:15, and 11 on other nights from 04:00 to 04:20: 4 or more stay for pull requests.
+- **Because:**
+  - `mutants.yml` tests a pull request's diff (D74): code no change touches is never mutated, and its missed mutants go unseen. A whole-tree run is about 20 runner-hours, so it is split over a week of nights.
+  - From 02:00 to about 03:50 the scheduled workflows already take the account's 20 jobs: a shard then would queue them or be queued. From 03:50 to 06:20, 150 minutes, they take 8 at most, so 8 shards leave room for pull requests' jobs. 8 a night is the whole tree in 7 nights, as foulwaf.
+  - A shard that runs out of time keeps what it tested, and its untested count shows the gap, where a job's own timeout would cancel the job and lose its outcomes.
+  - One writing job, with nothing checked out, is the least a badge needs: the shards that run the tree's code hold only `contents: read`.
+- **Measured (2026-12-23, PR #607, `ubuntu-26.04`):**
+  - The tree lists about 5 750 mutants on Linux, 101 a shard. Run whole, shards 16 and 17 took their first pass in 14 minutes each: 17 caught 66 with 35 unviable; 16 caught 50, missed 5 and had 46 unviable, and its second pass caught the 5 in 6 minutes. With the build and the oracle, the jobs took 17 and 22 minutes (run 51369113209). A night is then about 3 runner-hours: the 120 minutes bound a slow shard, not a usual one.
+  - Stopped at 6 minutes, shard 16 ended with 124 and counted 22 caught, 27 unviable and 52 untested; the `badge` job committed `mutants/seventh-2.json` and `mutants.json` to `badges` (run 51391448574).
+  - The runner's `timeout` is uutils coreutils 0.10.0. A command that exits on SIGINT makes it exit 124, or 137 with `--kill-after=1m` (run 51387521399), as the first stopped shard did (run 51382306187).
+- **Cost:**
+  - GitHub starts scheduled runs late: 6.5 to 7.5 hours in December 2026, keeping their order but not their gaps. The budget holds at the nominal times only; a late run queues behind or ahead of the others, and fails nothing.
+  - A shard slower than 120 minutes never tests its tail, and the badge scores only the tested part.
+  - `badges` is a branch the ruleset does not guard: anyone who can push may rewrite the badge.
+- **Revisit when:** shards keep under 30 minutes for a month (the whole tree in one night, 8 jobs at a time), most shards stop untested for a week (more shards, or fewer a night), the account's concurrency changes, or a scheduled workflow moves into 03:50–06:20.
 
 ## D347: A failed e2e pull saves the node's state beside the journals, and the e2e agents log the peer fetch at debug (amends D69)
 

@@ -1,0 +1,201 @@
+# Ported from foulwaf `.github/workflows/mutants-nightly.yml` at v0.2.0 (D96 there; D343 here).
+name: mutants-nightly
+
+# Mutation testing of the whole tree, a seventh each night (D343): `--shard` splits the tree's mutants in 56, and night
+# d (Monday 0, Sunday 6) runs shards 8d to 8d + 7, as `mutants.yml`'s shards run theirs. Missed mutants, timeouts and
+# the mutants a shard had no time for fail nothing: they go to the summary, the artifacts and the score of the
+# `mutants caught` badge, which the `badges` branch serves from the last result of each seventh. An error fails the
+# run, and `alert.yml` keeps an issue open.
+on:
+  # 03:50 UTC, after `fuzz` and `bench` end and with 150 minutes before 06:20: the 8 shards and the other scheduled
+  # workflows of the hour (at most 8 jobs, on Mondays) stay under the account's 20 jobs at once (D343).
+  schedule:
+    - cron: "50 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seventh:
+        description: Seventh of the tree to test, 0 to 6 (default, the weekday's)
+        required: false
+        type: string
+
+# Runs queue, none is cancelled: two would push to `badges` together.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+# Each job grants only what it needs.
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  # renovate: datasource=crate depName=cargo-mutants
+  CARGO_MUTANTS_VERSION: "27.1.0"
+
+jobs:
+  plan:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      seventh: ${{ steps.plan.outputs.seventh }}
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - id: plan
+        env:
+          SEVENTH: ${{ inputs.seventh }}
+        run: |
+          seventh="${SEVENTH:-$(( $(date -u +%u) - 1 ))}"
+          case "$seventh" in [0-6]) ;; *) echo "::error::seventh must be 0 to 6, not $seventh"; exit 1 ;; esac
+          echo "seventh=$seventh" >> "$GITHUB_OUTPUT"
+          echo "shards=$(jq -nc --argjson s "$seventh" '[range($s * 8; $s * 8 + 8)]')" >> "$GITHUB_OUTPUT"
+
+  # 150 minutes, so that a run started on time ends by 06:20: setup, 120 minutes of mutants, then the upload.
+  shard:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    env:
+      # renovate: datasource=crate depName=cargo-nextest
+      CARGO_NEXTEST_VERSION: "0.9.152"
+      # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
+      # renovate: datasource=github-releases depName=protocolbuffers/protobuf
+      PROTOC_VERSION: "37.1"
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+        with:
+          # renovate: datasource=crate depName=just
+          just-version: "1.59.0"
+      # The stable of rust-toolchain.toml; the pinned nightly serves no mutant.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target/mutants/target
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+          fallback: none
+      # The oracle the differential tests ask (D79): without it they skip, and no mutant of a port is seen.
+      - run: just oracle-build
+      # As a shard of `mutants.yml` (D341, D342), without its diff. `timeout` stops the run after 120 minutes with
+      # SIGINT, which cargo-mutants takes as an interruption: its outcomes so far stay, and the rest of the shard counts
+      # as untested (exit 124), not as an error. No `--kill-after`: the runner's `timeout`, uutils', then kills its own
+      # process group and exits 137 at once (D343). A run that ignores SIGINT ends at the job's timeout, an error.
+      - env:
+          SHARD: ${{ matrix.shard }}
+          SPECULAIRE_ORACLE: ${{ github.workspace }}/target/oracle/speculaire-oracle
+        run: |
+          status=0
+          sudo systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" \
+            -p MemoryMax=12G -p MemorySwapMax=0 -p OOMPolicy=continue -- env "PATH=$PATH" "HOME=$HOME" "CI=$CI" \
+            "CARGO_INCREMENTAL=$CARGO_INCREMENTAL" "CARGO_TERM_COLOR=$CARGO_TERM_COLOR" "SPECULAIRE_ORACLE=$SPECULAIRE_ORACLE" \
+            timeout --signal=INT 120m just mutants-twice --shard "$SHARD/56" --baseline=skip || status=$?
+          case $status in
+          0 | 2 | 3) ;;
+          124) echo "::notice::shard $SHARD stopped after 120 minutes: its other mutants count as untested" ;;
+          *) exit "$status" ;;
+          esac
+          # The counts of the passes that ran: the first's in `mutants.out`, or in `mutants.out.old` once the second's
+          # started. cargo-mutants writes `outcomes.json` after each mutant, and `mutants.json`, the pass's list, before
+          # the first. Only the second pass's misses and timeouts count, as only it ran the workspace's tests: a mutant the
+          # time left untested, or the first pass missed and the second had no time for, is the shard's size less the
+          # others.
+          out=target/mutants
+          first="$out/mutants.out"
+          second=
+          if [[ -d "$out/mutants.out.old" ]]; then first="$out/mutants.out.old"; second="$out/mutants.out"; fi
+          counts() { cat "$1/outcomes.json" 2>/dev/null || echo '{"caught": 0, "missed": 0, "timeout": 0, "unviable": 0}'; }
+          { jq length "$first/mutants.json"; counts "$first"; if [[ -n "$second" ]]; then counts "$second"; fi; } \
+            | jq -s '.[0] as $size | .[1] as $a | (.[2] // {caught: 0, missed: 0, timeout: 0, unviable: 0}) as $b
+              | {caught: ($a.caught + $b.caught), missed: $b.missed, timeout: $b.timeout, unviable: ($a.unviable + $b.unviable)}
+              | .untested = $size - .caught - .missed - .timeout - .unviable' | tee "$out/counts.json"
+          for list in missed timeout; do
+            { [[ -z "$second" ]] || cat "$second/$list.txt" 2>/dev/null || true; } > "$out/$list.txt"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: |
+            target/mutants/counts.json
+            target/mutants/missed.txt
+            target/mutants/timeout.txt
+
+  # Records the seventh's counts and lists on the `badges` branch and recomputes the badge from all seven. The only job
+  # that writes: it checks out none of the code and only reads the shards' counts and lists.
+  badge:
+    needs: [plan, shard]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants-*
+          path: shards
+      - env:
+          SEVENTH: ${{ needs.plan.outputs.seventh }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # One artifact is downloaded without its directory.
+          shopt -s globstar
+          git init -q badges
+          cd badges
+          git remote add origin "https://github.com/$REPOSITORY"
+          if git fetch -q --depth 1 origin badges; then git checkout -q -b badges FETCH_HEAD; else git checkout -q --orphan badges; fi
+          mkdir -p mutants
+          jq -s --arg sha "$SHA" --arg run "$RUN_URL" --arg date "$(date -u +%F)" \
+            '{date: $date, commit: $sha, run: $run} + reduce (.[] | to_entries[]) as $e ({}; .[$e.key] += $e.value)' \
+            ../shards/**/counts.json > "mutants/seventh-$SEVENTH.json"
+          cat ../shards/**/missed.txt | sort > "mutants/seventh-$SEVENTH-missed.txt"
+          cat ../shards/**/timeout.txt | sort > "mutants/seventh-$SEVENTH-timeout.txt"
+          # The score is over the mutants tested: caught of caught, missed and timed out.
+          jq -s 'map(.caught) as $c | (map(.caught + .missed + .timeout) | add) as $tested
+            | (if $tested == 0 then 0 else ($c | add) * 100 / $tested | floor end) as $score
+            | {schemaVersion: 1, label: "mutants caught",
+               message: (if length < 7 then "\($score) % (\(length)/7 of the tree)" else "\($score) %" end),
+               color: (if $score >= 90 then "brightgreen" elif $score >= 75 then "yellow" else "red" end)}' \
+            mutants/seventh-?.json > mutants.json
+          {
+            echo "## Seventh $SEVENTH"
+            jq -r 'to_entries | map("- \(.key): \(.value)") | .[]' "mutants/seventh-$SEVENTH.json"
+            echo "## Missed"
+            echo '```'
+            cat "mutants/seventh-$SEVENTH-missed.txt"
+            echo '```'
+            echo "## Timeouts"
+            echo '```'
+            cat "mutants/seventh-$SEVENTH-timeout.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "chore(mutants): seventh $SEVENTH at $SHA"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" push -q origin HEAD:badges
