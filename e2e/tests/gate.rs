@@ -372,16 +372,12 @@ fn unsigned_policy(host: &str, name: &str) -> String {
 }
 
 /// The sum of the agent's `name` series whose labels hold each of `labels`.
-fn count(worker: &Worker, name: &str, labels: &[&str]) -> u64 {
+fn count(worker: &Worker, name: &str, labels: &[&str]) -> f64 {
     worker
-        .series(name)
-        .iter()
-        .filter(|series| labels.iter().all(|label| series.contains(label)))
-        .map(|series| {
-            let value = series.rsplit_once(' ').unwrap().1;
-            value.parse::<u64>().unwrap_or_else(|_| panic!("{series}"))
-        })
-        .sum()
+        .cluster
+        .metrics(&worker.node)
+        .unwrap()
+        .sum(name, labels)
 }
 
 /// Waits until the agent counts a rejected verification since it started, of `image`.
@@ -394,7 +390,7 @@ fn wait_rejected(worker: &Worker, image: &str) {
                 worker,
                 "speculaire_verifications_total",
                 &[r#"result="rejected""#],
-            ) > 0
+            ) > 0.0
         },
     );
 }
@@ -486,7 +482,7 @@ fn in_audit_a_pod_of_a_rejected_image_runs_and_counts_as_rejected() {
     let after = count(&worker, "speculaire_gate_total", &rejected);
     assert_eq!(
         after,
-        before + 1,
+        before + 1.0,
         "{:?}",
         worker.series("speculaire_gate_total")
     );
@@ -877,7 +873,7 @@ fn restarted(enforced: &Enforced<'_>, runnable: &str) {
     );
     assert_eq!(
         loaded,
-        1,
+        1.0,
         "{:?}",
         worker.series("speculaire_cache_loads_total")
     );
@@ -976,7 +972,7 @@ fn cold(worker: &Worker, runnable: &str) {
     );
     assert_eq!(
         discarded,
-        1,
+        1.0,
         "{:?}",
         worker.series("speculaire_cache_loads_total")
     );
@@ -996,7 +992,7 @@ fn cold(worker: &Worker, runnable: &str) {
         "speculaire_verifications_total",
         &[r#"result="allow""#, r#"trigger="gate_miss""#],
     );
-    assert!(failures.is_empty() || missed > 0, "{verifications:?}");
+    assert!(failures.is_empty() || missed > 0.0, "{verifications:?}");
 }
 
 /// A prewarmed node (§ M7, question 16): `runnable` is not held, and the agent starts with no verdict of it, until the
@@ -1053,7 +1049,7 @@ fn prewarmed(worker: &Worker, runnable: &str) {
                 waves()
             )
         },
-        || held(&worker.node) && allowed() > 0 && elsewhere.iter().all(held),
+        || held(&worker.node) && allowed() > 0.0 && elsewhere.iter().all(held),
     );
     eprintln!(
         "{}: prewarmed {:?} after the write",
@@ -1088,8 +1084,8 @@ fn prewarmed(worker: &Worker, runnable: &str) {
         "speculaire_verifications_total",
         &[r#"trigger="gate_miss""#],
     );
-    assert_eq!(missed, 0, "{verifications:?}");
-    assert_eq!(decided("pending"), 0);
+    assert_eq!(missed, 0.0, "{verifications:?}");
+    assert_eq!(decided("pending"), 0.0);
     assert!(decided("allow") > gated);
 
     drop(prewarm);
@@ -1522,7 +1518,7 @@ fn a_pod_running_before_the_agent_starts_is_verified_under_synchronize_warned_of
             )
         },
         || {
-            count(&worker, "speculaire_verifications_total", &synchronized) > 0
+            count(&worker, "speculaire_verifications_total", &synchronized) > 0.0
                 && !warnings(&worker, guard.pod).is_empty()
         },
     );

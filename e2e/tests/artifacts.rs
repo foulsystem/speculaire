@@ -228,14 +228,10 @@ impl Worker {
 
     /// The sum of `speculaire_artifact_fetches_total` over the series whose labels include each of `labels`.
     fn fetches(&self, labels: &[&str]) -> f64 {
-        self.sh("curl -sf http://127.0.0.1:7482/metrics")
-            .lines()
-            .filter(|line| {
-                line.starts_with("speculaire_artifact_fetches_total{")
-                    && labels.iter().all(|label| line.contains(label))
-            })
-            .filter_map(|line| line.rsplit_once(' ')?.1.parse::<f64>().ok())
-            .sum()
+        self.cluster
+            .metrics(&self.name)
+            .unwrap()
+            .sum("speculaire_artifact_fetches_total", labels)
     }
 }
 
