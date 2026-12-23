@@ -67,7 +67,6 @@ impl Worker {
             worker.cluster.stop_agent(&worker.name).unwrap();
             worker.sh(&format!("rm -rf {CACHE}/blobs {CACHE}/tmp"));
             worker.cluster.start_agent(&worker.name).unwrap();
-            worker.wait_ready();
         }
         worker.forget();
         Some(worker)
