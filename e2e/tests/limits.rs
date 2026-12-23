@@ -278,6 +278,13 @@ fn a_429_to_discovery_pauses_its_host_for_every_image_until_retry_after() {
     let limited = Image::read(&plain, LIMITED);
     let proxy = Proxy::start(HOST, plain.address(), None, None).unwrap();
     let mut worker = Worker::new(cluster);
+    // Before it serves a manifest from the node or from peers, the mirror asks upstream with the node's credentials
+    // (D298): not discovery, yet a request from the agent within the quiet window on containerd. Off (D310). The agent reads the edit at its restart in `forget`; declared after `worker`, the
+    // edit is undone before the worker restarts the agent.
+    let unchecked = worker.cluster.config_edit(&worker.name).unwrap();
+    unchecked
+        .sed(&["s/^#check_access = true$/check_access = false/"])
+        .unwrap();
     worker.name_host();
     worker.forget(&[&signed, &limited]);
     let since = worker.cluster.clock(&worker.name).unwrap();
