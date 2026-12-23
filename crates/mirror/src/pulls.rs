@@ -170,18 +170,19 @@ struct Broken(Arc<Mutex<HashMap<Digest, Instant>>>);
 
 impl Broken {
     fn holds(&self, digest: &Digest) -> bool {
-        let now = Instant::now();
-        let mut broken = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        broken.retain(|_, until| *until > now);
-        broken.contains_key(digest)
-    }
-
-    fn mark(&self, digest: Digest) {
-        let until = Instant::now() + BROKEN_FOR;
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(digest, until);
+            .get(digest)
+            .is_some_and(|until| *until > Instant::now())
+    }
+
+    fn mark(&self, digest: Digest) {
+        let now = Instant::now();
+        let mut broken = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // Pruned where it grows, not on every read.
+        broken.retain(|_, until| *until > now);
+        broken.insert(digest, now + BROKEN_FOR);
     }
 }
 

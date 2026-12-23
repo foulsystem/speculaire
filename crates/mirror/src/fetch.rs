@@ -281,10 +281,9 @@ impl Shared {
 
     /// Whether `node` is not denied now.
     fn allowed(&self, node: &str) -> bool {
-        let mut denied = lock(&self.denied);
-        let now = Instant::now();
-        denied.retain(|_, until| *until > now);
-        !denied.contains_key(node)
+        lock(&self.denied)
+            .get(node)
+            .is_none_or(|until| *until <= Instant::now())
     }
 
     /// Denies each of `holders` for `peer.deny_ttl`, for what `why` says they sent, logging each, and auditing each
@@ -292,8 +291,11 @@ impl Shared {
     fn deny(&self, holders: &[Holder], digest: &Digest, why: Denial) {
         let ttl = lock(&self.settings).deny_ttl.min(DENY_MAX);
         let until = end_of_denial(ttl);
-        let end = Instant::now() + ttl;
+        let now = Instant::now();
+        let end = now + ttl;
         let mut denied = lock(&self.denied);
+        // Pruned where it grows, not on every read.
+        denied.retain(|_, until| *until > now);
         for holder in holders {
             denied.insert(holder.node.clone(), end);
             match why {
