@@ -68,7 +68,7 @@ impl FromStr for Zone {
         if valid {
             Ok(Self(Arc::from(text)))
         } else {
-            Err(InvalidZone(text.to_owned()))
+            Err(InvalidZone(crate::clip(text)))
         }
     }
 }

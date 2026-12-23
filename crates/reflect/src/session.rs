@@ -97,7 +97,8 @@ impl Session {
                 Reason::Identity,
                 &format!(
                     "Hello for node {:?} on a link of node {:?}",
-                    hello.node, self.peer
+                    crate::clip(&hello.node),
+                    self.peer
                 ),
             ));
         }
@@ -191,8 +192,8 @@ mod tests {
     use super::*;
     use crate::server::{PROTOCOL_VERSION, accepted};
 
-    /// Node `a`'s `Hello` of `version`, on a reflector that speaks `speaks`.
-    fn hello(speaks: u32, version: u32) -> Result<Option<Reply>, Rejection> {
+    /// A `Hello` of `version` for `node`, on node `a`'s link to a reflector that speaks `speaks`.
+    fn hello(node: &str, speaks: u32, version: u32) -> Result<Option<Reply>, Rejection> {
         let mut settings = Settings::new(Vec::new());
         settings.versions = accepted(speaks);
         let mut session = Session::new(
@@ -203,7 +204,7 @@ mod tests {
         );
         session.handle(Announcement::Hello(Hello {
             version,
-            node: "a".to_owned(),
+            node: node.to_owned(),
             peer: SocketAddr::from(([10, 0, 0, 1], 7481)),
             zone: None,
         }))
@@ -212,14 +213,23 @@ mod tests {
     #[test]
     fn a_reflector_of_a_later_protocol_version_accepts_version_2_and_refuses_1() {
         for speaks in PROTOCOL_VERSION..=PROTOCOL_VERSION + 2 {
-            assert_eq!(hello(speaks, 2), Ok(None), "speaking {speaks}");
+            assert_eq!(hello("a", speaks, 2), Ok(None), "speaking {speaks}");
             assert!(
                 matches!(
-                    hello(speaks, 1),
+                    hello("a", speaks, 1),
                     Err(Rejection::Refused(Reason::Version, _))
                 ),
                 "speaking {speaks}"
             );
         }
+    }
+
+    #[test]
+    fn a_hello_for_another_node_quotes_a_clip_of_its_name() {
+        let refused = hello(&"b".repeat(1 << 20), PROTOCOL_VERSION, PROTOCOL_VERSION);
+        let Err(Rejection::Refused(Reason::Identity, why)) = refused else {
+            panic!("{refused:?}");
+        };
+        assert!(why.len() < 1024, "{} bytes", why.len());
     }
 }
