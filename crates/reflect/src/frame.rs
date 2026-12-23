@@ -50,7 +50,7 @@ pub enum FrameError {
 pub struct Reader<M> {
     limit: usize,
     state: State,
-    /// At least the current frame's body; kept for the next frame unless it grew over [`KEEP`].
+    /// The current frame's body read so far; kept for the next frame unless it grew over [`KEEP`].
     buffer: Vec<u8>,
     message: PhantomData<fn() -> M>,
 }
@@ -59,8 +59,8 @@ pub struct Reader<M> {
 enum State {
     /// The length, `filled` bytes of it read.
     Head { length: U32, filled: usize },
-    /// The message, `size` bytes, `filled` bytes of it read into the buffer.
-    Body { size: usize, filled: usize },
+    /// The message, `size` bytes, as many of it read into the buffer as it holds.
+    Body { size: usize },
 }
 
 impl State {
@@ -71,7 +71,7 @@ impl State {
 }
 
 impl<M: Message + Default> Reader<M> {
-    /// A reader that refuses a message of more than `limit` bytes before it allocates for it.
+    /// A reader that refuses a message of more than `limit` bytes from its length alone.
     #[must_use]
     pub const fn new(limit: usize) -> Self {
         Self {
@@ -108,25 +108,30 @@ impl<M: Message + Default> Reader<M> {
                     *filled += read;
                     if *filled == bytes.len() {
                         let size = message_size(*length, self.limit)?;
-                        // Exact: the buffer stays the largest frame's size, not the next power of two.
-                        self.buffer
-                            .reserve_exact(size.saturating_sub(self.buffer.len()));
-                        self.buffer.resize(size.max(self.buffer.len()), 0);
-                        self.state = State::Body { size, filled: 0 };
+                        self.buffer.clear();
+                        // Exact: the buffer stays the largest frame's size, not the next power of two. Past KEEP it
+                        // grows as the body arrives, so a length alone allocates no more than KEEP (D328).
+                        self.buffer.reserve_exact(size.min(KEEP));
+                        self.state = State::Body { size };
                     }
                 }
-                State::Body { size, filled } if *filled < *size => {
-                    let unread = self.buffer.get_mut(*filled..*size).unwrap_or_default();
-                    let read = io.read(unread).await?;
+                State::Body { size } if self.buffer.len() < *size => {
+                    let unread = *size - self.buffer.len();
+                    if self.buffer.len() == self.buffer.capacity() {
+                        // At most doubles what arrived, and ends at the body's size.
+                        self.buffer
+                            .reserve_exact(unread.min(self.buffer.capacity()));
+                    }
+                    let limit = u64::try_from(unread).unwrap_or(u64::MAX);
+                    let read = (&mut *io).take(limit).read_buf(&mut self.buffer).await?;
                     if read == 0 {
                         return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
                     }
-                    *filled += read;
                 }
-                State::Body { size, .. } => {
-                    let message = M::decode(self.buffer.get(..*size).unwrap_or_default());
+                State::Body { .. } => {
+                    let message = M::decode(self.buffer.as_slice());
                     self.state = State::START;
-                    if self.buffer.len() > KEEP {
+                    if self.buffer.capacity() > KEEP {
                         // One outsized frame does not pin its size for the connection's life.
                         self.buffer = Vec::new();
                     }
@@ -137,7 +142,7 @@ impl<M: Message + Default> Reader<M> {
     }
 }
 
-/// The size of the message a frame's `length` announces, refused over `limit` before anything is allocated for it.
+/// The size of the message a frame's `length` announces, refused over `limit`.
 fn message_size(length: U32, limit: usize) -> Result<usize, FrameError> {
     let size = usize::try_from(length.get()).unwrap_or(usize::MAX);
     if size > limit {
@@ -283,6 +288,23 @@ mod tests {
                 "{bytes:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_length_alone_allocates_no_more_than_keep() {
+        let mut reader = Reader::new(LIMIT);
+        let mut bytes = u32::try_from(LIMIT).unwrap().to_be_bytes().to_vec();
+        bytes.extend([0; 3]);
+        let (_, end) = read_with(&mut reader, &bytes);
+        assert!(
+            matches!(&end, Err(FrameError::Io(err)) if err.kind() == io::ErrorKind::UnexpectedEof),
+            "{end:?}"
+        );
+        assert!(
+            reader.buffer.capacity() <= KEEP,
+            "{}",
+            reader.buffer.capacity()
+        );
     }
 
     #[tokio::test]
