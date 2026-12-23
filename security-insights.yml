@@ -4,7 +4,7 @@
 
 header:
   schema-version: 2.2.0
-  last-updated: "2026-12-22"
+  last-updated: "2026-12-23"
   last-reviewed: "2026-12-22"
   url: https://raw.githubusercontent.com/spnngl/speculaire/main/security-insights.yml
 
@@ -148,6 +148,12 @@ repository:
         comment: Workflow supply-chain audits, in code scanning (lint.yml).
         rulesets: [default]
         integration: { adhoc: true, ci: true, release: false }
+        results: {}
+      - name: OpenSSF Scorecard
+        type: other
+        comment: After each push to main and weekly, published and in code scanning (scorecard.yml, D338).
+        rulesets: [default]
+        integration: { adhoc: false, ci: true, release: false }
         results: {}
       - name: harden-runner
         type: other

@@ -9,3 +9,7 @@ paths:
   .github/workflows/ci.yml:
     ignore:
       - 'unknown permission scope "code-quality"'
+  # `cache-mode`, of September 2026, is newer than actionlint 1.7.12 (D338).
+  .github/workflows/scorecard.yml:
+    ignore:
+      - 'unexpected key "cache-mode"'
