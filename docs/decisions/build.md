@@ -1590,7 +1590,8 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Shape:** what the Scorecard API accepts from a publishing workflow, as the file's header lists it: no top-level `env` or `defaults`, write permissions only in the job (`security-events`, `id-token`), and only the steps harden-runner, checkout, scorecard-action, upload-artifact and upload-sarif. `cache-mode: none` keeps caches out of the job that signs the results; `.github/actionlint.yaml` lets the key through. harden-runner is in `audit`, as D316 has every new job.
   - **Outside `required`** (D48), and its alerts outside the ruleset: most are about the repository's settings and history, not about a pull request's change. `alert.yml` watches its scheduled run (D314).
   - **README badges:** CI, Scorecard and License. No OpenSSF Best Practices badge: the project is not registered at bestpractices.dev, and the badge needs its project number.
-  - **Not here:** the repository's settings (ruleset, push protection, private vulnerability reporting, Dependabot alerts) are the maintainer's.
+  - **Repository settings** are the maintainer's. As of 2026-12-23: the ruleset on `main` has no bypass actor and blocks deletion and force pushes; secret scanning, push protection, private vulnerability reporting and Dependabot alerts are on; Dependabot's pull requests are off, Renovate opens them.
+  - **Not required: a branch up to date with `main` before merging.** Scorecard's Branch-Protection check scores lower for it.
 - **Because:**
   - Scorecard reads the repository from outside, as a user weighing the project does: pinned actions, token permissions, SAST, fuzzing, dependency updates, security policy, branch protection. Its findings name what the checks CI runs do not see, the settings above among them.
   - The weekly run keeps the Maintained check current when nothing is pushed; a change of a branch protection rule scores again at once.
@@ -1599,4 +1600,5 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - One job per push to `main` and per week. `id-token: write` lets it sign the published results with the workflow's identity.
   - The results, findings about settings included, are public on scorecard.dev.
   - A weekly workflow holds `just ci-streak` until it has 3 scheduled runs (D250, D257).
+  - Branch-Protection loses the points of up-to-date branches: requiring them would make every open pull request rebase and rerun its checks after each merge, while `ci.yml` runs again on every push to `main` and catches a bad combination there.
 - **Revisit when:** the project is registered at bestpractices.dev, for its badge; the job's audited endpoints are known, for `block` (D316).
