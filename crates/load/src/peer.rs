@@ -127,8 +127,10 @@ pub async fn pull(settings: &Pulls) -> anyhow::Result<Timings> {
         first_byte: Vec::with_capacity(settings.count),
         last_byte: Vec::with_capacity(settings.count),
     };
+    // One buffer for every pull: past the first, no pull's timings count an allocation and its page faults.
+    let mut raw = Vec::with_capacity(settings.size + 1024);
     for _ in 0..settings.count {
-        let (first, last) = mirror.pull(&digest, settings.size).await?;
+        let (first, last) = mirror.pull(&digest, settings.size, &mut raw).await?;
         timings.first_byte.push(first);
         timings.last_byte.push(last);
     }
@@ -168,8 +170,15 @@ impl Mirror {
         })
     }
 
-    /// Pulls the blob `digest` of `size` bytes, and checks it: how long to the answer's first byte, and to its last.
-    async fn pull(&self, digest: &Digest, size: usize) -> anyhow::Result<(Duration, Duration)> {
+    /// Pulls the blob `digest` of `size` bytes into `raw`, and checks it: how long to the answer's first byte, and to
+    /// its last.
+    async fn pull(
+        &self,
+        digest: &Digest,
+        size: usize,
+        raw: &mut Vec<u8>,
+    ) -> anyhow::Result<(Duration, Duration)> {
+        raw.clear();
         let start = Instant::now();
         let tcp = TcpStream::connect(self.address).await?;
         let mut tls = self
@@ -184,10 +193,9 @@ impl Mirror {
             .as_bytes(),
         )
         .await?;
-        let mut raw = Vec::with_capacity(size + 1024);
         let mut first_byte = None;
         let head = loop {
-            if tls.read_buf(&mut raw).await? == 0 {
+            if tls.read_buf(raw).await? == 0 {
                 bail!("the mirror closed the connection within the head");
             }
             first_byte.get_or_insert_with(|| start.elapsed());
@@ -202,7 +210,7 @@ impl Mirror {
             status.lines().next().unwrap_or_default()
         );
         while raw.len() < head + size {
-            if tls.read_buf(&mut raw).await? == 0 {
+            if tls.read_buf(raw).await? == 0 {
                 bail!("the mirror closed the connection within the body");
             }
         }
