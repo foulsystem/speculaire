@@ -177,7 +177,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** on CRI-O the agent sits in the path of every pull from a mirrored registry, and relays what it fetches from upstream. When it is down, CRI-O pulls from upstream.
 - **Revisit when:** CRI-O gains a per-blob fallback across sources.
 
-## D67: On CRI-O, the agent serves from its own blob cache, which the mirror fills (amends D5, D7; amended by D88, D102, D205)
+## D67: On CRI-O, the agent serves from its own blob cache, which the mirror fills (amends D5, D7; amended by D88, D102, D205, D337)
 
 - **Decision:**
   - On CRI-O, the *blob cache* `/var/lib/speculaire/blobs/` replaces D5's content directory. It holds, by digest, every manifest and blob the mirror served to CRI-O. The peer API and the mirror read from it.
@@ -639,3 +639,24 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - With `mirror.check_access = false`, or for a request without `ns` (D298's Scope), peers still choose what a tag names, and on CRI-O a peer's manifest can name sizes that deny honest peers (`docs/security.md`).
 - **Measured:** not benchmarked: the honest path reads one header of the `HEAD` D310 already sends and compares two digests.
 - **Revisit when:** a registry in use sends no `Docker-Content-Digest`, or the `HEAD`'s form differs from the runtime's.
+
+## D337: The blob cache syncs a blob's data before its rename, off CRI-O's path, and not the directory after it (amends D67)
+
+- **Decision:**
+  - `Writer::commit` syncs the temporary file's data (`sync_data`) after its flush and before the rename into `blobs/`. The directory is not synced after the rename.
+  - The relay commits a blob on a task of its own, spawned once the digest matches and before the last chunk goes out: CRI-O gets the end of the body without waiting for the sync or the rename, D67's order.
+  - A sync or a rename that fails deletes the file, so nothing is under the blob's name, and logs `the blob cache could not keep a blob`, as every failed write of the cache does; the blob was relayed whole all the same.
+  - Shutdown does not wait for these tasks (D39): a commit still running when the runtime ends is lost, its file deleted or cleared from `tmp/` at the next start, and the blob is fetched again at its next pull.
+- **Because:**
+  - A flush only hands the bytes to the kernel: after a power loss or a kernel crash, the rename could be on disk and the data not, an empty, short or zeroed file under the blob's name. Nothing on the node hashes a kept file again: `Cache::open` counts each at its length on disk, a read checks only that length, and the relay and the peer API stream it as it is. The runtime and peers hash what they get, so a torn blob failed every pull of it on the node, and its peers denied this honest node (D52), until it was evicted. A torn manifest of the right length was not even written again: the relay opens one it holds at that length instead (`crates/mirror/src/relay.rs:373-377`).
+  - `sync_data` writes the data and the length that reads it back, so a name in `blobs/` holds the whole blob or nothing.
+  - A rename a crash loses leaves the blob absent, which the cache is built for: the next start clears `tmp/`, and the next pull fetches the blob again. containerd syncs the directory too (v2.4.3 `plugins/content/local/writer.go:97`, `:160`) because its content store is the record images point to; Spegel keeps no blob of its own and serves containerd's (v0.8.3 `pkg/oci/containerd/containerd.go:280`). A directory sync would be a second journal commit per blob for a fetch saved after a crash.
+  - A sync takes about the blob's size over the disk's write rate (Measured), which CRI-O would wait for on each blob's last chunk. Syncing in the body's stream after the last chunk is no way off the path: hyper ends a body of known length once its last byte is written and drops the stream without polling it again, which would drop the commit (v1.13.1 `src/proto/h1/dispatch.rs:411-417`, `src/proto/h1/conn.rs:751-758`), and ends a chunked body only when the stream ends.
+  - Waiting for the commits at shutdown would track every task to save one fetch each; a lost commit leaves the cache whole, the blob absent.
+- **Cost:**
+  - A pull of a blob between the end of its body and its rename finds it absent and fetches it again from peers or upstream, as a pull during its relay always did: the relay shares no fetch in flight. Both copies are kept by rename and counted once. Peers learn of a blob only once it is kept (D67).
+  - A commit in flight at shutdown costs a fetch of the blob at its next pull.
+- **Measured:**
+  - The kind `bench` workflow, 4 rounds, on 2026-12-23, run 51279912564 from `6cd3b74`, with the sync before the last chunk, against run 51279917607 of main at `f5f168a`, dispatched 2 s apart: speculaire's p50 over the 16 cells, geo-mean ratio 0.96 to main (create 0.96, update 0.95); update p50 −0.01 s median (−0.24 to +0.19 s). The baseline, no mirror and so no code of either, came out at 0.85: within the runs' noise. That bench runs containerd only, where nothing writes the blob cache (D244): it shows that path unchanged, and nothing of the sync's cost.
+  - That cost, timed as `sync -d` of a file just written, five times each, in Docker Desktop's Linux VM on an Apple SSD: 2–5 ms for 3 MB, 11–26 ms for 25 MB, 43–61 ms for 100 MB, about 0.5 ms per MB. No bench pulls through the CRI-O relay.
+- **Revisit when:** pulls of one blob at once are seen fetching it twice, or commits queue behind a disk slower than the pulls.

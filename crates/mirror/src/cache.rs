@@ -1,9 +1,10 @@
 //! The *blob cache* of a CRI-O node (D67, D88): every manifest and blob the mirror served, by digest, on disk.
 //!
 //! `<directory>/blobs/<algorithm>/<hex>` holds what is kept; `<directory>/tmp/` holds what is being written. A file
-//! enters `blobs/` by rename once its digest matches, so no file there is partial or wrong. The cache is bounded by its
-//! [`Space`]'s `max_size`, which the blobs in flight claim too (D205): above it, it evicts the least recently served
-//! blobs first, and the blobs of the images CRI-O lists last.
+//! enters `blobs/` by rename once its digest matches and its bytes are on disk, so no file there is partial or wrong.
+//! The relay commits on a task of its own, so CRI-O gets a blob's end without waiting for the disk, and a pull meanwhile
+//! finds the blob absent (D337). The cache is bounded by its [`Space`]'s `max_size`, which the blobs in flight claim too
+//! (D205): above it, it evicts the least recently served blobs first, and the blobs of the images CRI-O lists last.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -294,9 +295,11 @@ impl Writer {
     ///
     /// # Errors
     ///
-    /// When the file cannot be flushed or moved; it is deleted then.
+    /// When the file cannot be flushed, synced or moved; it is deleted then.
     pub async fn commit(mut self, cache: &Cache, digest: &Digest) -> io::Result<()> {
         self.file.flush().await?;
+        // Synced before the rename: a crash leaves the blob whole or absent, never torn under its name (D337).
+        self.file.sync_data().await?;
         let target = cache.path(digest);
         if let Some(parent) = target.parent() {
             tokio::fs::create_dir_all(parent).await?;

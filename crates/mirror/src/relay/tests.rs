@@ -461,6 +461,17 @@ async fn read(answer: Answer) -> Option<Got> {
     Some(got)
 }
 
+/// Whether the cache keeps `digest` within 5 s: the relay keeps a blob on a task of its own once its body ended (D337).
+async fn keeps(relay: &Relay, digest: &Digest) -> bool {
+    for _ in 0..5000 {
+        if relay.cache().contains(digest) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    false
+}
+
 fn is_missing(answer: &Answer) -> bool {
     matches!(answer, Answer::Missing)
 }
@@ -811,7 +822,7 @@ async fn a_blob_is_served_only_below_a_manifest_the_relay_served_and_is_fetched_
         assert_eq!(got.headers["docker-content-digest"], blob.to_string());
         assert_eq!(got.headers["content-length"], bytes.len().to_string());
         assert_eq!(got.headers["content-type"], "application/octet-stream");
-        assert!(relay.cache().contains(&blob), "{blob}");
+        assert!(keeps(&relay, &blob).await, "{blob}");
     }
     // Served again, from the cache: upstream sees no second request, and a range is cut from the file.
     let before = node.registry.requests().len();
@@ -935,7 +946,33 @@ async fn a_blob_whose_bytes_are_not_its_digest_is_never_sent_whole_and_never_kep
         .await
         .unwrap();
     assert!(got.error.is_none() && got.body == image.layers[0].as_ref());
-    assert!(relay.cache().contains(&layer));
+    assert!(keeps(&relay, &layer).await);
+}
+
+/// CRI-O never waits on the cache's disk (D337). The test's runtime has one thread: the task that keeps the blob runs
+/// only once the test yields, after the whole body came.
+#[tokio::test]
+async fn a_blobs_body_ends_before_the_cache_keeps_it() {
+    let node = Node::new().await;
+    let image = Image::new(&node.registry, &[300_000]);
+    let relay = node.relay(1 << 30);
+    read(
+        relay
+            .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
+            .await,
+    )
+    .await
+    .unwrap();
+    let layer = sha(&image.layers[0]);
+    let got = read(relay.pull(pull(Kind::Blob, &by(&layer), false, None)).await)
+        .await
+        .unwrap();
+    assert!(got.error.is_none() && got.body == image.layers[0].as_ref());
+    assert!(
+        !relay.cache().contains(&layer),
+        "the body waited for the blob to be kept"
+    );
+    assert!(keeps(&relay, &layer).await);
 }
 
 #[tokio::test]
@@ -999,7 +1036,7 @@ async fn a_blob_a_peer_holds_is_relayed_from_it_before_upstream_and_kept() {
         got.headers["content-length"],
         image.layers[0].len().to_string()
     );
-    assert!(relay.cache().contains(&layer));
+    assert!(keeps(&relay, &layer).await);
     assert_eq!(node.registry.requests(), ["GET /v2/app/web/manifests/1.0"]);
 }
 
@@ -1135,7 +1172,7 @@ async fn a_seccomp_profile_is_relayed_kept_and_served_to_a_peer_as_an_image_is()
         assert_eq!(got.source, metrics::Source::Upstream);
         assert!(got.error.is_none(), "{:?}", got.error);
         assert!(got.body == bytes.as_ref(), "the bytes differ");
-        assert!(relay.cache().contains(&sha(bytes)));
+        assert!(keeps(&relay, &sha(bytes)).await);
     }
     // A second node asks its registry for the manifest by digest, which a peer never answers for a root (D123), and
     // the first node's peer API for the blobs below it, from the first's cache.
@@ -1203,7 +1240,7 @@ async fn a_wrong_blob_from_a_peer_fails_the_pull_and_the_retry_goes_upstream() {
         .await
         .unwrap();
     assert!(got.error.is_none() && got.body == image.layers[0].as_ref());
-    assert!(relay.cache().contains(&layer));
+    assert!(keeps(&relay, &layer).await);
     assert_eq!(node.registry.requests().len(), 2);
 }
 
@@ -1512,6 +1549,7 @@ async fn above_the_bound_the_blobs_of_unlisted_images_go_before_those_of_listed_
             )
             .await
             .unwrap();
+            assert!(keeps(&relay, &sha(blob)).await);
         }
     }
     // A second image, newer, which the runtime does not list.
@@ -1554,6 +1592,7 @@ async fn above_the_bound_the_blobs_of_unlisted_images_go_before_those_of_listed_
         )
         .await
         .unwrap();
+        assert!(keeps(&relay, &sha(blob)).await);
     }
     let total = relay.cache().size();
     // A bound under the total by a little: the other image's biggest blob is the least recently served among the
@@ -1610,6 +1649,7 @@ async fn the_blobs_of_listed_images_go_least_recently_served_first() {
         )
         .await
         .unwrap();
+        assert!(keeps(&relay, &sha(blob)).await);
     }
     // One byte short of the two layers: the manifest, the config and the layer served first go.
     relay.cache().space().set_max(5999);
@@ -1684,7 +1724,7 @@ async fn a_peer_that_says_another_size_than_the_manifest_is_not_relayed() {
         .unwrap();
     assert_eq!(got.source, metrics::Source::Upstream);
     assert!(got.error.is_none() && got.body == image.layers[0].as_ref());
-    assert!(relay.cache().contains(&layer));
+    assert!(keeps(&relay, &layer).await);
 }
 
 /// A blob of a manifest the relay served is no longer than the manifest says, even from upstream: the relay stops it at
