@@ -8,6 +8,7 @@ use http_body_util::Full;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use secrecy::SecretString;
+use speculaire_registry::testing::ClosedPort;
 use speculaire_runtime::images::{Image as RuntimeImage, RepoDigest, Update};
 use speculaire_runtime::registries::{Credentials, Endpoint, Error as ConfigError};
 use tokio::net::TcpListener;
@@ -555,11 +556,8 @@ async fn crio_gets_upstreams_limit_as_a_429_its_failure_as_a_502_and_a_404_only_
         &relay.pull(pull(Kind::Blob, &by(&gone), false, None)).await
     ));
     // A registry that does not answer is a failure.
-    let dead = {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        listener.local_addr().unwrap()
-    };
-    node.sources(vec![source(dead, Credentials::Anonymous)]);
+    let dead = ClosedPort::hold();
+    node.sources(vec![source(dead.address(), Credentials::Anonymous)]);
     let relay = node.relay(1 << 30);
     assert_eq!(
         refusal(
@@ -575,13 +573,10 @@ async fn crio_gets_upstreams_limit_as_a_429_its_failure_as_a_502_and_a_404_only_
 async fn of_every_sources_miss_crio_gets_the_limit_before_the_failure_before_the_404() {
     let node = Node::new().await;
     let mirror = Registry::start().await;
-    let dead = {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        listener.local_addr().unwrap()
-    };
+    let dead = ClosedPort::hold();
     node.sources(vec![
         source(mirror.address, Credentials::Anonymous),
-        source(dead, Credentials::Anonymous),
+        source(dead.address(), Credentials::Anonymous),
         source(node.registry.address, Credentials::Anonymous),
     ]);
     let relay = node.relay(1 << 30);
@@ -1401,12 +1396,9 @@ async fn an_admin_mirror_is_tried_before_the_registry_and_a_dead_one_is_skipped(
     let image = Image::new(&node.registry, &[100]);
     let mirror = Registry::start().await;
     // The mirror answers 404 to everything but a blob; a dead one is a port nobody listens on.
-    let dead = {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        listener.local_addr().unwrap()
-    };
+    let dead = ClosedPort::hold();
     node.sources(vec![
-        source(dead, Credentials::Anonymous),
+        source(dead.address(), Credentials::Anonymous),
         source(mirror.address, Credentials::Anonymous),
         source(node.registry.address, Credentials::Anonymous),
     ]);

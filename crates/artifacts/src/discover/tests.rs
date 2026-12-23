@@ -15,6 +15,7 @@ use speculaire_mirror::fetch::Settings;
 use speculaire_oci::referrers::{
     BUNDLE, COSIGN_ATTESTATION, EMPTY, INDEX, MANIFEST, SIMPLE_SIGNING,
 };
+use speculaire_registry::testing::ClosedPort;
 use speculaire_runtime::content::{self, Blob, Content};
 use speculaire_runtime::registries::{
     Credentials, Endpoint, Error as ConfigError, Reloaded, Source,
@@ -451,9 +452,10 @@ async fn the_api_pages_are_followed_and_no_fallback_tag_is_asked() {
 /// The next page's link is below the root of the candidate that answered, not of the first.
 #[tokio::test]
 async fn the_api_pages_of_a_later_candidate_are_followed_below_its_root() {
+    let closed = ClosedPort::hold();
     let first = Endpoint {
         root: "/v2/prefixed".to_owned(),
-        ..Endpoint::new(false, closed().await)
+        ..Endpoint::new(false, closed.address().to_string())
     };
     let test = Test::with(Limits::new(1024), |registry| {
         vec![first, registry.endpoint()]
@@ -776,23 +778,14 @@ impl Capture {
     }
 }
 
-/// An address nothing listens on.
-async fn closed() -> String {
-    TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string()
-}
-
 #[tokio::test]
 async fn an_upstream_that_does_not_answer_warns_once_then_is_an_info_line() {
     let capture = Capture::default();
     let _installed = capture.install();
-    let closed = closed().await;
+    let closed = ClosedPort::hold();
+    let address = closed.address().to_string();
     let test = Test::with(Limits::new(1024), |_| {
-        vec![Endpoint::new(false, closed.clone())]
+        vec![Endpoint::new(false, address.clone())]
     })
     .await;
 
@@ -813,7 +806,7 @@ async fn an_upstream_that_does_not_answer_warns_once_then_is_an_info_line() {
     let lines = capture.unanswered();
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(
-        lines[0].contains(" WARN ") && lines[0].contains(&closed),
+        lines[0].contains(" WARN ") && lines[0].contains(&address),
         "{lines:?}"
     );
     assert!(lines[1].contains(" INFO "), "{lines:?}");
@@ -823,8 +816,9 @@ async fn an_upstream_that_does_not_answer_warns_once_then_is_an_info_line() {
 async fn a_candidate_that_does_not_answer_warns_though_the_next_answers() {
     let capture = Capture::default();
     let _installed = capture.install();
-    let closed = closed().await;
-    let first = Endpoint::new(false, closed.clone());
+    let closed = ClosedPort::hold();
+    let address = closed.address().to_string();
+    let first = Endpoint::new(false, address.clone());
     let test = Test::with(Limits::new(1024), |registry| {
         vec![first, registry.endpoint()]
     })
@@ -837,7 +831,7 @@ async fn a_candidate_that_does_not_answer_warns_though_the_next_answers() {
     assert!(
         lines
             .first()
-            .is_some_and(|line| line.contains(" WARN ") && line.contains(&closed)),
+            .is_some_and(|line| line.contains(" WARN ") && line.contains(&address)),
         "{lines:?}"
     );
 }

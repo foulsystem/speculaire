@@ -10,6 +10,8 @@ mod client;
 mod connect;
 pub mod link;
 pub mod retry_after;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod token;
 
 pub use client::{Client, Error, HEADER_TIMEOUT, Request, Response};
