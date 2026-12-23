@@ -508,6 +508,43 @@ async fn a_member_the_load_balancer_no_longer_lists_is_no_longer_streamed_to() {
 }
 
 #[tokio::test]
+async fn a_refreshed_list_from_a_node_outside_the_last_list_is_not_taken() {
+    let mut test = Test::start(&[]).await;
+    let holdings = Arc::new(Holdings::default());
+    holdings.add(Source::Content, &digest(1));
+    let a = test.agent("node-a", &holdings, None);
+    let peer = SocketAddr::from(([127, 0, 0, 1], PEER_PORT));
+    test.wait(&digest(1), &[("node-a", peer)]).await;
+    // Past 5 s, the end of the stream to cp-2 is a drop, which asks `Members` again (D98).
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    // A worker's key now answers behind the load balancer, listing itself alone (D334).
+    test.reflectors.remove(1).stop().await;
+    let listener = TcpListener::bind(test.members[1].address).await.unwrap();
+    let worker = Member {
+        node: "node-x".to_owned(),
+        address: test.members[1].address,
+    };
+    let credentials = credentials(&test.cluster, &test.dir, "node-x");
+    let impostor = Reflector::spawn(listener, &credentials, Settings::new(vec![worker])).unwrap();
+    let image = Reference::parse_docker_ref("registry.example/app:1").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        assert_eq!(
+            impostor.pushes().prewarm("node-a", &image),
+            Err(PushError::NoStream)
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The agent still streams to cp-1, of the last list.
+    assert_eq!(
+        test.reflectors[0].pushes().prewarm("node-a", &image),
+        Ok(())
+    );
+    impostor.stop().await;
+    a.stop().await;
+}
+
+#[tokio::test]
 async fn only_a_member_pushes_and_its_pushes_reach_the_channel() {
     // The load balancer lists cp-2 alone: the agent streams to cp-2, not to cp-1 (D184).
     let test = Test::start(&["cp-2"]).await;

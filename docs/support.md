@@ -94,6 +94,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **Connections without a key or a request** each take a handshake slot of the peer API, the mirror or a reflector for up to 10 s, 5 s on a reflector, past 1024 at once delaying new connections; on the status listener, past 64, they delay the kubelet's probes and the scrapes (D307).
 - **Reflector memory:** at 10,000 agents a reflector needs a memory limit above 384 MiB (D206).
 - **A reflector down for long:** each agent tries it about every 5 s, and after a minute logs a `warn` at each failure (D275).
+- **Replacing every reflector at once:** an agent takes a new list only from a member of its last one, or after a minute with no stream up, so it streams to no reflector for up to 70 s. A member taken out of the list but left running keeps the agents on the old list until it stops (D334).
 - **More than 4 CPUs:** the agent runs 4 worker threads, so concurrent pulls and a reflector's streams share 4 cores (D245).
 - **Native histograms** appear only in the protobuf exposition: a scraper that asks for text, or a backend without native histograms, sees counters and gauges only (D34).
 - **The heap has no allocator hardening:** plain mimalloc, without secure mode (D217).

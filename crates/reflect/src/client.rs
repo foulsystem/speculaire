@@ -396,11 +396,13 @@ async fn supervise(shared: Arc<Shared>, stop: CancellationToken) {
     let mut streams: HashMap<Member, (CancellationToken, JoinHandle<()>)> = HashMap::new();
     let mut backoff = backoff::Backoff::new(fastrand::u64(..));
     let mut outage = Outage::default();
+    let mut cut_off = Outage::default();
     loop {
+        let vouchers = vouchers(streams.keys(), &shared.links(), &mut cut_off);
         // A load balancer that hangs holds the call for up to `DIAL` and `CALL`: stopping does not wait for it.
         let asked = tokio::select! {
             () = stop.cancelled() => break,
-            asked = ask_members(&shared) => asked,
+            asked = ask_members(&shared, &vouchers) => asked,
         };
         let wait = match asked {
             Ok(members) => {
@@ -461,17 +463,36 @@ enum MembersError {
     Call(#[from] CallError),
     #[error("the reflector that answered, {0:?}, is not in the members it returned")]
     Stranger(String),
+    #[error("the reflector that answered, {0:?}, is not in the last list of members")]
+    Unvouched(String),
 }
 
-/// The members, from the first address of the load balancer that answers, checked against the node that answered.
-async fn ask_members(shared: &Shared) -> Result<Vec<Member>, MembersError> {
+/// The nodes a refreshed list must come from: those of the last list, `taken`, while a stream to one is up, in `links`,
+/// or was within [`PATIENCE`]. None before the first list, nor once `cut_off` from every member for [`PATIENCE`],
+/// which leaves the first list's rule alone: a list replaced whole cannot strand the agent (D334).
+fn vouchers<'a>(
+    taken: impl Iterator<Item = &'a Member>,
+    links: &HashMap<String, mpsc::Sender<Ask>>,
+    cut_off: &mut Outage,
+) -> Vec<&'a str> {
+    if !links.is_empty() {
+        cut_off.ended();
+    } else if cut_off.failed() {
+        return Vec::new();
+    }
+    taken.map(|member| member.node.as_str()).collect()
+}
+
+/// The members, from the first address of the load balancer that answers, checked against the node that answered
+/// and `vouchers`.
+async fn ask_members(shared: &Shared, vouchers: &[&str]) -> Result<Vec<Member>, MembersError> {
     let Config { host, port, .. } = &shared.config;
     let addresses = tokio::net::lookup_host((host.as_str(), *port))
         .await
         .map_err(|err| MembersError::Resolve(host.clone(), err))?;
     let mut last = MembersError::NoAddress(host.clone());
     for address in addresses {
-        match members_at(address, shared).await {
+        match members_at(address, shared, vouchers).await {
             Ok(members) => return Ok(members),
             Err(err) => last = err,
         }
@@ -479,16 +500,22 @@ async fn ask_members(shared: &Shared) -> Result<Vec<Member>, MembersError> {
     Err(last)
 }
 
-async fn members_at(address: SocketAddr, shared: &Shared) -> Result<Vec<Member>, MembersError> {
+async fn members_at(
+    address: SocketAddr,
+    shared: &Shared,
+    vouchers: &[&str],
+) -> Result<Vec<Member>, MembersError> {
     let Link { mut tls, node, .. } = dial(address, shared.credentials.client_any()).await?;
     let response = tokio::time::timeout(CALL, ask_once(&mut tls))
         .await
         .map_err(|_| CallError::Timeout)??;
     let members = members(response);
-    if members.iter().any(|member| member.node == node) {
-        Ok(members)
-    } else {
+    if !members.iter().any(|member| member.node == node) {
         Err(MembersError::Stranger(node))
+    } else if !vouchers.is_empty() && !vouchers.contains(&node.as_str()) {
+        Err(MembersError::Unvouched(node))
+    } else {
+        Ok(members)
     }
 }
 
@@ -618,6 +645,41 @@ mod tests {
         // A success ends it.
         outage.ended();
         assert!(!outage.failed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_last_list_vouches_until_no_stream_has_been_up_for_sixty_seconds() {
+        let taken = ["cp-1", "cp-2"].map(|node| Member {
+            node: node.to_owned(),
+            address: SocketAddr::from(([10, 0, 0, 1], 7483)),
+        });
+        let down = HashMap::new();
+        let up = HashMap::from([("cp-1".to_owned(), mpsc::channel(1).0)]);
+        let mut cut_off = Outage::default();
+        // Before the first list, nothing vouches.
+        assert_eq!(vouchers([].iter(), &down, &mut cut_off), Vec::<&str>::new());
+        assert_eq!(vouchers(taken.iter(), &up, &mut cut_off), ["cp-1", "cp-2"]);
+        // Every stream down: the last list vouches for sixty seconds more.
+        assert_eq!(
+            vouchers(taken.iter(), &down, &mut cut_off),
+            ["cp-1", "cp-2"]
+        );
+        tokio::time::advance(PATIENCE.saturating_sub(Duration::from_millis(1))).await;
+        assert_eq!(
+            vouchers(taken.iter(), &down, &mut cut_off),
+            ["cp-1", "cp-2"]
+        );
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert_eq!(
+            vouchers(taken.iter(), &down, &mut cut_off),
+            Vec::<&str>::new()
+        );
+        // A stream back ends the cut.
+        assert_eq!(vouchers(taken.iter(), &up, &mut cut_off), ["cp-1", "cp-2"]);
+        assert_eq!(
+            vouchers(taken.iter(), &down, &mut cut_off),
+            ["cp-1", "cp-2"]
+        );
     }
 
     #[test]
