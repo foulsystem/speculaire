@@ -182,7 +182,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured:** the relay suite, which restarts the worker's agent several times a test, 4 runs each on a local CRI-O 1.36 cluster. Before: the control plane's retries towards the worker reached 58 s, its stream was up 4 to 38 % of each run, and the longest stretch without one was 19 to 66 s. After: retries stayed within 5.3 s except while that reflector was down for 21 s or more, the stream was up 34 to 60 %, and the longest stretch without one was 5 to 41 s.
 - **Revisit when:** a reflector sends `STOPPING` for anything other than its own stop.
 
-## D181: A seed's rank is a SHA-256 of the image reference as written and the node identity (amends D51)
+## D181: A seed's rank is a SHA-256 of the image reference as written and the node identity (amends D51; amended by D329)
 
 - **Decision:**
   - A node's rank for an image is the first 8 bytes, big-endian, of SHA-256 over `image ‖ 0x00 ‖ node identity`. The `prewarm.seeds` highest are the seeds, best first; a tie goes to the smaller node name. `speculaire_reflect::seeds` computes it, and its test pins three cases computed with `shasum`.
@@ -506,3 +506,11 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Decision:** at a frame's length, `frame::Reader` reserves the body's size up to 1 KiB (`frame::KEEP`). Past that it reads at most the rest of the body at a time, and grows the buffer only once full, by at most what it holds, ending at the body's size.
 - **Because:** the reader reserved and zeroed the whole body at its length: a node could make a reflector, or a member its agents, allocate 4 MiB per connection with 4 bytes and hold it until the 40 s silence. Now a buffer is at most twice the bytes that arrived, past 1 KiB. A frame up to 1 KiB still takes one allocation, and the buffer still ends at the largest frame's size.
 - **Revisit when:** a steady frame grows past 1 KiB, and its extra allocations show in `just bench-micro`.
+
+## D329: Seeds are picked by selection over every node's rank, not by sorted insertion (amends D181)
+
+- **Decision:** `seeds` ranks every node into one vector, takes the best `prewarm.seeds` with `select_nth_unstable` and sorts them; when a node repeats among them, it sorts and dedups the whole vector instead. The ranks and their order are D181's.
+- **Because:** D181's sorted insertion moved up to `count` ranks per node. A wave's round picks, by this rank, up to 4 agents per agent sent before it (D185), so `count` reaches the node count, and the insertion became quadratic: 7.7 ms for 10k nodes.
+- **Cost:** one rank per node, 24 B, is allocated and freed at each pick: 240 KB over 10k nodes, where D181 allocated only the result.
+- **Measured:** `just bench-micro`, `speculaire-reflect`'s `seed`, 10k nodes, on an Apple M5: 2 seeds, median 475 µs, against 464 µs; 10k seeds, with the bench changed by hand, 578 µs, against 7.65 ms.
+- **Revisit when:** the allocation shows in a reflector's profile at a wave's start.

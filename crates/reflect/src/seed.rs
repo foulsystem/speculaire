@@ -10,7 +10,7 @@ use aws_lc_rs::digest::{Context, SHA256};
 /// Every member streaming with the same nodes picks the same seeds, whatever their order (D51). `image` is the
 /// reference as `prewarm.images` writes it. A node ranks by the first 8 bytes, big-endian, of SHA-256 over
 /// `image ‖ 0x00 ‖ node`, highest first, a tie going to the smaller node name: the protocol fixes this, so changing it
-/// is a breaking change (D181). A node named twice counts once. It allocates only its result.
+/// is a breaking change (D181). A node named twice counts once. It allocates one rank per node, and keeps them.
 pub fn seeds<'a, I>(
     image: &str,
     nodes: I,
@@ -20,20 +20,23 @@ where
     I: IntoIterator<Item = &'a str>,
 {
     let count = usize::try_from(count.get()).unwrap_or(usize::MAX);
-    let nodes = nodes.into_iter();
-    let (fewest, most) = nodes.size_hint();
     // Best first: sorted on the rank, which `Reverse` makes ascending.
-    let mut ranked: Vec<(Reverse<u64>, &str)> =
-        Vec::with_capacity(count.min(most.unwrap_or(fewest)));
-    for node in nodes {
-        let rank = (Reverse(score(image, node)), node);
-        if let Err(at) = ranked.binary_search(&rank)
-            && at < count
-        {
-            ranked.truncate(count - 1);
-            ranked.insert(at, rank);
-        }
+    let mut ranked: Vec<(Reverse<u64>, &str)> = nodes
+        .into_iter()
+        .map(|node| (Reverse(score(image, node)), node))
+        .collect();
+    // The best `count` in linear time, then sorted; all of them only when a node repeats among those.
+    let best = if count < ranked.len() {
+        ranked.select_nth_unstable(count).0
+    } else {
+        ranked.as_mut_slice()
+    };
+    best.sort_unstable();
+    if best.iter().zip(best.iter().skip(1)).any(|(a, b)| a == b) {
+        ranked.sort_unstable();
+        ranked.dedup();
     }
+    ranked.truncate(count);
     ranked.into_iter().map(|(_, node)| node)
 }
 
