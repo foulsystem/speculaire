@@ -73,7 +73,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - We port parts of containerd and NRI (D9, D17, D29), and Apache-2.0 §4 requires keeping their notices.
 - **Revisit when:** —
 
-## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316, D338)
+## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316, D338, D339)
 
 - **Decision:**
   - **Workflow:**
@@ -333,7 +333,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured (M2 step 00, arm64):** `just oracle` runs both tests in under 2 s once built.
 - **Revisit when:** containerd exports the host config parsers: drop the linkname.
 
-## D71: cargo-vet gates every crate version of `Cargo.lock` inside `required` (amends D27; amended by D265, D290)
+## D71: cargo-vet gates every crate version of `Cargo.lock` inside `required` (amends D27; amended by D265, D290, D339)
 
 - **Decision:**
   - `supply-chain/` holds cargo-vet's store. It imports the audit sets of mozilla, google, bytecode-alliance, zcash, isrg and embark-studios, trusts the nine crates.io publishers those sets already trust (dtolnay, cuviper, epage, kennykerr, BurntSushi, Amanieu, alexcrichton, seanmonstar, sunfishcode), and exempts the rest. Every crate is held to cargo-vet's default, `safe-to-deploy`.
@@ -1527,7 +1527,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - #547, ``e2e-nightly fails``, predates the title and stays open until a person closes it.
 - **Revisit when:** a failure that deserves a page rather than an issue, or a scheduled workflow whose run the issue cannot link to its cause.
 
-## D315: the shared workflows come from `foulsystem/.github`, pinned by commit SHA; Trivy, dependency review and Security Insights join them (amends D27, D265)
+## D315: the shared workflows come from `foulsystem/.github`, pinned by commit SHA; Trivy, dependency review and Security Insights join them (amends D27, D265; amended by D339)
 
 - **Decision:** `lint.yml`, `renovate.yml`, `commit-check.yml`, `betterleaks.yml`, `betterleaks-github.yml`, `dependency-review.yml`, `trivy-fs.yml` and `security-insights.yml` call the reusable workflows of `foulsystem/.github` at the commit SHA of its `main`, with a `# main` comment. `spnngl/.github` is no longer called.
   - **Renovate** bumps the SHA (`foulsystem/.github` is enabled in `renovate.json5`, against the shared preset), and the pull request merges once the ruleset's checks pass (D265).
@@ -1602,3 +1602,18 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - A weekly workflow holds `just ci-streak` until it has 3 scheduled runs (D250, D257).
   - Branch-Protection loses the points of up-to-date branches: requiring them would make every open pull request rebase and rerun its checks after each merge, while `ci.yml` runs again on every push to `main` and catches a bad combination there.
 - **Revisit when:** the project is registered at bestpractices.dev, for its badge; the job's audited endpoints are known, for `block` (D316).
+
+## D339: RustSec advisories leave `required`; `dependency-review` is required instead (amends D27, D71, D315)
+
+- **Decision:**
+  - `ci.yml`'s `deps (deny)` leg runs `just deny`, now `cargo deny check licenses bans sources`; `just vet` stays in it (D71). `just deny advisories` runs the rest.
+  - `advisories.yml` runs `just deny advisories` daily at 05:00 UTC, by hand, and on each pull request and push to `main` that changes `Cargo.lock`, outside `required`. `alert.yml` watches its scheduled run (D314). `fuzz/Cargo.lock` is not a trigger: cargo-deny reads the main workspace only. `oracle/go.sum` is not one either: `trivy-fs` scans it (D315).
+  - The `main` ruleset requires `dependency-review / Dependency Review` beside `required`, `commit-check / Commit Check` and `betterleaks / Secret Scanning`. Its caller runs on every pull request, with no path filter, so the check never stays pending.
+- **Because:**
+  - An advisory published against a crate `Cargo.lock` already holds failed `required` on every open pull request, whatever it changed, until someone bumped or ignored the crate.
+  - `dependency-review` fails only on what a pull request adds or changes, from the GitHub Advisory Database, which imports RustSec's. A vulnerable version a Renovate bump brings still stops the merge; one found later on an old version opens the daily run's issue.
+  - The pull request run of `advisories` shows the unmaintained and yanked crates a change of `Cargo.lock` brings, which the Advisory Database does not list.
+- **Cost:**
+  - Between a RustSec advisory and the next daily run, nothing reports it; the Advisory Database can lag RustSec, and an unmaintained or yanked crate a pull request adds fails a check that does not block the merge.
+  - The reusable job blocks egress but for its four hosts. For a dependency whose repository the GitHub API does not know it asks deps.dev, and an unreachable deps.dev fails it with "fetch failed" (`foulsystem/.github` `dependency-review.yml` header, at 0bdb932); a rerun clears it (`docs/operations.md`).
+- **Revisit when:** the Advisory Database stops importing RustSec, or `dependency-review` fails on outages more than about once a month.

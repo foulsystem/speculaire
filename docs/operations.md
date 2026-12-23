@@ -286,3 +286,7 @@ Histograms are native and served only over protobuf, so Prometheus must have nat
 | `speculaire_nri_connected` | 0 for more than 1 min: with `required_plugins`, container creation is rejected (D41) |
 | `count by (node) (kube_node_info) unless on (node) count by (node) (kube_pod_info{namespace="<namespace>", created_by_name=~"<release>-(agent\|reflector)"})`, from kube-state-metrics | A node for more than 10 min, other than those the chart's `nodeSelector` leaves out: the node runs no speculaire pod, so no gate, as when it carries the label `speculaire.spnngl.github.io/disabled`, which its own kubelet may set ([`security.md`](security.md#boundaries)) |
 | `speculaire_gate_seconds` | p99 above half of `plugin_request_timeout`: a timeout fails the container under `enforce` on containerd from 2.3.8 and 2.4.3 and CRI-O from 1.38, and starts it ungated otherwise (D41, D198, D254) |
+
+## Pull requests: `dependency-review` fails with "fetch failed"
+
+For contributors. `dependency-review`, a check the `main` ruleset requires, blocks the network but for the GitHub API, the Scorecard API and deps.dev. For a dependency whose repository the GitHub API does not know, it asks deps.dev, and fails with `fetch failed` when deps.dev does not answer. It says nothing about the dependency: rerun the job (`gh run rerun <run-id> --failed`). RustSec advisories against crates already in `Cargo.lock` come from the daily `advisories` run and its issue, outside the required checks (D339).
