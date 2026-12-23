@@ -4,6 +4,8 @@ use crate::{Cluster, Failure, Runtime};
 
 /// The chart's default `gate.tolerateAnnotation`, which it sets on its pods.
 pub const TOLERATE: &str = "speculaire.spnngl.github.io/tolerate-missing-plugins";
+/// The validator's message for a container created while the agent is not registered.
+pub const MISSING: &str = r#"required plugin "speculaire" not present"#;
 /// containerd's config, which holds the validator's section.
 const CONTAINERD: &str = "/etc/containerd/config.toml";
 /// containerd's config as `just e2e-up` left it, while [`Required`]'s section is in.
