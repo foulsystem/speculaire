@@ -226,21 +226,29 @@ impl Cache {
     pub fn evict(&self, protected: &HashSet<Digest>) -> Vec<Digest> {
         let mut evicted = Vec::new();
         let max = self.space.max();
-        loop {
-            let victim = {
+        // Ordered once, not per victim: the state is locked meanwhile, and every hit takes it.
+        let mut order: Vec<(bool, u64, Digest)> = self
+            .state()
+            .entries
+            .iter()
+            .map(|(digest, entry)| (protected.contains(digest), entry.last, digest.clone()))
+            .collect();
+        order.sort_unstable_by_key(|(protected, last, _)| (*protected, *last));
+        for (_, last, digest) in order {
+            {
                 let state = self.state();
                 if state.total + self.space.claimed() <= max {
                     break;
                 }
-                state
+                // Served since it was ordered, or gone: it is no longer among the least recently served.
+                if state
                     .entries
-                    .iter()
-                    .min_by_key(|(digest, entry)| (protected.contains(*digest), entry.last))
-                    .map(|(digest, _)| digest.clone())
-            };
-            let Some(digest) = victim else {
-                break;
-            };
+                    .get(&digest)
+                    .is_none_or(|entry| entry.last != last)
+                {
+                    continue;
+                }
+            }
             match std::fs::remove_file(self.path(&digest)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
