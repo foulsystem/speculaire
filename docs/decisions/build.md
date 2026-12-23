@@ -374,7 +374,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - In PR #22, the upload failed with `Coverage upload failed (HTTP 404): Not Found` on `PUT /repos/spnngl/speculaire/code-coverage/report`, with Code Quality enabled and no code coverage setting in the repository's settings.
 - **Revisit when:** the upload API accepts this repository's reports: make a failed upload fail the job again, and check that a pull request lowering coverage is blocked. Or when the first pull request from a fork arrives.
 
-## D74: cargo-mutants tests the diff of each pull request, in shards, outside `required` (amends D27; amended by D125, D293, D341)
+## D74: cargo-mutants tests the diff of each pull request, in shards, outside `required` (amends D27; amended by D125, D293, D341, D342)
 
 - **Decision:**
   - `just mutants` runs cargo-mutants on a worktree of `HEAD`, with `.cargo/mutants.toml`: nextest as the test tool (D72), every feature, every package's tests for each mutant (`test_workspace`), `e2e/**` excluded. `fuzz/` is a workspace of its own, which cargo-mutants never lists, so it needs no glob (`just mutants-stale` reports one as matching no file). `just mutants-diff` limits the run to the mutants of a diff against `origin/main`; `just mutants-stale` fails on an exclusion that matches no mutant, naming it.
@@ -1428,12 +1428,12 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** seven more crates in `Cargo.lock` and three exemptions to renew. Each model is code to keep beside the code it checks. A nightly failure reproduces only once its seed is committed.
 - **Revisit when:** a candidate above gains a mutant its examples miss, or the nightly job finds nothing in six months.
 
-## D293: Mutants build with line tables, stop at the first failure, and `mutants-diff` tries each package's own tests first (amends D74, D125)
+## D293: Mutants build with line tables, stop at the first failure, and `mutants-diff` tries each package's own tests first (amends D74, D125; amended by D342)
 
 - **Decision:**
   - cargo-mutants builds with the `mutants` profile of `Cargo.toml`, `dev` with `debug = "line-tables-only"`, and passes nextest `--max-fail=1:immediate`, which kills the running tests at the first failure (`.cargo/mutants.toml`). Both hold for `just mutants`, `just mutants-diff` and CI's shards. A hang with no failure is still killed after 2 minutes and caught (D74).
   - `just mutants-diff` runs `just mutants` twice: each mutant against its own package's tests (`--test-workspace=false`), then, with `--iterate`, those it missed or timed out on against every package's. A first pass that misses none is the only one; otherwise the second's `mutants.out` holds the result, with the first's catches in `previously_caught.txt` and its run in `mutants.out.old`.
-  - CI's shards keep one pass over every package's tests: `--iterate` drops the caught mutants before `--shard` splits the rest, so a shard's second pass would test another shard's mutants.
+  - CI's shards keep one pass over every package's tests: `--iterate` drops the caught mutants before `--shard` splits the rest, so a shard's second pass would test another shard's mutants. D342 gives them two passes, the second without `--shard`.
 - **Because:**
   - A mutant's build rebuilds and relinks the test binaries of every package above the mutated one, and full debuginfo doubles it.
   - After the first failure, the mutant is caught, and nextest waited for the slowest test still running: `apps/speculaire/tests/load.rs`'s, 17 s.
@@ -1441,6 +1441,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured (2026-12-13, cargo-mutants 27.1.0, nextest 0.9.152, dev image on Docker Desktop with 10 CPUs, macOS host):**
   - **d8a13811's diff** (`crates/mirror`, `crates/registry`): 26 mutants, 12 caught, 14 unviable, 0 missed in every run. Before: 708 s, a caught mutant's build 17–25 s and tests 18–21 s, one hang 128 s. Line tables: 552 s, builds 9–13 s. First failure: 536 s, tests 3–8 s. Package's tests only: 219 s. Line tables and first failure over every package's tests, as a shard runs: 374 s. The new `mutants-diff`: 178 s, its first pass catching all (224 s on the `mutants` profile's first build).
   - **Two passes, without the other changes:** 8ec0b08a's diff (`crates/agent`), 6 mutants, 3 caught and 3 unviable, takes 159 s before and 28 s. 12633907's (`crates/agent`, `crates/artifacts`), 17 mutants, 16 caught and 1 unviable, takes 578 s before and 140 s: the first pass, 106 s, misses `serve.rs`'s `run -> Ok(())`, which the second, 34 s, catches through `apps/speculaire`'s tests.
+  - **CI's shards, in two passes (D342), 2026-12-23 on `ubuntu-26.04`:** shard 9 of 56 over the whole tree takes 2 820 s in one pass over every package's tests and 518 s in two, with the same 60 caught; shard 37 takes 8 940 s and 489 s, with the same 99 caught and 1 missed (run 51369048761).
 - **Cost:** a mutant missed by its package's tests is built and tested twice. A test that fails by chance on a mutant still counts it caught, now without the rest of the run.
 - **Revisit when:** cargo-mutants can shard after `--iterate`, so CI's shards can take two passes too, or most local runs need the second pass.
 
@@ -1650,6 +1651,22 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a mutant that legitimately needs more than 12 GB counts as caught. The variables a test reads must be listed in the step. `sudo` and `systemd-run` are those of GitHub's hosted Ubuntu runners; a self-hosted runner without them fails the shard.
 - **Revisit when:** the runners change size, or a test of the unmutated tree nears the cap.
 
+## D342: Each mutants shard runs two passes, the second without the shard's filter (amends D74, D293)
+
+- **Decision:** `just mutants-twice`, which `mutants.yml`'s shards and `just mutants-diff` run, tests each mutant its arguments choose against its own package's tests (`--test-workspace=false`), then, when some were missed or timed out, those against every package's. The second pass runs `--iterate` with no filter and no baseline: its `previously_caught.txt` is the tree's whole list (`--list --colors=never`) less the first pass's `missed.txt` and `timeout.txt`, so it tests exactly those. `target/mutants/outcomes.json` holds both passes' counts: the caught and unviable of both, the missed and timed out of the second. It is foulwaf's recipe (its D96), at v0.2.0.
+- **Because:**
+  - D293 kept CI's shards to one pass because `--iterate` drops the caught mutants before `--shard` splits the rest. Without `--shard`, and with a `previously_caught.txt` naming all but the shard's own misses, the second pass tests no other shard's mutants.
+  - Only the workspace's tests make a mutant's build relink every package's test binaries; the first pass builds and runs its package's alone, and catches most mutants (D293).
+- **Measured (2026-12-23, `ubuntu-26.04`, cargo-mutants 27.1.0, PR #606, run 51369048761):** shards 9 and 37 of 56 over the whole tree, the same commit, one pass over the workspace's tests against two:
+
+  | Shard | One pass | Two passes |
+  |---|---|---|
+  | 9 | 2 820 s: 60 caught, 41 unviable | 518 s: 332 s for 101 mutants, 57 caught, 3 missed, 41 unviable; the list under 1 s; 186 s for the 3, caught |
+  | 37 | 8 940 s: 99 caught, 1 missed, 1 unviable | 489 s: 6 minutes for 101 mutants, 99 caught, 1 missed, 1 unviable; 2 minutes for the 1, missed again |
+
+  The results are the same, in a fifth to an eighteenth of the time. The mutant missed both ways is `crates/registry-config/src/go.rs:351:21`, `>` to `>=` in `parse_duration`.
+- **Cost:** a mutant its package's tests miss is built and tested twice. The second pass finds the first's misses by name: if cargo-mutants' `--list` and `missed.txt` ever named a mutant differently, it would test the whole tree, until the job's timeout.
+- **Revisit when:** cargo-mutants applies `--shard` after `--iterate` itself, or changes how it names mutants.
 
 ## D347: A failed e2e pull saves the node's state beside the journals, and the e2e agents log the peer fetch at debug (amends D69)
 
