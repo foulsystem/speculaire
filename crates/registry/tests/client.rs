@@ -22,6 +22,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig};
 use secrecy::SecretString;
+use speculaire_registry::testing::ClosedPort;
 use speculaire_registry::{Client, Error, Request};
 use speculaire_runtime::registries::{ClientCert, Credentials, Endpoint, Tls};
 use tokio::net::TcpListener;
@@ -745,9 +746,8 @@ async fn a_loop_of_redirects_is_an_error() {
 
 #[tokio::test]
 async fn an_endpoint_that_is_down_is_an_error_naming_it() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
+    let closed = ClosedPort::hold();
+    let address = closed.address();
     let endpoint = Endpoint::new(false, address.to_string());
     let err = Client::new()
         .send(&endpoint, &Credentials::Anonymous, &get("/", "a"))
@@ -761,9 +761,8 @@ async fn an_endpoint_that_is_down_is_an_error_naming_it() {
 async fn a_dial_timeout_bounds_the_connects_even_when_the_trust_has_a_client() {
     let client = Client::new();
     // The client of the default trust, made by an endpoint without a `dial_timeout`.
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let refusing = Endpoint::new(false, listener.local_addr().unwrap().to_string());
-    drop(listener);
+    let closed = ClosedPort::hold();
+    let refusing = Endpoint::new(false, closed.address().to_string());
     client
         .send(&refusing, &Credentials::Anonymous, &get("/", "a"))
         .await

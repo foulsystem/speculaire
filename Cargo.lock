@@ -3226,6 +3226,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "speculaire-registry",
  "speculaire-runtime",
  "thiserror",
  "tokio",

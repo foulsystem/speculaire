@@ -35,6 +35,7 @@ hyper = { workspace = true, features = ["server"] }
 hyper-util.workspace = true
 metrics-exporter-prometheus.workspace = true
 speculaire-pki = { workspace = true, features = ["testing"] }
+speculaire-registry = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true

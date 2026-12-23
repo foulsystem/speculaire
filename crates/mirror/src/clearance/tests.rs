@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use http_body_util::Empty;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
+use speculaire_registry::testing::ClosedPort;
 use speculaire_runtime::registries::{self, Credentials, Endpoint, Error, Source};
 use tokio::net::TcpListener;
 
@@ -244,10 +245,11 @@ async fn while_upstream_fails_a_manifest_last_seen_open_stays_open_and_another_i
     assert_eq!(upstream.seen(), Vec::<String>::new());
     // Upstream gone, or no registry config: closed.
     assert!(!closed().open(NAME, Reference::Tag("1")).await);
-    let gone = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = gone.local_addr().unwrap();
-    drop(gone);
-    let clearance = Clearance::new(Arc::new(At(vec![address.to_string()])), String::new());
+    let gone = ClosedPort::hold();
+    let clearance = Clearance::new(
+        Arc::new(At(vec![gone.address().to_string()])),
+        String::new(),
+    );
     assert!(!clearance.open(NAME, Reference::Tag("1")).await);
 }
 
@@ -348,14 +350,13 @@ async fn each_check_counts_under_its_result_and_the_counter_is_described() {
 async fn an_endpoint_that_fails_leaves_the_answer_to_one_that_answers() {
     let denies = Upstream::new(401);
     let denies_at = denies.start().await;
-    // Nothing listens on a port just let go of, as nothing answers an insecure registry on HTTPS.
-    let silent = TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    // Nothing answers on a closed port, as nothing answers an insecure registry on HTTPS.
+    let silent = ClosedPort::hold();
     let clearance = Clearance::new(
-        Arc::new(At(vec![silent.to_string(), denies_at.to_string()])),
+        Arc::new(At(vec![
+            silent.address().to_string(),
+            denies_at.to_string(),
+        ])),
         String::new(),
     );
     assert!(!clearance.open(NAME, Reference::Tag("1")).await);
