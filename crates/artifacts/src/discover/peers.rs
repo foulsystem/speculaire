@@ -2,7 +2,8 @@
 //! The walk is upstream's, from `Origin::Peers`; a peer's list is a hint, which `Discovery::referred` checks.
 //!
 //! Each manifest and blob comes from the store when held, else from peers by digest with the fetcher, which checks it
-//! in flight and denies a peer that sends wrong bytes (D52, D102).
+//! in flight and denies a peer that sends wrong bytes (D52, D102). One that peers list, or the index names, and do not
+//! give sends the root upstream, as when they give none (D336).
 
 use std::future::Future;
 use std::pin::Pin;

@@ -121,7 +121,7 @@ impl Nodes {
     }
 
     /// The peer API of `node`, serving `content` and the artifacts of `store`.
-    async fn peer(&self, node: &str, content: Held, store: Arc<Store>) -> Holder {
+    async fn peer(&self, node: &str, content: impl Content + 'static, store: Arc<Store>) -> Holder {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(serve(
@@ -525,39 +525,113 @@ async fn a_held_index_peers_list_nothing_about_is_asked_upstream_by_head_alone()
     assert!(test.discovery.store().contains(&root));
 }
 
+/// How peers fail an artifact they list.
+#[derive(Clone, Copy, Debug)]
+enum Fault {
+    /// No holder of its manifest is found.
+    NoManifest,
+    /// No holder of its layer is found.
+    NoBlob,
+    /// The layer's one holder does not answer.
+    Refused,
+    /// The layer's one holder cuts its body short.
+    Cut,
+    /// The layer's one holder sends other bytes.
+    Wrong,
+}
+
+/// Content holding the blob `.0` as the file `.1`, which ends before the blob's `.2` bytes.
+struct Cut(Digest, std::path::PathBuf, u64);
+
+impl Content for Cut {
+    fn open(
+        &self,
+        digest: &Digest,
+    ) -> impl Future<Output = Result<Option<Blob>, content::Error>> + Send {
+        let blob = (digest == &self.0)
+            .then(|| Blob::from_open(std::fs::File::open(&self.1).unwrap(), self.2));
+        std::future::ready(Ok(blob))
+    }
+}
+
 #[tokio::test]
-async fn an_artifact_whose_manifest_or_blob_no_peer_gives_is_dropped() {
-    let (handle, _guard) = recorder();
-    let nodes = Nodes::new();
-    let mut local = Held::default();
-    let root = local.put(image("app"));
-    let a = nodes.store("node-a");
-    let no_manifest = bundle(&a, &root, b"no manifest").await;
-    let no_blob = bundle(&a, &root, b"no blob").await;
-    a.record(&root, &[no_manifest.clone(), no_blob.clone()])
-        .await
-        .unwrap();
-    let holder = nodes.peer("node-a", Held::default(), a).await;
-    // The node lists both, but no holder is found for the one's manifest or the other's layer.
-    let lookup = everyone(&[&holder]);
-    for missing in [&no_manifest.manifest, &no_blob.blobs[1]] {
+async fn a_root_with_an_artifact_peers_list_but_fail_goes_upstream_and_records_nothing_of_theirs() {
+    for fault in [
+        Fault::NoManifest,
+        Fault::NoBlob,
+        Fault::Refused,
+        Fault::Cut,
+        Fault::Wrong,
+    ] {
+        let nodes = Nodes::new();
+        let mut local = Held::default();
+        let root = local.put(image("app"));
+        let a = nodes.store("node-a");
+        let good = bundle(&a, &root, b"good").await;
+        let failed = bundle(&a, &root, b"failed").await;
+        a.record(&root, &[good, failed.clone()]).await.unwrap();
+        let honest = nodes.peer("node-a", Held::default(), a).await;
+        let layer = &failed.blobs[1];
+        let (faulty, holders) = match fault {
+            Fault::NoManifest => (&failed.manifest, Vec::new()),
+            Fault::NoBlob => (layer, Vec::new()),
+            Fault::Refused => {
+                let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let holder = Holder {
+                    node: "node-c".to_owned(),
+                    address: closed.local_addr().unwrap(),
+                    zone: None,
+                };
+                (layer, vec![holder])
+            }
+            Fault::Cut => {
+                let file = nodes.dir.path().join("cut");
+                std::fs::write(&file, b"fail").unwrap();
+                let cut = Cut(layer.clone(), file, 6);
+                (
+                    layer,
+                    vec![nodes.peer("node-c", cut, nodes.store("node-c")).await],
+                )
+            }
+            Fault::Wrong => {
+                let mut wrong = Held::default();
+                wrong.0.insert(layer.clone(), Bytes::from_static(b"wrongs"));
+                let liar = nodes.peer("node-c", wrong, nodes.store("node-c")).await;
+                (layer, vec![liar])
+            }
+        };
+        let lookup = everyone(&[&honest]);
         lookup
             .turns
             .lock()
             .unwrap()
-            .insert(missing.clone(), VecDeque::from([Vec::new()]));
-    }
-    let test = nodes.test(local, lookup).await;
-    test.registry.manifest(&image("app"));
+            .insert(faulty.clone(), VecDeque::from([holders]));
+        let test = nodes.test(local, lookup).await;
 
-    assert_eq!(test.discover(&root).await.unwrap(), Vec::new());
-    assert_eq!(from_peers(&handle, "not_found").as_deref(), Some("2"));
-    // Peers gave nothing: upstream was asked.
-    assert!(
-        test.registry
-            .requests()
-            .contains(&format!("HEAD /app/manifests/{root}"))
-    );
+        // Upstream does not serve the root either: nothing is recorded, for the engine's retry to discover it again.
+        let unverifiable = test.discover(&root).await;
+        assert!(
+            matches!(
+                &unverifiable,
+                Err(Error::Unverifiable {
+                    reason: Reason::Unreachable,
+                    ..
+                })
+            ),
+            "{fault:?}: {unverifiable:?}"
+        );
+        assert_eq!(test.discovery.store().recorded(&root), None, "{fault:?}");
+        assert!(
+            test.registry
+                .requests()
+                .contains(&format!("HEAD /app/manifests/{root}")),
+            "{fault:?}"
+        );
+
+        // Upstream serves the root, and lists nothing: its answer is recorded, not the peers' part.
+        test.registry.manifest(&image("app"));
+        assert_eq!(test.discover(&root).await.unwrap(), Vec::new(), "{fault:?}");
+    }
 }
 
 #[tokio::test]
@@ -604,7 +678,7 @@ async fn a_referrer_of_another_type_does_not_count_against_the_referrers_cap() {
 }
 
 #[tokio::test]
-async fn an_attestation_no_peer_gives_or_that_is_no_image_manifest_is_dropped() {
+async fn an_attestation_that_is_no_image_manifest_is_dropped_and_one_no_peer_gives_goes_upstream() {
     let nodes = Nodes::new();
     let a = nodes.store("node-a");
     let mut content = Held::default();
@@ -623,34 +697,47 @@ async fn an_attestation_no_peer_gives_or_that_is_no_image_manifest_is_dropped() 
                "annotations": {"vnd.docker.reference.type": "attestation-manifest",
                                "vnd.docker.reference.digest": platform.to_string()}})
     };
-    let root = content.put(
-        json!({
-            "schemaVersion": 2,
-            "mediaType": INDEX,
-            "manifests": [
-                {"mediaType": MANIFEST, "digest": platform.to_string(), "size": 100,
-                 "platform": {"os": "linux", "architecture": "amd64"}},
-                attestation(&missing),
-                attestation(&nested),
-            ],
-        })
-        .to_string(),
-    );
+    let mut index = |attested: &Digest| {
+        content.put(
+            json!({
+                "schemaVersion": 2,
+                "mediaType": INDEX,
+                "manifests": [
+                    {"mediaType": MANIFEST, "digest": platform.to_string(), "size": 100,
+                     "platform": {"os": "linux", "architecture": "amd64"}},
+                    attestation(attested),
+                ],
+            })
+            .to_string(),
+        )
+    };
+    let root = index(&nested);
+    let unheld = index(&missing);
     let signed = bundle(&a, &root, b"bundle").await;
     a.record(&root, std::slice::from_ref(&signed))
         .await
         .unwrap();
+    let given = bundle(&a, &unheld, b"given").await;
+    a.record(&unheld, &[given]).await.unwrap();
     let holder = nodes.peer("node-a", content, a).await;
     let test = nodes.test(Held::default(), everyone(&[&holder])).await;
 
-    let artifacts = test
-        .discovery
-        .discover(&root, &[NAME.to_owned()])
-        .await
-        .unwrap();
-
-    assert_eq!(artifacts, vec![signed]);
+    assert_eq!(test.discover(&root).await.unwrap(), vec![signed]);
     assert!(!test.discovery.store().contains(&nested));
+
+    // Upstream does not serve the root either: its bundle from peers is not recorded alone.
+    let unverifiable = test.discover(&unheld).await;
+    assert!(
+        matches!(
+            &unverifiable,
+            Err(Error::Unverifiable {
+                reason: Reason::Unreachable,
+                ..
+            })
+        ),
+        "{unverifiable:?}"
+    );
+    assert_eq!(test.discovery.store().recorded(&unheld), None);
 }
 
 #[tokio::test]

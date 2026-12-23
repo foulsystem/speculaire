@@ -160,7 +160,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** M5 adds the manifest-fetch trigger; or a real image has more than 64 bundles.
 
 
-## D126: Discovery asks the artifact store, then peers, then upstream; peers list referrers from a target's first 4 holders (amends D102, D121; amended by D134, D147, D151)
+## D126: Discovery asks the artifact store, then peers, then upstream; peers list referrers from a target's first 4 holders (amends D102, D121; amended by D134, D147, D151, D336)
 
 - **Decision:**
   - **Order:** for each root, each target's manifests and blobs come from the artifact store, else from peers, else not at all; upstream (D121) is asked only when the store and peers give no artifact of the root. The root's manifest comes from the node's content (containerd's, or the relay's blob cache), else the store, else peers; an index fetched so is kept in the store, so that the node serves it on (D49, D124).
@@ -547,7 +547,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** a benchmark on a real cluster (D35) shows pulls slowed by start-up discovery despite this, or the backlog waiting long enough that verdicts of running containers come late (D155).
 
 
-## D322: An upstream request that fails mid-discovery ends it `artifacts unreachable`, nothing recorded (amends D121, D128)
+## D322: An upstream request that fails mid-discovery ends it `artifacts unreachable`, nothing recorded (amends D121, D128; amended by D336)
 
 - **Decision:**
   - **Ends:** once a source serves the root, a request for a referrers page, a tag, a manifest or a blob ends the root's discovery when no candidate answers it, it answers a 5xx that is no refusal, or its body breaks off, or, for a manifest or a referrers index, passes 4 MiB. Nothing is recorded, and the outcome is `Unverifiable { reason: "artifacts unreachable", retry_at: now + 10 min }`, as when no source serves the root (D121, D128).
@@ -571,3 +571,15 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - The store syncs a blob before linking it, so only a disk fault or a hand tears one: a rare path, read only by verification.
 - **Cost:** a torn blob costs the root's whole discovery, not that one blob.
 - **Revisit when:** blobs tear often enough that refetching one blob alone pays.
+
+## D336: An artifact peers name but do not give sends the root upstream, nothing of theirs recorded (amends D126, D322)
+
+- **Decision:**
+  - **Upstream:** in a discovery from peers, when a manifest peers list about a target, an attestation manifest the root's index names, or a blob of either does not come whole and matching its digest from any holder, the peers' pass ends and none of its artifacts is recorded. The root goes upstream, as when peers give no artifact (D126): upstream's artifacts are recorded, or, when upstream fails, discovery ends `artifacts unreachable`, nothing recorded (D121, D322).
+  - **Dropped, as before:** a manifest that does not name the target as `subject`, of a type that is no bundle's, or listed above the manifest cap; an attestation manifest that is no image manifest; a blob listed above `sbom.max_size` (D150).
+- **Because:**
+  - The artifact was dropped and the rest recorded, and a recorded root is never discovered again (D121). A policy that needed it failed, and D151's upstream once more fails on a node cut off from upstream or for an image pullable only with a pull secret (D17): a fault of peers became `Rejected`, which D20 keeps for what asking again does not change.
+  - Ending `Unverifiable` without upstream would stall the first discovery of every BuildKit image: no peer holds its attestation manifests until one node discovers them upstream. Upstream already decides when peers give nothing.
+  - The fetcher gives no reason: no holder, no answer, a cut body or a mismatch all mean peers did not give what they named, which upstream settles.
+- **Cost:** a peer that lists a digest no peer gives, or an index naming an attestation upstream lacks, sends each node's discovery of that root upstream, and keeps the root `Unverifiable` while upstream is unreachable; a lister hid only that artifact before.
+- **Revisit when:** peers often name artifacts they cannot give, and the upstream load shows.

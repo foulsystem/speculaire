@@ -254,8 +254,17 @@ impl Discovery {
         let mut artifacts = if again {
             Vec::new()
         } else {
-            self.artifacts(&discovering, Origin::Peers, root, index.as_deref())
-                .await?
+            match self
+                .artifacts(&discovering, Origin::Peers, root, index.as_deref())
+                .await
+            {
+                // Peers failed an artifact: upstream decides, as when peers give none (D336).
+                Err(Error::Unverifiable { .. }) => {
+                    debug!(%root, "peers did not give an artifact they named: upstream is asked");
+                    Vec::new()
+                }
+                found => found?,
+            }
         };
         if artifacts.is_empty() {
             let (upstream, fetched) = self.root(root, names, index.as_ref()).await?;
@@ -421,7 +430,7 @@ impl Discovery {
         })
     }
 
-    /// The manifest `digest` from `origin`; `None` when it cannot be had.
+    /// The manifest `digest` from `origin`; `None` when upstream lacks it, an error when peers do (D336).
     async fn manifest_from(
         &self,
         origin: Origin<'_>,
@@ -432,10 +441,11 @@ impl Discovery {
                 let path = format!("/{}/manifests/{digest}", upstream.source.repository);
                 self.manifest(upstream, path, Some(digest)).await?.found()?
             }
-            Origin::Peers => {
+            Origin::Peers => Some(
                 self.nearby_bytes(Wanted::Manifest, digest, self.limits.manifest)
                     .await?
-            }
+                    .ok_or_else(unreachable)?,
+            ),
         })
     }
 
@@ -619,8 +629,8 @@ impl Discovery {
             .await
     }
 
-    /// Keeps `artifact`, `bytes` being its manifest, with its blobs: `None` when a blob is not there, which drops the
-    /// artifact. A blob its manifest lists above `sbom.max_size` is left out unfetched, its artifact kept, for the
+    /// Keeps `artifact`, `bytes` being its manifest, with its blobs: `None` when a blob is not upstream, which drops the
+    /// artifact, and an error when peers do not give it (D336). A blob its manifest lists above `sbom.max_size` is left out unfetched, its artifact kept, for the
     /// verifier to reject by that size (D150).
     async fn keep(
         &self,
@@ -648,16 +658,14 @@ impl Discovery {
             }
             let kept = match origin {
                 Origin::Upstream(upstream) => self.blob(discovering, upstream, blob).await?,
-                Origin::Peers => match self
-                    .nearby_bytes(Wanted::Blob, blob, self.limits.blob)
-                    .await?
-                {
-                    Some(content) => {
-                        discovering.keep(blob, &content).await?;
-                        true
-                    }
-                    None => false,
-                },
+                Origin::Peers => {
+                    let content = self
+                        .nearby_bytes(Wanted::Blob, blob, self.limits.blob)
+                        .await?
+                        .ok_or_else(unreachable)?;
+                    discovering.keep(blob, &content).await?;
+                    true
+                }
             };
             if !kept {
                 return Ok(None);
