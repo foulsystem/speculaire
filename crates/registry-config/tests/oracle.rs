@@ -1826,11 +1826,16 @@ fn config_agrees_with_containerd() {
         .enumerate()
     {
         let root = dir.path().join(format!("seed-{n}"));
+        // As the fuzz target splits its input.
+        let (config, import) = text.split_once('\0').unwrap_or((&text, ""));
+        let files = [("config.toml", config), ("import.toml", import)];
         cases.push((
             format!("seed {n}: {text:?}"),
             ConfigCase {
                 root,
-                files: BTreeMap::from([("config.toml".to_owned(), text)]),
+                files: files
+                    .map(|(name, text)| (name.to_owned(), text.to_owned()))
+                    .into(),
                 entry: "config.toml".to_owned(),
             },
         ));
