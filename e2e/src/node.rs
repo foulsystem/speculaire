@@ -79,8 +79,39 @@ impl Cluster {
         format!("{blobs}/{}", digest.hex())
     }
 
-    pub(crate) fn sh(&self, node: &str, script: &str) -> Result<String, Failure> {
+    /// Runs `script` with `sh -c` on the node, and returns its standard output.
+    ///
+    /// # Errors
+    ///
+    /// When the script fails.
+    pub fn sh(&self, node: &str, script: &str) -> Result<String, Failure> {
         self.exec(node, &["sh", "-c", script])
+    }
+
+    /// Removes `images`, as [`rmi`] does, and `files` from the node with its agent stopped, then starts the agent: it
+    /// discovers each image again once the runtime lists it.
+    ///
+    /// # Errors
+    ///
+    /// When the agent does not stop or start, or the files cannot be removed.
+    pub fn forget(&self, node: &str, images: &[String], files: &[String]) -> Result<(), Failure> {
+        self.stop_agent(node)?;
+        self.sh(node, &format!("{}; rm -f {}", rmi(images), files.join(" ")))?;
+        self.start_agent(node)
+    }
+
+    /// Ends a suite guard's `drop`: runs `script` on the node, whatever it returns, restarts the agent and, unless the
+    /// test already fails, waits until it is ready, as the next test expects it. A failure goes to [`crate::cleanup`].
+    pub fn put_back(&self, node: &str, script: &str) {
+        let _ = self.sh(node, script);
+        let ready = self.restart_agent(node).and_then(|()| {
+            if std::thread::panicking() {
+                Ok(())
+            } else {
+                self.wait_ready(node)
+            }
+        });
+        crate::cleanup(node, [ready]);
     }
 
     /// Writes `text` to the node's file `path`, and makes its directory.
@@ -758,6 +789,15 @@ impl Cluster {
         Buckets::parse(&exposition, name, Some(label))
             .map_err(|detail| fail(&metrics, &format!("{detail:#}")))
     }
+}
+
+/// The script that removes `images`, each a reference, from the node's runtime, those it holds.
+#[must_use]
+pub fn rmi(images: &[String]) -> String {
+    format!(
+        "for image in {}; do crictl rmi $image >/dev/null 2>&1; done; true",
+        images.join(" ")
+    )
 }
 
 /// The time `date +%s%N` printed first on `node`.

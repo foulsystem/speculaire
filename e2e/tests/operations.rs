@@ -42,9 +42,7 @@ struct Node {
 impl Node {
     /// Runs `script` on the node and returns its output.
     fn sh(&self, script: &str) -> String {
-        self.cluster
-            .exec(&self.name, &["sh", "-c", script])
-            .unwrap()
+        self.cluster.sh(&self.name, script).unwrap()
     }
 
     /// Appends `text` to the node's file `path`.

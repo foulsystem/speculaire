@@ -12,7 +12,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::logs::{Entry, Level, tail};
-use e2e::node::{CONFIG, POLICY, TRUSTED_ROOT};
+use e2e::node::{CONFIG, POLICY, TRUSTED_ROOT, rmi};
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, UNSIGNED, Upstream, runnable_policy};
 use e2e::{Cluster, IpFamily, Runtime, poll, until};
 use serde_json::Value;
@@ -122,12 +122,7 @@ impl Worker {
     }
 
     fn sh(&self, script: &str) -> String {
-        let output = self
-            .cluster
-            .exec_output(&self.name, &["sh", "-c", script])
-            .unwrap();
-        assert!(output.success, "{script}: {output:?}");
-        output.stdout
+        self.cluster.sh(&self.name, script).unwrap()
     }
 
     /// Removes every case from the runtime, and its artifacts and record from the store, then restarts the agent.
@@ -143,13 +138,9 @@ impl Worker {
                 std::iter::once(root).chain(blobs)
             })
             .collect();
-        self.cluster.stop_agent(&self.name).unwrap();
-        self.sh(&format!(
-            "{}; rm -f {}",
-            rmi(&self.cluster),
-            files.join(" ")
-        ));
-        self.cluster.start_agent(&self.name).unwrap();
+        self.cluster
+            .forget(&self.name, &fixtures(&self.cluster), &files)
+            .unwrap();
     }
 
     /// Waits until the store has recorded `case`'s root, and returns the record.
@@ -191,18 +182,14 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let script = format!("{}; rm -f {POLICY}", rmi(&self.cluster));
-        let _ = self.cluster.exec_output(&self.name, &["sh", "-c", &script]);
-        let _ = self.cluster.restart_agent(&self.name);
-        if !std::thread::panicking() {
-            self.cluster.wait_ready(&self.name).unwrap();
-        }
+        let script = format!("{}; rm -f {POLICY}", rmi(&fixtures(&self.cluster)));
+        self.cluster.put_back(&self.name, &script);
     }
 }
 
-/// The script that removes every case from the runtime, under zot's name and the plain upstream's.
-fn rmi(cluster: &Cluster) -> String {
-    let names: Vec<String> = [Kind::Referrers, Kind::Plain]
+/// Every case, under zot's name and the plain upstream's.
+fn fixtures(cluster: &Cluster) -> Vec<String> {
+    [Kind::Referrers, Kind::Plain]
         .iter()
         .flat_map(|kind| {
             let host = cluster.upstream(*kind).address().to_owned();
@@ -210,11 +197,7 @@ fn rmi(cluster: &Cluster) -> String {
                 .into_iter()
                 .map(move |case| format!("{host}/{FIXTURES}:{case}"))
         })
-        .collect();
-    format!(
-        "for image in {}; do crictl rmi $image >/dev/null 2>&1; done; true",
-        names.join(" ")
-    )
+        .collect()
 }
 
 /// Asserts that the agent read every recorded fallback tag and `.sig` tag of `cases` from `plain`, which has no
@@ -369,7 +352,10 @@ impl<'a> Holder<'a> {
         let cluster = &worker.cluster;
         let name = cluster.control_plane();
         let record = format!("{STORE}/roots/sha256/{}.json", hex(case.layout.root()));
-        let script = format!("{}; crictl pull {reference} >/dev/null", rmi(cluster));
+        let script = format!(
+            "{}; crictl pull {reference} >/dev/null",
+            rmi(&fixtures(cluster))
+        );
         let output = cluster.exec_output(&name, &["sh", "-c", &script]).unwrap();
         assert!(output.success, "{script}: {output:?}");
         let holder = Self {
@@ -409,7 +395,7 @@ impl Drop for Holder<'_> {
     fn drop(&mut self) {
         let _ = self
             .cluster
-            .exec_output(&self.name, &["sh", "-c", &rmi(self.cluster)]);
+            .exec_output(&self.name, &["sh", "-c", &rmi(&fixtures(self.cluster))]);
         let _ = self.cluster.start_agent(&self.name);
     }
 }

@@ -11,6 +11,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
 use e2e::logs::tail;
+use e2e::node::rmi;
 use e2e::registry::Proxy;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, Upstream};
 use e2e::{Cluster, IpFamily, Runtime, poll, until};
@@ -139,12 +140,7 @@ impl Worker {
     }
 
     fn sh(&self, script: &str) -> String {
-        let output = self
-            .cluster
-            .exec_output(&self.name, &["sh", "-c", script])
-            .unwrap();
-        assert!(output.success, "{script}: {output:?}");
-        output.stdout
+        self.cluster.sh(&self.name, script).unwrap()
     }
 
     /// Names [`HOST`] in the runtime's config, on plain HTTP, and puts the mirror in front of it.
@@ -177,25 +173,21 @@ impl Worker {
         self.cluster.wait_ready(&self.name).unwrap();
     }
 
-    /// The script that removes `images` from the runtime under each name the worker may hold them by.
-    fn rmi(&self, images: &[&Image]) -> String {
+    /// `images` under each name the worker may hold them by.
+    fn names(&self, images: &[&Image]) -> Vec<String> {
         let mut hosts: Vec<String> = Kind::ALL
             .iter()
             .map(|kind| self.cluster.upstream(*kind).address().to_owned())
             .collect();
         hosts.push(HOST.to_owned());
-        let names: Vec<String> = images
+        images
             .iter()
             .flat_map(|image| {
                 hosts
                     .iter()
                     .map(|host| format!("{host}/{}", image.reference))
             })
-            .collect();
-        format!(
-            "for image in {}; do crictl rmi $image >/dev/null 2>&1; done; true",
-            names.join(" ")
-        )
+            .collect()
     }
 
     /// Removes `images` from the runtime, and their artifacts and records from the store, with the agent stopped: the
@@ -214,10 +206,9 @@ impl Worker {
                     )))
             })
             .collect();
-        self.cluster.stop_agent(&self.name).unwrap();
-        self.sh(&format!("{}; rm -f {}", self.rmi(images), files.join(" ")));
-        self.cluster.start_agent(&self.name).unwrap();
-        self.undo.push(self.rmi(images));
+        let names = self.names(images);
+        self.cluster.forget(&self.name, &names, &files).unwrap();
+        self.undo.push(rmi(&names));
     }
 
     /// Waits until the agent's logs since `since` have a message holding `line`, 10 s at most.
@@ -252,14 +243,7 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let _ = self
-            .cluster
-            .exec_output(&self.name, &["sh", "-c", &self.undo.join("; ")]);
-        let restarted = self.cluster.restart_agent(&self.name);
-        if !std::thread::panicking() {
-            restarted.unwrap();
-            self.cluster.wait_ready(&self.name).unwrap();
-        }
+        self.cluster.put_back(&self.name, &self.undo.join("; "));
     }
 }
 

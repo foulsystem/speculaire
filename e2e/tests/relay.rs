@@ -73,9 +73,7 @@ impl Worker {
     }
 
     fn sh(&self, script: &str) -> String {
-        self.cluster
-            .exec(&self.name, &["sh", "-c", script])
-            .unwrap()
+        self.cluster.sh(&self.name, script).unwrap()
     }
 
     fn sh_output(&self, script: &str) -> Output {
