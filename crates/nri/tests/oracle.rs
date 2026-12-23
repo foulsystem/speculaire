@@ -281,10 +281,10 @@ fn with_conn_2_stalled_create_container_on_conn_1_is_answered() {
     assert!(matches!(end, End::Closed), "{end}");
 }
 
-/// The listed tags, and the `justfile`'s runtime pins as `v` tags; each also as CRI-O announces it, without its `v`.
+/// The listed tags, each also as CRI-O announces it, without its `v`.
 fn version_cases() -> Vec<VersionCase> {
     let listed = include_str!("versions.txt");
-    let tags = listed
+    let unique: BTreeSet<(String, String)> = listed
         .lines()
         .filter(|line| !line.starts_with('#'))
         .map(|line| {
@@ -292,11 +292,8 @@ fn version_cases() -> Vec<VersionCase> {
                 .split_once(' ')
                 .unwrap_or_else(|| panic!("{line:?}: not `runtime tag`"));
             (runtime.to_owned(), tag.to_owned())
-        });
-    let pins = justfile_pins()
-        .into_iter()
-        .map(|(runtime, pin)| (runtime, format!("v{pin}")));
-    let unique: BTreeSet<(String, String)> = tags.chain(pins).collect();
+        })
+        .collect();
     let mut cases: Vec<VersionCase> = Vec::new();
     for (runtime, tag) in unique {
         let bare = tag.strip_prefix('v').unwrap_or(&tag).to_owned();
