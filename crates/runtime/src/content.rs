@@ -192,11 +192,13 @@ impl Blob {
             Source::Memory(bytes) => return Ok(bytes),
             // One blocking read into a buffer of the blob's size: no chunks to join, nor tokio's buffer to copy from.
             Source::File(file) => {
-                return tokio::task::spawn_blocking(move || read_span(&file, 0, size))
-                    .await
-                    .expect("reading a file does not panic")
-                    .map(Bytes::from)
-                    .map_err(Error::Io);
+                return tokio::task::spawn_blocking(move || {
+                    let mut all = vec![0; usize::try_from(size).unwrap_or_default()];
+                    file.read_exact_at(&mut all, 0).map(|()| Bytes::from(all))
+                })
+                .await
+                .expect("reading a file does not panic")
+                .map_err(Error::Io);
             }
             source @ Source::Grpc { .. } => source,
         };
@@ -209,24 +211,12 @@ impl Blob {
     }
 }
 
-/// `length` bytes of `file` from offset `first`, wherever its offset was, or fewer where the file ends. A positional
-/// read: no `seek` per chunk.
+/// At most `length` bytes of `file` from offset `first`, in one positional read: no `seek`, whatever the file's offset.
+/// Fewer bytes may come, and none at the file's end.
 fn read_span(file: &std::fs::File, first: u64, length: u64) -> io::Result<Vec<u8>> {
     let mut read = vec![0; usize::try_from(length).unwrap_or_default()];
-    let mut filled = 0;
-    let mut offset = first;
-    while filled < read.len() {
-        match file.read_at(&mut read[filled..], offset) {
-            Ok(0) => break,
-            Ok(count) => {
-                filled += count;
-                offset += u64::try_from(count).unwrap_or(u64::MAX);
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
-    read.truncate(filled);
+    let count = file.read_at(&mut read, first)?;
+    read.truncate(count);
     Ok(read)
 }
 
