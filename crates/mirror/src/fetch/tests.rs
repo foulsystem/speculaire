@@ -831,18 +831,28 @@ async fn a_denied_peer_is_allowed_again_once_deny_ttl_has_passed() {
         deny_ttl,
         ..SETTINGS
     });
-    let holder = Holder {
-        node: "node-a".to_owned(),
-        address: SocketAddr::new(IP, 1),
-        zone: None,
+    let deny = |node: &str| {
+        let holder = Holder {
+            node: node.to_owned(),
+            address: SocketAddr::new(IP, 1),
+            zone: None,
+        };
+        fetcher
+            .0
+            .deny(&[holder], &sha(b"wrong"), super::Denial::Digest);
     };
-    fetcher
-        .0
-        .deny(&[holder], &sha(b"wrong"), super::Denial::Digest);
-    tokio::time::advance(Duration::from_secs(599)).await;
+    deny("node-a");
+    tokio::time::advance(Duration::from_secs(1)).await;
+    deny("node-b");
+    tokio::time::advance(Duration::from_secs(598)).await;
     assert!(!fetcher.0.allowed("node-a"));
     tokio::time::advance(Duration::from_secs(1)).await;
     assert!(fetcher.0.allowed("node-a"));
+    // Forgotten at the next denial once over, not only ignored; one not over is kept.
+    deny("node-c");
+    let denied = fetcher.0.denied.lock().unwrap();
+    assert!(!denied.contains_key("node-a"));
+    assert!(denied.contains_key("node-b"));
 }
 
 #[test]
