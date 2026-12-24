@@ -18,7 +18,7 @@ use metrics_exporter_prometheus::PrometheusHandle;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tower::ServiceExt as _;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::config::Debugging;
 use crate::profile;
@@ -30,6 +30,9 @@ const HEAD_TIME: Duration = Duration::from_secs(10);
 /// The connections served at once, as probes and scrapers are few: the next waits in the kernel's backlog until one
 /// closes (D307).
 const CONNECTIONS: usize = 64;
+
+/// How long the stop waits for the answers in flight (D39).
+const STOP_TIME: Duration = Duration::from_secs(1);
 
 /// The content type of the protobuf exposition, as the exporter's own listener sends it
 /// (`metrics-exporter-prometheus` 0.18.3 `src/protobuf.rs:18-19`).
@@ -109,8 +112,9 @@ impl Status {
 }
 
 /// Serves `router` on `listener` until `stop` completes, then until each connection open then has answered its request
-/// in flight. A client that sends no request's head within `HEAD_TIME` is closed, and `CONNECTIONS` are served at once
-/// (D307): `axum::serve` sets neither (axum 0.8.9 `src/serve/mod.rs:391`).
+/// in flight, for `STOP_TIME` at most: the rest end with the runtime (D39). A client that sends no request's head within
+/// `HEAD_TIME` is closed, and `CONNECTIONS` are served at once (D307): `axum::serve` sets neither (axum 0.8.9
+/// `src/serve/mod.rs:391`).
 pub async fn serve(listener: TcpListener, router: Router, stop: impl Future<Output = ()>) {
     let connections = Arc::new(Semaphore::new(CONNECTIONS));
     // Each connection holds a receiver: the send tells them all to close, and `closed` waits until they have.
@@ -135,7 +139,12 @@ pub async fn serve(listener: TcpListener, router: Router, stop: impl Future<Outp
         }
     }
     closing.send_replace(());
-    closing.closed().await;
+    if tokio::time::timeout(STOP_TIME, closing.closed())
+        .await
+        .is_err()
+    {
+        info!("status connections still open at the stop are cut");
+    }
 }
 
 /// Serves one connection until it ends, or until `closing` changes: then a request in flight is answered, and the
@@ -237,6 +246,7 @@ fn wants_protobuf(headers: &HeaderMap) -> bool {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use axum::body::Body;
     use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
@@ -245,7 +255,7 @@ mod tests {
     use tokio::net::{TcpListener, TcpStream};
     use tower::ServiceExt as _;
 
-    use super::{CONNECTIONS, HEAD_TIME, Status, router, serve, wants_protobuf};
+    use super::{CONNECTIONS, HEAD_TIME, STOP_TIME, Status, router, serve, wants_protobuf};
 
     async fn get(status: &Arc<Status>, path: &str) -> StatusCode {
         let request = Request::get(path).body(Body::empty()).unwrap();
@@ -391,5 +401,24 @@ mod tests {
         }
         stop.send(()).unwrap();
         server.await.unwrap();
+    }
+
+    /// A client in the middle of a request's head holds the stop for `STOP_TIME`, not until its `HEAD_TIME` (D39).
+    #[tokio::test(start_paused = true)]
+    async fn a_half_request_holds_the_stop_for_stop_time_only() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(serve(listener, router(status(false)), async {
+            let _ = stopped.await;
+        }));
+        let _half = send(address, b"GET /livez HTTP/1.1\r\n").await;
+        // The paused clock moves once every task is idle: the listener has read the half.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let start = tokio::time::Instant::now();
+        stop.send(()).unwrap();
+        server.await.unwrap();
+        let held = start.elapsed();
+        assert!(held >= STOP_TIME && held < STOP_TIME * 2, "{held:?}");
     }
 }
