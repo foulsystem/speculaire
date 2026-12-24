@@ -1,4 +1,4 @@
-# Secret scanning of the pull requests, issues and issue comments (D314), every day and by hand; findings in code
+# Secret scanning of the pull requests, issues and issue comments (D315), every day and by hand; findings in code
 # scanning. The git history is betterleaks.yml's. A failed scheduled run opens an issue (alert.yml).
 name: betterleaks-github
 

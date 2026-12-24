@@ -1,5 +1,5 @@
 # Every commit of a pull request follows Conventional Commits (AGENTS.md, "Rules"), and its title the commit rules
-# (D314): checked when the pull request opens, gets commits or is edited. The branch name is not checked: ours,
+# (D315): checked when the pull request opens, gets commits or is edited. The branch name is not checked: ours,
 # `m3/05-fetch`, `build/…` and `docs/…`, are not Conventional Branch's.
 name: commit-check
 
