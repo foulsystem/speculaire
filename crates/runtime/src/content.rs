@@ -212,11 +212,13 @@ impl Blob {
 }
 
 /// At most `length` bytes of `file` from offset `first`, in one positional read: no `seek`, whatever the file's offset.
-/// Fewer bytes may come, and none at the file's end.
+/// Fewer bytes may come, and none at the file's end. `length` is not 0: rustix wants room to read into.
 fn read_span(file: &std::fs::File, first: u64, length: u64) -> io::Result<Vec<u8>> {
-    let mut read = vec![0; usize::try_from(length).unwrap_or_default()];
-    let count = file.read_at(&mut read, first)?;
-    read.truncate(count);
+    let length = usize::try_from(length).unwrap_or_default();
+    let mut read = Vec::with_capacity(length);
+    rustix::io::pread(file, rustix::buffer::spare_capacity(&mut read), first)?;
+    // The allocator may give more capacity than asked.
+    read.truncate(length);
     Ok(read)
 }
 
