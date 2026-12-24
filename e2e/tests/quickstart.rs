@@ -46,7 +46,7 @@ const STEPS: [(&str, Act); 16] = [
     ("curl -fsSLO", Act::Values),
     ("reflector=$(kubectl get node", Act::Run),
     ("agent() {", Act::Check(ready)),
-    ("for node in speculaire-worker", Act::Run),
+    ("connected() {", Act::Run),
     ("kubectl run first", Act::Run),
     (
         "status speculaire-worker2 /metrics",
