@@ -10,14 +10,14 @@ use bytes::Bytes;
 use http::header::{AUTHORIZATION, CONTENT_TYPE, LOCATION, USER_AGENT, WWW_AUTHENTICATE};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use http_body_util::{BodyExt as _, Full, Limited};
-use hyper::body::Incoming;
 use hyper_util::client::legacy::Client as Hyper;
-use hyper_util::rt::TokioExecutor;
+use hyper_util::rt::{TokioExecutor, TokioTimer};
 use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret, SecretString};
 use speculaire_runtime::registries::{Credentials, Endpoint};
 use tracing::debug;
 
+use crate::body::Body;
 use crate::challenge::{self, Challenge};
 use crate::connect::{self, Connector};
 use crate::retry_after::Refusal;
@@ -66,7 +66,7 @@ pub struct Response {
     /// The headers.
     pub headers: HeaderMap,
     /// The body.
-    pub body: Incoming,
+    pub body: Body,
 }
 
 impl Response {
@@ -318,6 +318,7 @@ impl Client {
             source,
         })?;
         let client = Hyper::builder(TokioExecutor::new())
+            .pool_timer(TokioTimer::new())
             .pool_idle_timeout(Duration::from_secs(30))
             .build(Connector::new(config, endpoint.dial_timeout));
         let mut clients = lock();
@@ -483,7 +484,7 @@ async fn follow_uri(
         return Ok(Response {
             status: parts.status,
             headers: parts.headers,
-            body: incoming,
+            body: Body::new(incoming),
         });
     }
     Err(failed(format!("more than {MAX_REDIRECTS} redirects")))

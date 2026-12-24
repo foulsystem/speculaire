@@ -50,7 +50,7 @@ impl Registry {
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let (replies, log) = (Arc::clone(&served), Arc::clone(&journal));
-                let service = service_fn(move |request: http::Request<Incoming>| {
+                let service = service_fn(move |request: http::Request<hyper::body::Incoming>| {
                     let target = request
                         .uri()
                         .path_and_query()

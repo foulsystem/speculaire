@@ -547,7 +547,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** a benchmark on a real cluster (D35) shows pulls slowed by start-up discovery despite this, or the backlog waiting long enough that verdicts of running containers come late (D155).
 
 
-## D322: An upstream request that fails mid-discovery ends it `artifacts unreachable`, nothing recorded (amends D121, D128; amended by D336)
+## D322: An upstream request that fails mid-discovery ends it `artifacts unreachable`, nothing recorded (amends D121, D128; amended by D336, D356)
 
 - **Decision:**
   - **Ends:** once a source serves the root, a request for a referrers page, a tag, a manifest or a blob ends the root's discovery when no candidate answers it, it answers a 5xx that is no refusal, or its body breaks off, or, for a manifest or a referrers index, passes 4 MiB. Nothing is recorded, and the outcome is `Unverifiable { reason: "artifacts unreachable", retry_at: now + 10 min }`, as when no source serves the root (D121, D128).

@@ -20,7 +20,7 @@ use http::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, RANGE, RETRY_AFTER};
 use http::{HeaderName, HeaderValue, Method, StatusCode};
 use http_body_util::{BodyExt as _, Limited, StreamBody};
 use hyper::Response;
-use hyper::body::{Frame, Incoming};
+use hyper::body::Frame;
 use speculaire_oci::hash::{self, Hash};
 use speculaire_oci::manifest::{self, Children, Descriptor};
 use speculaire_oci::reference::Digest;
@@ -661,7 +661,7 @@ fn head_response(response: &Upstreamed) -> Option<Response<Body>> {
 
 /// A range answer as upstream gave it: status, `Content-Range`, `Content-Length`, and the body unhashed.
 fn passthrough(response: Upstreamed, digest: &Digest) -> Response<Body> {
-    let mut out = Response::new(response.body.map_err(io::Error::other).boxed_unsync());
+    let mut out = Response::new(response.body.boxed_unsync());
     *out.status_mut() = response.status;
     let headers = out.headers_mut();
     for name in [CONTENT_LENGTH, HeaderName::from_static("content-range")] {
@@ -675,7 +675,7 @@ fn passthrough(response: Upstreamed, digest: &Digest) -> Response<Body> {
 
 /// Where a relayed blob comes from.
 enum Feed {
-    Upstream(Incoming),
+    Upstream(speculaire_registry::Body),
     Peers(Box<Download>),
 }
 
@@ -694,7 +694,7 @@ impl Feed {
                     }
                     Some(Err(err)) => {
                         debug!(error = %err, name, "upstream broke off a blob");
-                        return Err(io::Error::other(err));
+                        return Err(err);
                     }
                     None => return Ok(None),
                 }

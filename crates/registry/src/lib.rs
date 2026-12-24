@@ -5,6 +5,7 @@
 //! credentials and redirects. No header is ever logged, and every credential and token is a `SecretString` (D37).
 //! [`Response::refusal`] reads a rate limit (D38).
 
+mod body;
 pub mod challenge;
 mod client;
 mod connect;
@@ -14,6 +15,7 @@ pub mod retry_after;
 pub mod testing;
 pub mod token;
 
+pub use body::Body;
 pub use client::{Client, Error, HEADER_TIMEOUT, Request, Response};
 pub use connect::Stream;
 pub use retry_after::Refusal;
