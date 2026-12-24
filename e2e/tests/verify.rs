@@ -647,14 +647,19 @@ fn a_manifest_fetched_and_never_pulled_keeps_its_artifacts_through_a_restart_unt
     let held = || exists(&record);
     assert!(held(), "{root} collected within its grace");
 
-    // Collected as its grace ends, blobs too.
+    // Collected as its grace ends, blobs too. The collection deletes the record before the blobs (D131), so a listing
+    // may fall between the two.
     let collected = until(
         WITHIN,
         || format!("{root} kept after its grace"),
         || !held(),
     );
-    let left = worker.sh(&format!("ls {} 2>/dev/null; true", blobs.join(" ")));
-    assert_eq!(left.trim(), "", "blobs kept after the grace");
+    let listing = format!("ls {} 2>/dev/null; true", blobs.join(" "));
+    until(
+        WITHIN,
+        || format!("blobs kept after the grace: {}", worker.sh(&listing).trim()),
+        || worker.sh(&listing).trim().is_empty(),
+    );
     let after = collected - fetched;
     assert!(
         after >= Duration::from_secs(GRACE - 1),
