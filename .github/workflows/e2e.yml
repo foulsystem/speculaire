@@ -61,6 +61,8 @@ jobs:
         with:
           egress-policy: audit
 
+      # A minute before the job's timeout, which would cancel the job, its journals lost (D350).
+      - run: echo "SPECULAIRE_E2E_DEADLINE=$(($(date +%s) + 29 * 60))" >>"$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
