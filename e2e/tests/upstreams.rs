@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use e2e::registry::{PASSWORD, Proxy, USER};
 use e2e::upstream::{Kind, SIGNED, UNSIGNED, Upstream};
-use e2e::{Cluster, Output};
+use e2e::{Cluster, Output, poll};
 
 /// The predicate types of the referrers of [`SIGNED`]: its signature, its SLSA provenance and its SPDX document.
 const PREDICATES: [&str; 3] = [
@@ -246,7 +246,13 @@ fn the_proxy_answers_429_with_retry_after_to_what_it_throttles_and_logs_it() {
             .starts_with("HTTP/1.1 200")
     );
 
-    let requests = proxy.requests().unwrap();
+    // The proxy logs a request before it answers, but `docker logs` reads a copy dockerd makes on its own: the last
+    // line may not be there yet.
+    let requests = poll(
+        Duration::from_secs(10),
+        || format!("5 requests logged: {:?}", proxy.requests()),
+        || proxy.requests().ok().filter(|requests| requests.len() >= 5),
+    );
     let statuses: Vec<u16> = requests.iter().map(|r| r.status).collect();
     assert_eq!(statuses, [429, 200, 429, 429, 200], "{requests:?}");
     assert!(
