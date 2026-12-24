@@ -18,6 +18,7 @@ on:
       - justfile
       - build/Containerfile
       - build/bench-micro-diff.jq
+      - .github/actions/tools/action.yml
       - .github/workflows/gungraun.yml
   pull_request:
     # As `push`'s.
@@ -29,6 +30,7 @@ on:
       - justfile
       - build/Containerfile
       - build/bench-micro-diff.jq
+      - .github/actions/tools/action.yml
       - .github/workflows/gungraun.yml
   workflow_dispatch:
 
@@ -58,10 +60,9 @@ jobs:
           persist-credentials: false
           # The base is read from the history.
           fetch-depth: 0
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - uses: ./.github/actions/tools
         with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+          protoc: ""
       - shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

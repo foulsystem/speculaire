@@ -60,10 +60,6 @@ jobs:
     permissions:
       contents: read
     env:
-      # protoc: the suites read the recorded fixtures through speculaire-artifacts, whose runtime client compiles its
-      # .proto at build time (D141).
-      # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.1"
       SPECULAIRE_E2E_INSTALL: ${{ inputs.install }}
       SPECULAIRE_E2E_SKIP: ${{ inputs.skip }}
       SPECULAIRE_E2E_COMMIT: ${{ matrix.leg.commit }}
@@ -81,20 +77,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/docker-hub-mirrors
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+      - uses: ./.github/actions/tools
       # The pinned stable, before rust-cache: its key includes the rustc version.
       - run: rustup toolchain install
       # Before the artifact: restoring a cache replaces target/. Saved on main only, as ci.yml's.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
-        with:
-          tool: protoc@3.${{ env.PROTOC_VERSION }}
-          fallback: none
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: speculaire-${{ matrix.platform.target }}

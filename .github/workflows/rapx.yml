@@ -14,6 +14,7 @@ on:
       - "**/Cargo.toml"
       - Cargo.lock
       - justfile
+      - .github/actions/tools/action.yml
       - .github/workflows/rapx.yml
 
 # A new push to a pull request cancels its running analysis; other runs finish.
@@ -25,9 +26,6 @@ permissions: {}
 
 env:
   CARGO_TERM_COLOR: always
-  # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
-  # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-  PROTOC_VERSION: "37.1"
 
 jobs:
   rapx:
@@ -47,20 +45,13 @@ jobs:
           persist-credentials: false
       - name: Install Z3
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libz3-dev
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
-        with:
-          tool: protoc@3.${{ env.PROTOC_VERSION }}
-          fallback: none
       # Caches ~/.cargo/bin, so `rapx-install` skips the build until the pin changes.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: . -> target/rapx
           key: rapx-${{ hashFiles('justfile') }}
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+      - uses: ./.github/actions/tools
       - run: just rapx-install
       # `shell: bash` adds pipefail: a failed analysis stays red through `tee`.
       - name: Use-after-free, double free, leaks

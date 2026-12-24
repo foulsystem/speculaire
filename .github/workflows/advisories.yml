@@ -43,10 +43,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - uses: ./.github/actions/tools
         with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+          protoc: ""
       # The stable of rust-toolchain.toml: cargo-deny reads `cargo metadata`.
       - run: rustup toolchain install
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6

@@ -254,7 +254,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** a suite needs more than one cluster at a time.
 
 
-## D61: `speculaire_build_info` exists from startup, and every build has `protoc` (amends D34; amended by D68, D168)
+## D61: `speculaire_build_info` exists from startup, and every build has `protoc` (amends D34; amended by D68, D168, D353)
 
 - **Decision:**
   - `speculaire_build_info` is set when the recorder is installed, with `containerd_version=""` and `nri_version=""`. NRI's `Configure` fills both (D9, M6).
@@ -1813,3 +1813,14 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Because:** `next-runtimes.yml` was a copy of `e2e.yml`'s job, and had drifted: it lacked D318's `docker-hub-mirrors` step, which it now gets.
 - **Cost:** when one of the two commits cannot be read, neither leg runs.
 - **Revisit when:** the legs on main need steps the release legs do not.
+
+## D353: One local action installs `just` and `protoc` in the workflows (amends D61)
+
+- **Decision:**
+  - `.github/actions/tools` installs `just`, and `protoc` unless its `protoc` input is empty, at versions Renovate reads in `action.yml`. Every workflow that checks out this repository's code uses it; `musl.yml` alone installs `just` itself (D318).
+  - The tools of one job, `cargo-nextest` or `cargo-fuzz`, stay pinned in their workflow.
+  - `mutants.yml`, `gungraun.yml`, `deep.yml` and `rapx.yml`, which run on listed paths, list `action.yml`: a bump runs them, as it did when each held the version.
+- **Because:**
+  - The same steps, versions and Renovate comments were copied into 14 workflows.
+  - The copied comments gave a reason that is gone: `metrics-exporter-prometheus` 0.19.0 compiles its `.proto` with `protox`. `containerd-client`, `crates/nri` and `crates/reflect` are what need `protoc` now.
+- **Revisit when:** no crate runs `protoc` at build time: drop the input.
