@@ -252,6 +252,28 @@ async fn the_name_is_normalised_as_containerd_names_its_images() {
 }
 
 #[tokio::test]
+async fn a_name_the_store_lacks_is_asked_of_containerd() {
+    let image = image();
+    let (fake, mut annotation, _dir) = node(
+        &image,
+        vec![snapshot(CONTAINER, &image.amd64.to_string(), false)],
+    );
+    annotation.store = Store::default();
+    fake.update(|answers| {
+        answers.image_store = vec![(NAME.to_owned(), image.target.to_string())];
+    });
+    let container = container(Some(NAME));
+    assert_eq!(
+        annotation.identify_now(&(&pod("")).into(), &(&container).into()),
+        None
+    );
+    assert_eq!(
+        identify(&annotation, &pod(""), &container).await,
+        listed(&image)
+    );
+}
+
+#[tokio::test]
 async fn each_missing_link_is_its_own_unverifiable_reason() {
     let image = image();
     let (_fake, annotation, dir) = node(&image, Vec::new());

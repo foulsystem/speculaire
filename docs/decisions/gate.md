@@ -261,7 +261,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Revisit when:** CRI-O fills `Container.image`, or containerd names the platform manifest in `Container.image.digest`.
 
 
-## D170: On containerd below NRI v0.12.2, the gate resolves the image name annotation in its image store and rejects a container whose snapshot is not on that image's layers (amends D15, D167, D169; amended by D171, D189, D242)
+## D170: On containerd below NRI v0.12.2, the gate resolves the image name annotation in its image store and rejects a container whose snapshot is not on that image's layers (amends D15, D167, D169; amended by D171, D189, D242, D355)
 
 - **Decision:**
   - **Choice:** on containerd, each `Configure` picks the path by NRI version, announced or inferred (D166): `nri` from v0.12.2, `annotation` below and when the version does not parse. CRI-O stays `image_id`. `NodeIdentity::configure(&NriVersion)` gives the path; the gate sets its `speculaire_identity_path` series to 1 and the one it replaces to 0. On `annotation` it logs a warning naming the identity gap at each registration. `Node::identity()` builds the `NodeIdentity`, which keeps the image store (D167) from the gate's start on containerd, whatever the path.
@@ -540,3 +540,10 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
   - On kind, Kubernetes 1.36.4, with `kubelet.conf`'s credentials, the worker's kubelet set the label on its own `Node`; NodeRestriction refused it another node's labels and its own under `node-restriction.kubernetes.io/`. Its node's root is outside its gate already; a stolen key takes out that node alone, silently on the node.
   - Moving an installed release takes an uninstall, so the docs recommend and nothing forces. The e2e suites already install into `speculaire`; the quickstart's release on a kind cluster guards nothing, and its tested commands and pinned values stay as published.
 - **Revisit when:** the agents need no node key from a host path.
+
+## D355: On `annotation`, a name the image store's copy lacks is asked of containerd before it is refused (amends D170)
+
+- **Decision:** when `Store` has no image of the annotation's name, `Annotation::identify` asks containerd with one images `Get` (the user, 2026-12-24). `Unknown("image name not in containerd's image store")` now means that containerd has no such image either, or did not answer. `identify_now` returns none on such a name, so the request takes the path that may wait (D189).
+- **Because:** the copy lags containerd by an event and a `Get`, one name at a time (D167), and is empty until the first `List` after a start. A container created within that lag was refused at once under `enforce`, and its pod waited for the kubelet's back-off. The snapshot check already goes to memory first, then makes one call (D189).
+- **Cost:** one more call inside NRI's request, on a miss only, bounded by the request's deadline.
+- **Revisit when:** containerd 2.3 reaches end of life, with D170.

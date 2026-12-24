@@ -31,7 +31,7 @@ use crate::content::{self, Content as _};
 /// The annotation containerd puts the pod's image name in (v2.3.7 `internal/cri/annotations/annotations.go:79`).
 pub const IMAGE_NAME: &str = "io.kubernetes.cri.image-name";
 
-/// Why a name has no identity: containerd's image store, as the agent last read it, has no image of that name; an
+/// Why a name has no identity: containerd's image store has no image of that name, or containerd does not answer; an
 /// `Unverifiable` reason.
 pub const NOT_STORED: &str = "image name not in containerd's image store";
 
@@ -108,9 +108,16 @@ impl Annotation {
     /// The identity of `container`, created in `pod`: its image's target digest and the name it was asked by, when its
     /// snapshot rests on the image's chain ID.
     pub async fn identify<'a>(&self, pod: &Pod<'_>, container: &Container<'a>) -> Identified<'a> {
-        let (name, target) = match self.target(container) {
-            Ok(found) => found,
-            Err(reason) => return Identified::Unknown(reason),
+        let Some((name, reference)) = asked(container) else {
+            return Identified::Unknown(MISSING);
+        };
+        let target = match self.store.get(reference.as_str()) {
+            Some(target) => Some(target),
+            // The copy lags containerd by an event and a `Get`, and is empty until the first `List`.
+            None => self.containerd.image(reference.as_str()).await,
+        };
+        let Some(target) = target else {
+            return Identified::Unknown(NOT_STORED);
         };
         let Some(chain) = self.chain(&target).await else {
             return Identified::Unknown(NO_CHAIN);
@@ -145,17 +152,17 @@ impl Annotation {
         }
     }
 
-    /// [`Self::identify`] when it needs no call to containerd: the chain ID kept, and the snapshot's prepare event
-    /// read. None otherwise.
+    /// [`Self::identify`] when it needs no call to containerd: the name in the store, the chain ID kept, and the
+    /// snapshot's prepare event read. None otherwise.
     pub fn identify_now<'a>(
         &self,
         pod: &Pod<'_>,
         container: &Container<'a>,
     ) -> Option<Identified<'a>> {
-        let (name, target) = match self.target(container) {
-            Ok(found) => found,
-            Err(reason) => return Some(Identified::Unknown(reason)),
+        let Some((name, reference)) = asked(container) else {
+            return Some(Identified::Unknown(MISSING));
         };
+        let target = self.store.get(reference.as_str())?;
         let chain = self.chains().get(&target).cloned()?;
         let snapshotters = self.snapshotters.load();
         let rests = self
@@ -165,14 +172,6 @@ impl Annotation {
             digest: target,
             name,
         })
-    }
-
-    /// The name `container` was asked by, and the target digest the image store holds for it; else why there is none.
-    fn target<'a>(&self, container: &Container<'a>) -> Result<(&'a str, Digest), &'static str> {
-        let name = container.annotations.get(IMAGE_NAME).ok_or(MISSING)?;
-        let reference = DockerRef::parse(name).map_err(|_| MISSING)?;
-        let target = self.store.get(reference.as_str()).ok_or(NOT_STORED)?;
-        Ok((name, target))
     }
 
     /// The chain ID of the image `target` names on this node, kept once read.
@@ -245,6 +244,13 @@ enum ChainError {
     Nested,
     #[error(transparent)]
     Config(#[from] chain::Error),
+}
+
+/// The name `container` was asked by, as its annotation has it and as containerd's image store does. None without an
+/// annotation that parses.
+fn asked<'a>(container: &Container<'a>) -> Option<(&'a str, DockerRef)> {
+    let name = container.annotations.get(IMAGE_NAME)?;
+    Some((name, DockerRef::parse(name).ok()?))
 }
 
 /// The runtime handler `pod` runs on: an untrusted workload names no handler or this one (v2.3.7
