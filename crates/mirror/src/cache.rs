@@ -3,8 +3,8 @@
 //! `<directory>/blobs/<algorithm>/<hex>` holds what is kept; `<directory>/tmp/` holds what is being written. A file
 //! enters `blobs/` by rename once its digest matches and its bytes are on disk, so no file there is partial or wrong.
 //! The relay commits on a task of its own, so CRI-O gets a blob's end without waiting for the disk, and a pull meanwhile
-//! finds the blob absent (D337). The cache is bounded by its [`Space`]'s `max_size`, which the blobs in flight claim too
-//! (D205): above it, it evicts the least recently served blobs first, and the blobs of the images CRI-O lists last.
+//! finds the blob absent (D337). `blob_cache.max_size` bounds what is kept and what is in flight together (D205): above
+//! it, the cache evicts the least recently served blobs first, and the blobs of the images CRI-O lists last.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -21,7 +21,6 @@ use tokio::sync::{Notify, broadcast, mpsc};
 use tracing::{debug, warn};
 
 use crate::metrics::CacheSeries;
-use crate::space::{Claim, Space};
 
 struct Entry {
     size: u64,
@@ -46,7 +45,10 @@ impl State {
 /// The cache.
 pub struct Cache {
     directory: PathBuf,
-    space: Space,
+    /// The bound on what is kept and what is in flight.
+    max: AtomicU64,
+    /// The bytes its writers wrote to files neither kept nor deleted yet.
+    in_flight: Arc<AtomicU64>,
     state: Mutex<State>,
     parts: AtomicU64,
     /// Each blob kept and each blob gone, sent while the state is locked, so in the order the state changed.
@@ -63,21 +65,22 @@ const BACKLOG: usize = 1024;
 pub struct Writer {
     file: tokio::fs::File,
     path: PathBuf,
-    /// The bytes written, claimed of the space until the file is kept or deleted.
-    claim: Claim,
+    written: u64,
+    /// The cache's count, which holds `written` until the file is kept or deleted.
+    in_flight: Arc<AtomicU64>,
     /// The blob's size, when known: a write past it is refused (D306).
     size: Option<u64>,
     committed: bool,
 }
 
 impl Cache {
-    /// Opens the cache in `directory`, bounded by `space`: makes `directory` private (D308), deletes what an earlier
-    /// run left in `tmp/`, and counts what is kept.
+    /// Opens the cache in `directory`, bounded by `max` bytes: makes `directory` private (D308), deletes what an
+    /// earlier run left in `tmp/`, and counts what is kept.
     ///
     /// # Errors
     ///
     /// When the directories cannot be made or read.
-    pub fn open(directory: impl Into<PathBuf>, space: Space) -> io::Result<Self> {
+    pub fn open(directory: impl Into<PathBuf>, max: u64) -> io::Result<Self> {
         let directory = directory.into();
         speculaire_runtime::files::make_private(&directory)?;
         let blobs = directory.join("blobs");
@@ -123,7 +126,8 @@ impl Cache {
         }
         let cache = Self {
             directory,
-            space,
+            max: AtomicU64::new(max),
+            in_flight: Arc::default(),
             state: Mutex::new(state),
             parts: AtomicU64::new(0),
             changes: broadcast::channel(BACKLOG).0,
@@ -157,16 +161,25 @@ impl Cache {
         self.state().total
     }
 
-    /// The space that bounds it. A change of its bound applies at the next [`Cache::evict`].
+    /// The bound, in bytes.
     #[must_use]
-    pub const fn space(&self) -> &Space {
-        &self.space
+    pub fn max(&self) -> u64 {
+        self.max.load(Ordering::Relaxed)
+    }
+
+    /// Changes the bound (`blob_cache.max_size` reloads live, D30), which applies at the next [`Cache::evict`].
+    pub fn set_max(&self, max: u64) {
+        self.max.store(max, Ordering::Relaxed);
+    }
+
+    fn in_flight(&self) -> u64 {
+        self.in_flight.load(Ordering::Relaxed)
     }
 
     /// Whether what is kept and what is in flight are above the bound.
     #[must_use]
     pub fn over(&self) -> bool {
-        self.size() + self.space.claimed() > self.space.max()
+        self.size() + self.in_flight() > self.max()
     }
 
     /// Returns when a blob kept leaves the cache over its bound, or has since the last call.
@@ -214,7 +227,8 @@ impl Cache {
         Ok(Writer {
             file,
             path,
-            claim: self.space.count(),
+            written: 0,
+            in_flight: Arc::clone(&self.in_flight),
             size,
             committed: false,
         })
@@ -226,7 +240,7 @@ impl Cache {
     /// Returns the digests evicted.
     pub fn evict(&self, protected: &HashSet<Digest>) -> Vec<Digest> {
         let mut evicted = Vec::new();
-        let max = self.space.max();
+        let max = self.max();
         // Ordered once, not per victim: the state is locked meanwhile, and every hit takes it.
         let mut order: Vec<(bool, u64, Digest)> = self
             .state()
@@ -238,7 +252,7 @@ impl Cache {
         for (_, last, digest) in order {
             {
                 let state = self.state();
-                if state.total + self.space.claimed() <= max {
+                if state.total + self.in_flight() <= max {
                     break;
                 }
                 // Served since it was ordered, or gone: it is no longer among the least recently served.
@@ -278,7 +292,7 @@ impl Writer {
     pub async fn write(&mut self, chunk: &[u8]) -> io::Result<()> {
         let length = chunk.len() as u64;
         if let Some(size) = self.size
-            && self.written().saturating_add(length) > size
+            && self.written.saturating_add(length) > size
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -287,7 +301,8 @@ impl Writer {
         }
         // Counted, not refused for the bound: a blob CRI-O pulls now is the most recently served, and pushes older ones
         // out (D205). Its size bounds it (D306).
-        self.claim.add(length);
+        self.written += length;
+        self.in_flight.fetch_add(length, Ordering::Relaxed);
         self.file.write_all(chunk).await
     }
 
@@ -306,7 +321,7 @@ impl Writer {
         }
         tokio::fs::rename(&self.path, &target).await?;
         self.committed = true;
-        let size = self.written();
+        let size = self.written;
         let mut state = cache.state();
         let last = state.tick();
         // A blob kept twice, by two pulls at once, is the same file: count it once.
@@ -315,7 +330,7 @@ impl Writer {
         } else {
             let _ = cache.changes.send(Change::Added(digest.clone()));
         }
-        // Counted twice until the claim drops with the writer: an eviction meanwhile errs on the side of the disk.
+        // Counted twice until the writer drops: an eviction meanwhile errs on the side of the disk.
         state.total += size;
         drop(state);
         cache.report();
@@ -328,7 +343,7 @@ impl Writer {
     /// How many bytes were written.
     #[must_use]
     pub const fn written(&self) -> u64 {
-        self.claim.bytes()
+        self.written
     }
 }
 
@@ -338,6 +353,7 @@ impl Drop for Writer {
             // A file that is gone already is the goal; one that cannot be deleted is cleared at the next start.
             let _ = std::fs::remove_file(&self.path);
         }
+        self.in_flight.fetch_sub(self.written, Ordering::Relaxed);
     }
 }
 

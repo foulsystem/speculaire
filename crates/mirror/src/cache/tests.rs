@@ -42,7 +42,7 @@ async fn the_cache_is_private_to_its_owner() {
     let directory = dir.path().join("cache");
     std::fs::create_dir(&directory).unwrap();
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let cache = Cache::open(&directory, Space::new(1 << 20)).unwrap();
+    let cache = Cache::open(&directory, 1 << 20).unwrap();
     assert_eq!(mode(&directory), 0o700);
     keep(&cache, &digest(1), b"layer").await;
     let blob = directory.join("blobs/sha256").join("01".repeat(32));
@@ -52,7 +52,7 @@ async fn the_cache_is_private_to_its_owner() {
 #[tokio::test]
 async fn a_blob_kept_is_served_by_its_digest_and_counted() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+    let cache = Cache::open(dir.path(), 1 << 20).unwrap();
     assert_eq!(cache.size(), 0);
     assert!(read(&cache, &digest(1)).await.is_none());
     keep(&cache, &digest(1), b"hello").await;
@@ -78,7 +78,7 @@ async fn a_blob_kept_is_served_by_its_digest_and_counted() {
 #[tokio::test]
 async fn a_writer_that_is_not_committed_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+    let cache = Cache::open(dir.path(), 1 << 20).unwrap();
     let mut writer = cache.writer(None).await.unwrap();
     writer.write(b"partial").await.unwrap();
     assert_eq!(
@@ -96,7 +96,7 @@ async fn a_writer_that_is_not_committed_leaves_nothing() {
 #[tokio::test]
 async fn a_writer_refuses_bytes_past_the_blobs_size() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+    let cache = Cache::open(dir.path(), 1 << 20).unwrap();
     let mut writer = cache.writer(Some(5)).await.unwrap();
     writer.write(b"abc").await.unwrap();
     writer.write(b"de").await.unwrap();
@@ -111,7 +111,7 @@ async fn a_writer_refuses_bytes_past_the_blobs_size() {
 async fn opening_again_deletes_leftovers_and_counts_what_was_kept() {
     let dir = tempfile::tempdir().unwrap();
     {
-        let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+        let cache = Cache::open(dir.path(), 1 << 20).unwrap();
         keep(&cache, &digest(1), b"one").await;
         keep(&cache, &digest(2), b"three").await;
     }
@@ -120,7 +120,7 @@ async fn opening_again_deletes_leftovers_and_counts_what_was_kept() {
     std::fs::write(dir.path().join("blobs/sha256/not-a-digest"), b"x").unwrap();
     std::fs::create_dir_all(dir.path().join("blobs/other")).unwrap();
     std::fs::write(dir.path().join("blobs/stray"), b"x").unwrap();
-    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+    let cache = Cache::open(dir.path(), 1 << 20).unwrap();
     assert_eq!(
         std::fs::read_dir(dir.path().join("tmp")).unwrap().count(),
         0
@@ -138,14 +138,14 @@ fn a_tmp_that_cannot_be_deleted_fails_the_opening_with_the_deletions_error() {
     let dir = tempfile::tempdir().unwrap();
     // A file where tmp/ is: its deletion fails, and not as absent, as root too.
     std::fs::write(dir.path().join("tmp"), b"").unwrap();
-    let err = Cache::open(dir.path(), Space::new(1 << 20)).err().unwrap();
+    let err = Cache::open(dir.path(), 1 << 20).err().unwrap();
     assert_eq!(err.kind(), io::ErrorKind::NotADirectory);
 }
 
 #[tokio::test]
 async fn a_blob_that_cannot_be_deleted_stops_the_eviction_and_stays_counted() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+    let cache = Cache::open(dir.path(), 1 << 20).unwrap();
     keep(&cache, &digest(1), b"one").await;
     keep(&cache, &digest(2), b"two").await;
     // A directory with a file in it where the oldest blob was: unlinking it fails, and not as absent, as root too.
@@ -153,7 +153,7 @@ async fn a_blob_that_cannot_be_deleted_stops_the_eviction_and_stays_counted() {
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
     std::fs::write(path.join("file"), b"").unwrap();
-    cache.space().set_max(0);
+    cache.set_max(0);
     assert_eq!(cache.evict(&HashSet::new()), Vec::<Digest>::new());
     assert!(cache.contains(&digest(1)));
     assert!(cache.contains(&digest(2)));
@@ -164,7 +164,7 @@ async fn a_blob_that_cannot_be_deleted_stops_the_eviction_and_stays_counted() {
 async fn the_size_kept_and_the_evictions_are_counted() {
     let (handle, _guard) = crate::fetch::tests::recorder();
     let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::open(dir.path(), Space::new(25)).unwrap();
+    let cache = Cache::open(dir.path(), 25).unwrap();
     for n in 1..=3 {
         keep(&cache, &digest(n), &[n; 10]).await;
     }
@@ -183,18 +183,18 @@ async fn the_size_kept_and_the_evictions_are_counted() {
 #[tokio::test]
 async fn blobs_in_flight_claim_the_bound_with_what_is_kept() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::open(dir.path(), Space::new(10)).unwrap();
+    let cache = Cache::open(dir.path(), 10).unwrap();
     let mut writer = cache.writer(None).await.unwrap();
     writer.write(&[1; 6]).await.unwrap();
-    assert_eq!(cache.space().claimed(), 6);
+    assert_eq!(cache.in_flight(), 6);
     // A write past the bound is counted, not refused: the cache is over it until what it keeps goes.
     writer.write(&[1; 5]).await.unwrap();
-    assert_eq!(cache.space().claimed(), 11);
+    assert_eq!(cache.in_flight(), 11);
     assert!(cache.over());
     drop(writer);
-    assert_eq!(cache.space().claimed(), 0);
+    assert_eq!(cache.in_flight(), 0);
     keep(&cache, &digest(1), &[1; 6]).await;
-    assert_eq!(cache.space().claimed(), 0);
+    assert_eq!(cache.in_flight(), 0);
     // A blob in flight pushes the cache over: what is kept goes.
     let mut writer = cache.writer(None).await.unwrap();
     writer.write(&[2; 4]).await.unwrap();
@@ -208,10 +208,10 @@ async fn blobs_in_flight_claim_the_bound_with_what_is_kept() {
 #[tokio::test]
 async fn a_blob_evicted_once_opened_still_streams() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+    let cache = Cache::open(dir.path(), 1 << 20).unwrap();
     keep(&cache, &digest(1), b"one").await;
     let blob = cache.open(&digest(1)).await.unwrap().unwrap();
-    cache.space().set_max(0);
+    cache.set_max(0);
     assert_eq!(cache.evict(&HashSet::new()), [digest(1)]);
     let chunks: Vec<Bytes> = blob
         .stream(0, 3)
@@ -226,7 +226,7 @@ async fn a_blob_evicted_once_opened_still_streams() {
 #[tokio::test]
 async fn a_blob_kept_again_while_evicted_stays_counted() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+    let cache = Cache::open(dir.path(), 1 << 20).unwrap();
     keep(&cache, &digest(1), b"one").await;
     // An eviction deletes the file and has yet to forget it when another pull keeps the blob again.
     std::fs::remove_file(dir.path().join("blobs/sha256").join(digest(1).encoded())).unwrap();
@@ -239,7 +239,7 @@ async fn a_blob_kept_again_while_evicted_stays_counted() {
 #[tokio::test]
 async fn a_blob_that_cannot_be_opened_is_an_error_and_stays_counted() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+    let cache = Cache::open(dir.path(), 1 << 20).unwrap();
     keep(&cache, &digest(1), b"one").await;
     // A file where its directory was: opening the blob fails, and not as absent.
     let blobs = dir.path().join("blobs/sha256");
@@ -253,7 +253,7 @@ async fn a_blob_that_cannot_be_opened_is_an_error_and_stays_counted() {
 async fn the_order_of_service_survives_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     {
-        let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+        let cache = Cache::open(dir.path(), 1 << 20).unwrap();
         for n in 1..=3 {
             keep(&cache, &digest(n), &[n; 10]).await;
         }
@@ -268,7 +268,7 @@ async fn the_order_of_service_survives_a_restart() {
         }
         assert!(read(&cache, &digest(1)).await.is_some());
     }
-    let cache = Cache::open(dir.path(), Space::new(25)).unwrap();
+    let cache = Cache::open(dir.path(), 25).unwrap();
     assert_eq!(cache.evict(&HashSet::new()), [digest(2)]);
 }
 
@@ -308,7 +308,7 @@ fn blob(n: u8) -> Vec<u8> {
 /// Runs `steps` against a model: the blobs counted, least recently served first, and whether each file is intact.
 async fn follow(steps: &[Step]) -> Result<(), TestCaseError> {
     let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::open(dir.path(), Space::new(u64::MAX)).unwrap();
+    let cache = Cache::open(dir.path(), u64::MAX).unwrap();
     let mut model: Vec<(u8, bool)> = Vec::new();
     for &step in steps {
         let at = |model: &[(u8, bool)], n| model.iter().position(|&(m, _)| m == n);
@@ -358,7 +358,7 @@ async fn follow(steps: &[Step]) -> Result<(), TestCaseError> {
                         .expect("blobs are counted over the bound");
                     evicted.push(digest(model.remove(victim).0));
                 }
-                cache.space().set_max(max);
+                cache.set_max(max);
                 prop_assert_eq!(cache.evict(&protected), evicted, "{:?}", step);
             }
         }
@@ -399,7 +399,7 @@ async fn a_follower_gets_the_blobs_kept_then_each_kept_and_evicted_and_a_listing
     use tokio::sync::mpsc;
 
     let dir = tempfile::tempdir().unwrap();
-    let cache = Arc::new(Cache::open(dir.path(), Space::new(10)).unwrap());
+    let cache = Arc::new(Cache::open(dir.path(), 10).unwrap());
     keep(&cache, &digest(1), b"12345").await;
     let (sender, mut updates) = mpsc::channel(1);
     let following = tokio::spawn(Arc::clone(&cache).follow(sender));
@@ -427,7 +427,7 @@ async fn a_follower_gets_the_blobs_kept_then_each_kept_and_evicted_and_a_listing
         Some(Update::Change(Change::Removed(digest(2))))
     );
     // More changes than the backlog, while the follower is blocked on its full channel: it lists again.
-    cache.space().set_max(u64::MAX);
+    cache.set_max(u64::MAX);
     for n in 0..u16::try_from(2 * super::BACKLOG).unwrap() {
         let many = Digest::parse(&format!("sha256:{}", format!("{n:04x}").repeat(16))).unwrap();
         keep(&cache, &many, b"x").await;
