@@ -22,4 +22,4 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: foulsystem/.github/.github/workflows/trivy-fs.yml@db80030dae61478ebddf95e646dd3fc1666f52ce # main
+    uses: foulsystem/.github/.github/workflows/trivy-fs.yml@19c9912961c07d5926290d97913e890ea9bad84b # main
