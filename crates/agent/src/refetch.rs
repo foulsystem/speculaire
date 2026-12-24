@@ -171,9 +171,7 @@ impl Refetch {
                 }
                 let response = store.upstream.blob(name, layer).await?;
                 let body = response.ok_or(Unfetched::Nowhere)?.body;
-                let chunks = body
-                    .map_err(|err| content::Error::Io(std::io::Error::other(err)))
-                    .into_data_stream();
+                let chunks = body.map_err(content::Error::Io).into_data_stream();
                 Ok(store.containerd.write(layer, Box::pin(chunks)).await?)
             }
             Destination::Relay(relay) => {

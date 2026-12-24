@@ -20,7 +20,6 @@ use bytes::Bytes;
 use http::header::{ACCEPT, CONTENT_TYPE, LINK};
 use http::{HeaderValue, Method, StatusCode};
 use http_body_util::{BodyExt as _, Limited};
-use hyper::body::Incoming;
 use speculaire_mirror::fetch::Fetcher;
 use speculaire_mirror::request::Kind as Wanted;
 use speculaire_oci::index::Index;
@@ -28,7 +27,7 @@ use speculaire_oci::manifest::{self, Children};
 use speculaire_oci::platform::Matcher;
 use speculaire_oci::reference::Digest;
 use speculaire_oci::referrers::{self, Descriptor, Referrer, SIMPLE_SIGNING};
-use speculaire_registry::{Client, Request, Response, link};
+use speculaire_registry::{Body, Client, Request, Response, link};
 use speculaire_runtime::registries::{Endpoint, Reference, Registries, Source};
 use tokio::time::Instant;
 use tracing::{debug, info, instrument, warn};
@@ -924,7 +923,7 @@ fn outcome(status: StatusCode) -> Outcome {
     }
 }
 
-async fn read(body: Incoming, max: u64) -> Option<Bytes> {
+async fn read(body: Body, max: u64) -> Option<Bytes> {
     let max = usize::try_from(max).unwrap_or(usize::MAX);
     let collected = Limited::new(body, max).collect().await.ok()?;
     Some(collected.to_bytes())

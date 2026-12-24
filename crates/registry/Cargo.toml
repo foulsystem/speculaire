@@ -39,6 +39,7 @@ rcgen.workspace = true
 speculaire-log-capture.workspace = true
 # The integration tests' `testing::ClosedPort`.
 speculaire-registry = { path = ".", features = ["testing"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 tracing-subscriber.workspace = true
 
 [lints]

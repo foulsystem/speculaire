@@ -248,7 +248,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - `crictl pull docker.io/library/busybox:1.36.0` sent the mirror a manifest request that counted as `fall_through`, and the pull succeeded, on containerd 2.4 and CRI-O 1.37; a client without the certificate, and one that did not trust the CA, were refused.
 - **Revisit when:** a node needs a mirror on TLS 1.2, or the suite's `results.yaml` panic is fixed upstream: then `check` reads `junit.xml`.
 
-## D88: The upstream client is our own on hyper; the relay on CRI-O keeps a blob cache and tokens per host and scope (amends D17, D53, D67, D83; amended by D111, D119, D123, D129, D218, D298, D308, D309)
+## D88: The upstream client is our own on hyper; the relay on CRI-O keeps a blob cache and tokens per host and scope (amends D17, D53, D67, D83; amended by D111, D119, D123, D129, D218, D298, D308, D309, D356)
 
 - **Decision:**
   - **Client:** crate `speculaire-registry`, our own on `hyper` 1 and `tokio-rustls`, not `oci-client`. It asks an *endpoint* (D89) for one `GET` or `HEAD` and returns the status, the headers and the body still to be read, so the relay streams a blob to CRI-O and to a temporary file while hashing it (D7, D67). TLS is built per endpoint from its own trust (the CA files, a client certificate, `insecure`), on the system's roots (`rustls-native-certs`) and aws-lc-rs; one connection pool per distinct trust. TLS 1.2 is enabled for the upstream client only: registries that a runtime reaches may speak nothing newer, and the mirror's server config still names 1.3 alone (D85).
@@ -679,3 +679,16 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** a pod on a containerd node may see several failed pulls of a peer's wrong blob, kubelet's back-off doubling between them (`docs/support.md` § Known limits).
 - **Measured:** on a kind cluster of containerd 2.4.3 and Kubernetes 1.37 on an M-series Mac, the test passed 4 runs in 4, containerd dropping the ingest 38–419 ms after the failed pull, and left no `.e2e` file on any node. The CI failures are runs 51354157949 and 50412198803.
 - **Revisit when:** containerd discards an ingest whose digest mismatches at `Commit`, or its garbage collector's schedule changes.
+
+## D356: An upstream body fails after 30 s of silence (amends D88, D322)
+
+- **Decision:**
+  - **Bound:** the body of every answer of `speculaire-registry`'s client fails with `TimedOut` once its reader has waited 30 s for a frame. Each frame starts the wait anew, and the time the reader takes between frames does not count. The limit is a constant, as the 30 s for the headers.
+  - **Callers:** the relay's manifests and blobs, discovery, prewarm, the refetch, the trust root's refresh and the token endpoint's answers treat it as a body broken off: a relayed blob ends short and is not kept (D88), a discovery ends `artifacts unreachable` (D322).
+  - The Kubernetes API's reads keep their own limit, 30 s for the whole answer.
+- **Because:**
+  - Nothing bounded a body after its headers. A registry or a middlebox that goes silent without closing held the pull, the token or the discovery until the agent restarted, and a discovery lane takes one root at a time (D146).
+  - A bound on the whole body would need the blob's size and the link's rate; silence needs neither. A slow registry that keeps sending is not cut.
+  - In the client, one bound serves every caller, and the next one.
+- **Cost:** a registry silent for over 30 s in a body that it would have finished fails that pull, which the kubelet retries.
+- **Revisit when:** a registry is seen pausing for longer in a body it finishes.

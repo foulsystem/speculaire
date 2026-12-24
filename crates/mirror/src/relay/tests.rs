@@ -35,6 +35,8 @@ struct Reply {
     pieces: usize,
     /// The body is shorter than the length the headers promise.
     cut: bool,
+    /// The body stops half way, and the connection stays open.
+    stalls: bool,
     /// The `Authorization` the request must carry; without it the answer is a 401 with a Basic challenge.
     requires: Option<&'static str>,
 }
@@ -47,6 +49,7 @@ impl Reply {
             body: body.into(),
             pieces: 0,
             cut: false,
+            stalls: false,
             requires: None,
         }
     }
@@ -196,15 +199,19 @@ fn answer(
     builder = builder.header(CONTENT_LENGTH, length);
     let body = if *request.method() == Method::HEAD {
         crate::serve::empty()
-    } else if reply.cut {
-        // Promise `length`, send half of it, pause so that the half goes out, and break the connection.
+    } else if reply.cut || reply.stalls {
+        // Promise `length`, send half of it, then go silent, or pause so that the half goes out and break the connection.
         let size = reply.pieces.max(1);
         let frames: Vec<Result<Frame<Bytes>, io::Error>> = body
             .slice(..shown / 2)
             .chunks(size)
             .map(|chunk| Ok(Frame::data(Bytes::copy_from_slice(chunk))))
             .collect();
-        let broken = futures_util::stream::once(async {
+        let stalls = reply.stalls;
+        let broken = futures_util::stream::once(async move {
+            if stalls {
+                std::future::pending::<()>().await;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             Err(io::Error::other("the registry went away"))
         });
@@ -1039,6 +1046,39 @@ async fn a_blob_cut_short_by_upstream_is_not_kept() {
             .count(),
         0
     );
+}
+
+#[tokio::test]
+async fn a_blob_upstream_stops_sending_fails_and_is_not_kept() {
+    let node = Node::new().await;
+    let image = Image::new(&node.registry, &[100_000]);
+    let relay = node.relay(1 << 30);
+    read(
+        relay
+            .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
+            .await,
+    )
+    .await
+    .unwrap();
+    let layer = sha(&image.layers[0]);
+    let mut reply = Reply::ok(image.layers[0].clone());
+    reply.stalls = true;
+    reply.pieces = 16 * 1024;
+    node.registry
+        .put(&format!("/v2/app/web/blobs/{layer}"), reply);
+    let answer = relay.pull(pull(Kind::Blob, &by(&layer), false, None)).await;
+    // The headers came on the real clock; from here time jumps whenever the runtime is idle.
+    tokio::time::pause();
+    let got = tokio::time::timeout(std::time::Duration::from_secs(600), read(answer))
+        .await
+        .expect("the body ends")
+        .unwrap();
+    assert_eq!(
+        got.error.as_deref(),
+        Some("the registry sent nothing for 30 s")
+    );
+    assert!(got.body.len() < image.layers[0].len());
+    assert!(!relay.cache().contains(&layer));
 }
 
 #[tokio::test]
