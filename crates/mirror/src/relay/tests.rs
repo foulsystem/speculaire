@@ -845,6 +845,41 @@ async fn a_blob_is_served_only_below_a_manifest_the_relay_served_and_is_fetched_
     );
 }
 
+/// CRI-O has no other source for a blob below a manifest the relay served (D66).
+#[tokio::test]
+async fn a_blob_the_cache_lost_or_cannot_read_is_fetched_again() {
+    let node = Node::new().await;
+    let image = Image::new(&node.registry, &[300_000]);
+    let relay = node.relay(1 << 30);
+    read(
+        relay
+            .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
+            .await,
+    )
+    .await
+    .unwrap();
+    let layer = sha(&image.layers[0]);
+    let blobs = node.dir.path().join("blobs/blobs/sha256");
+    let lose = || std::fs::remove_file(blobs.join(layer.encoded())).unwrap();
+    // A file where its directory was: opening the blob fails, and not as absent.
+    let block = || {
+        std::fs::remove_dir_all(&blobs).unwrap();
+        std::fs::write(&blobs, b"").unwrap();
+    };
+    for spoil in [&lose as &dyn Fn(), &block] {
+        read(relay.pull(pull(Kind::Blob, &by(&layer), false, None)).await)
+            .await
+            .unwrap();
+        assert!(keeps(&relay, &layer).await);
+        spoil();
+        let got = read(relay.pull(pull(Kind::Blob, &by(&layer), false, None)).await)
+            .await
+            .expect("the blob from upstream");
+        assert_eq!(got.source, metrics::Source::Upstream);
+        assert!(got.error.is_none() && got.body == image.layers[0].as_ref());
+    }
+}
+
 /// The e2e verify suite on CRI-O: an index pulled again after a restart, its manifest from the cache, then its config.
 #[tokio::test]
 async fn the_blobs_below_a_manifest_served_from_the_cache_are_served_too() {
