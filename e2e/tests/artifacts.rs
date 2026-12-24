@@ -18,7 +18,7 @@ use e2e::node::{ConfigEdit, PEER_PORT, rmi};
 use e2e::reflector::KUBELET;
 use e2e::registry::PASSWORD;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, UNSIGNED, Upstream};
-use e2e::{Cluster, poll, until};
+use e2e::{Cluster, LOGGED, poll, until};
 use serde_json::Value;
 
 const STORE: &str = "/var/lib/speculaire/artifacts";
@@ -384,6 +384,32 @@ fn agent_requests(upstream: &Upstream, seen: usize) -> Vec<Request> {
         .collect()
 }
 
+/// [`agent_requests`] once they hold each request of `asked`, by its method, path and status, polled for [`LOGGED`].
+fn agent_requests_logged(
+    upstream: &Upstream,
+    seen: usize,
+    asked: &[(&str, &str, u16)],
+) -> Vec<Request> {
+    poll(
+        LOGGED,
+        || {
+            format!(
+                "not each of {asked:?} in {:?}",
+                agent_requests(upstream, seen)
+            )
+        },
+        || {
+            Some(agent_requests(upstream, seen)).filter(|requests| {
+                asked.iter().all(|&(method, path, status)| {
+                    requests
+                        .iter()
+                        .any(|r| r.method == method && r.path == path && r.status == status)
+                })
+            })
+        },
+    )
+}
+
 /// The index of the first request of `requests` with `method`, `path` and `status`.
 fn position(requests: &[Request], method: &str, path: &str, status: u16) -> usize {
     let found = requests
@@ -410,31 +436,18 @@ fn a_pull_from_the_private_upstream_keeps_its_bundles_and_sig_with_the_nodes_cre
     let took = worker.pull(&private, &expected);
     println!("artifacts kept {} ms after the pull", took.as_millis());
 
-    let requests = agent_requests(&private, seen);
-    let hex = expected.root.hex();
-    let manifests = format!("/v2/{REPOSITORY}/manifests");
-    let order = [
-        position(
-            &requests,
-            "GET",
-            &format!("/v2/{REPOSITORY}/referrers/{}", expected.root),
-            404,
-        ),
-        position(&requests, "HEAD", &format!("{manifests}/sha256-{hex}"), 200),
-        position(&requests, "GET", &format!("{manifests}/sha256-{hex}"), 200),
-        position(
-            &requests,
-            "HEAD",
-            &format!("{manifests}/sha256-{hex}.sig"),
-            200,
-        ),
-        position(
-            &requests,
-            "GET",
-            &format!("{manifests}/sha256-{hex}.sig"),
-            200,
-        ),
+    let referrers = format!("/v2/{REPOSITORY}/referrers/{}", expected.root);
+    let fallback = format!("/v2/{REPOSITORY}/manifests/sha256-{}", expected.root.hex());
+    let sig = format!("{fallback}.sig");
+    let asked = [
+        ("GET", referrers.as_str(), 404),
+        ("HEAD", fallback.as_str(), 200),
+        ("GET", fallback.as_str(), 200),
+        ("HEAD", sig.as_str(), 200),
+        ("GET", sig.as_str(), 200),
     ];
+    let requests = agent_requests_logged(&private, seen, &asked);
+    let order = asked.map(|(method, path, status)| position(&requests, method, path, status));
     assert!(order.is_sorted(), "{requests:?}");
     assert!(
         requests.iter().all(|r| !r.path.contains(".att")),
@@ -510,13 +523,8 @@ fn with_the_referrers_api_no_fallback_tag_is_asked() {
 
     worker.pull(&zot, &expected);
 
-    let requests = agent_requests(&zot, seen);
-    position(
-        &requests,
-        "GET",
-        &format!("/v2/{REPOSITORY}/referrers/{}", expected.root),
-        200,
-    );
+    let referrers = format!("/v2/{REPOSITORY}/referrers/{}", expected.root);
+    let requests = agent_requests_logged(&zot, seen, &[("GET", &referrers, 200)]);
     let fallback = format!("/v2/{REPOSITORY}/manifests/sha256-{}", expected.root.hex());
     assert!(requests.iter().all(|r| r.path != fallback), "{requests:?}");
 }

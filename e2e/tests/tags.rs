@@ -16,7 +16,7 @@ use e2e::balancer::PORT;
 use e2e::node::{ConfigEdit, PEER_PORT, addresses};
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image, Kind, SIGNED, Upstream};
-use e2e::{Cluster, until};
+use e2e::{Cluster, LOGGED, until};
 
 const PEER: &str = r#"speculaire_tag_lookups_total{result="peer"}"#;
 const MISS: &str = r#"speculaire_tag_lookups_total{result="miss"}"#;
@@ -261,9 +261,10 @@ fn a_tag_no_node_holds_resolves_upstream() {
     let image = nodes.upstream.push(&repository, 1 << 10).unwrap();
     let miss = nodes.metric(&nodes.b, MISS);
     nodes.pulled(&nodes.b, &image);
-    assert!(
-        nodes.upstream_pulls(&nodes.b, &format!("{repository}:1")) > 0,
-        "B did not resolve the tag upstream"
+    until(
+        LOGGED,
+        || "B did not resolve the tag upstream".to_owned(),
+        || nodes.upstream_pulls(&nodes.b, &format!("{repository}:1")) > 0,
     );
     assert!(nodes.metric(&nodes.b, MISS) > miss, "B asked no peer");
     nodes.rmi(&image.reference);

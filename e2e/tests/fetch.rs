@@ -17,7 +17,7 @@ use e2e::logs::{Level, tail};
 use e2e::node::ConfigEdit;
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image};
-use e2e::{IpFamily, Runtime, until};
+use e2e::{IpFamily, LOGGED, Runtime, poll, until};
 use peers::Nodes;
 
 /// `peer.stall_timeout` in the reference config (D73).
@@ -168,10 +168,12 @@ fn a_peer_whose_certificate_names_another_node_than_the_lookup_is_refused() {
         nodes.metric(&nodes.b, r#"speculaire_mirror_bytes_total{source="peer"}"#),
     );
     nodes.pulled(&nodes.b, &image);
-    assert!(
-        nodes.gets(&image).values().all(|&n| n == 2),
-        "B did not fall through"
+    let gets = poll(
+        LOGGED,
+        || format!("B did not fall through: {:?}", nodes.gets(&image)),
+        || Some(nodes.gets(&image)).filter(|gets| gets.values().all(|&n| n >= 2)),
     );
+    assert!(gets.values().all(|&n| n == 2), "{gets:?}");
     assert!(
         nodes.metric(
             &nodes.b,
