@@ -30,6 +30,14 @@ use tokio::runtime::Runtime;
 /// The hosts below `config_path`, a `hosts.toml` each.
 const HOSTS: usize = 16;
 
+/// How long `identity` runs the tasks after the fake containerd was asked its last listing, for its answer to be
+/// applied before the count (D344).
+const SETTLED: Duration = Duration::from_millis(200);
+
+/// The identity checks `identity` makes, uncounted, before the counted one, which then starts on the heap a check
+/// leaves (D344).
+const WARM: usize = 16;
+
 /// A directory that stays.
 fn directory() -> PathBuf {
     tempfile::tempdir().expect("a temporary directory").keep()
@@ -171,7 +179,7 @@ fn identity() -> (
         parent: chain.to_string(),
         labels: Vec::new(),
     }];
-    Box::leak(Box::new(
+    let fake: &'static Fake = Box::leak(Box::new(
         Fake::start(&socket, answers).expect("a fake containerd"),
     ));
     let host = Host {
@@ -194,13 +202,25 @@ fn identity() -> (
     let runtime = runtime();
     let following = Arc::clone(&annotation);
     runtime.spawn(async move { following.follow().await });
-    // The store is read, and the chain ID kept, before the count.
     runtime.block_on(async {
+        // What `follow` reads in the background is read first, or a loaded machine puts it in the count: both event
+        // subscriptions open, the images listed again `SETTLE` after (`crates/runtime/src/containerd/store.rs`), and
+        // that listing applied while the tasks run a while longer. The checks below are then as many in every run:
+        // their number shapes the heap that the count starts on (D344).
+        while fake.subscribers() < 2 || fake.listings() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(SETTLED).await;
+        // The store is read, and the chain ID kept, before the count.
         while !matches!(
             annotation.identify(&Pod::default(), &container).await,
             Identified::Listed { .. }
         ) {
             tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        for _ in 0..WARM {
+            let identified = annotation.identify(&Pod::default(), &container).await;
+            assert!(matches!(identified, Identified::Listed { .. }));
         }
     });
     let annotation: &'static Annotation = Box::leak(Box::new(annotation));

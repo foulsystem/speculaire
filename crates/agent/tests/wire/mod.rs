@@ -144,6 +144,20 @@ pub(crate) fn containerd(dir: &std::path::Path, pulled: &Pulled) -> (Fake, NodeI
     )
 }
 
+/// Runs the tasks on `runtime` until what the identity reads from `fake` in the background is read, or a loaded machine
+/// puts it in a sample: both event subscriptions open, and the images listed again `SETTLE` after
+/// (`crates/runtime/src/containerd/store.rs`).
+pub(crate) fn settle(runtime: &tokio::runtime::Runtime, fake: &Fake) {
+    runtime.block_on(async {
+        while fake.subscribers() < 2 || fake.listings() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // The fake counts a listing when asked: its answer arrives, and is applied, while this thread runs the tasks a
+        // while longer.
+        tokio::time::sleep(SETTLED).await;
+    });
+}
+
 /// The container's snapshot, on the image's chain ID.
 fn snapshot(pulled: &Pulled) -> Snapshot {
     Snapshot {
@@ -324,27 +338,22 @@ impl Wire {
             _audit: audit,
             _dir: dir,
         };
+        // What the identity reads in the background is read first, so that the calls below are as many in every run:
+        // their number shapes the heap that the samples start on (D344).
+        let fake = wire.fake.take();
+        if let Some(fake) = &fake {
+            settle(&wire.runtime, fake);
+        }
         // The store is read, the list kept and the chain ID cached before the first sample.
         while wire.create() != Answer::Allow {
             std::thread::sleep(Duration::from_millis(5));
         }
-        // On containerd, what the gate reads from it in the background is read before the first sample, or a loaded
-        // machine puts it in one: both event subscriptions open, the images listed again `SETTLE` after
-        // (`crates/runtime/src/containerd/store.rs`), and on `annotation` the snapshot's prepare event, sent once,
-        // which spares the `Stat`.
-        let fake = wire.fake.take();
-        if let Some(fake) = &fake {
-            wire.runtime.block_on(async {
-                while fake.subscribers() < 2 || fake.listings() < 2 {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-                // The fake counts a listing when asked: its answer arrives, and is applied, while this thread runs the
-                // tasks a while longer.
-                tokio::time::sleep(SETTLED).await;
-            });
-        }
+        // On `annotation`, the snapshot's prepare event, sent once, spares the `Stat`: it is applied while the tasks
+        // run, and a call that asks no `Stat` shows it was.
         if let (Path::Annotation, Some(fake)) = (path, &fake) {
             fake.prepared(&snapshot(&pulled));
+            wire.runtime
+                .block_on(async { tokio::time::sleep(SETTLED).await });
             loop {
                 let asked = fake.stats();
                 assert_eq!(wire.create(), Answer::Allow);

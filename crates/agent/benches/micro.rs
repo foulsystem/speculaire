@@ -20,16 +20,21 @@ use speculaire_runtime::identity::annotation::IMAGE_NAME;
 use speculaire_verify::{Lookup, Verdict};
 use tokio::sync::watch;
 use tokio::time::Instant;
-use wire::{CONTAINER_ID, NAME, Path, Wire, containerd, gate_settings, image, list, verifier};
+use wire::{
+    CONTAINER_ID, NAME, Path, Wire, containerd, gate_settings, image, list, settle, verifier,
+};
 
 #[path = "../tests/wire/mod.rs"]
 mod wire;
+
+/// The samples a setup takes, uncounted, before the counted one, which then starts on the heap a sample leaves (D344).
+const WARM: usize = 16;
 
 /// A node on a fake containerd 2.3 whose store and list hold `NAME`, an index over one manifest of 16 layers, the
 /// container's snapshot on them, and an `Allow` kept for the index under `POLICY`.
 struct Node {
     _dir: tempfile::TempDir,
-    _fake: Fake,
+    fake: Fake,
     runtime: tokio::runtime::Runtime,
     decider: Arc<Decider>,
     settings: Arc<Settings>,
@@ -74,16 +79,22 @@ impl Node {
         runtime.spawn(async move { following.identity().follow().await });
         let node = Self {
             _dir: dir,
-            _fake: fake,
+            fake,
             runtime,
             decider,
             settings,
             request,
         };
-        // The store is read, and the chain ID kept, before the count.
+        // What the identity reads in the background is read first, so that the calls below are as many in every run:
+        // their number shapes the heap that the count starts on (D344). The store is read, and the chain ID kept,
+        // before the count.
+        settle(&node.runtime, &node.fake);
         while node.decide() != allowed() {
             node.runtime
                 .block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
+        }
+        for _ in 0..WARM {
+            assert_eq!(node.decide(), allowed());
         }
         node
     }
@@ -136,7 +147,11 @@ fn decide_annotation(node: &'static Node) -> Decision {
 
 /// The gate on `path`, writing each `gate` audit event to nowhere when `audit` is set.
 fn wire(path: Path, audit: bool) -> Wire {
-    Wire::start(path, audit)
+    let mut wire = Wire::start(path, audit);
+    for _ in 0..WARM {
+        assert_eq!(wire.create(), Answer::Allow);
+    }
+    wire
 }
 
 // The whole `CreateContainer` on each path, with the `gate` audit event written or not (D37): the request decoded, the

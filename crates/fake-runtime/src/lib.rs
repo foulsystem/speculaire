@@ -525,7 +525,11 @@ async fn accept(listener: &tokio::net::UnixListener, shared: Arc<Shared>) {
                 async move { Ok::<_, Infallible>(route(&shared, request).await) }
             });
             // A client that hangs up ends its own connection. gRPC speaks HTTP/2, CRI-O's inspect API HTTP/1.
-            let _ = auto::Builder::new(TokioExecutor::new())
+            let mut builder = auto::Builder::new(TokioExecutor::new());
+            // No `date` on gRPC answers: its value changes each second, and a new one costs the client a literal
+            // to decode and two allocations, which moved the benchmarks that call the fake (D344).
+            builder.http2().auto_date_header(false);
+            let _ = builder
                 .serve_connection(TokioIo::new(stream), service)
                 .await;
         });
