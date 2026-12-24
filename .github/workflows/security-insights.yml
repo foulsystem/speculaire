@@ -1,5 +1,5 @@
 # Validates security-insights.yml, the OpenSSF Security Insights description of this project, against its schema
-# (D314), when a pull request changes it or this workflow.
+# (D315), when a pull request changes it or this workflow.
 name: security-insights
 
 on:

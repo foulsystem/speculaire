@@ -1,4 +1,4 @@
-# Secret scanning of the git history (D314), on each pull request, each push to main and by hand; findings in code
+# Secret scanning of the git history (D315), on each pull request, each push to main and by hand; findings in code
 # scanning. The pushes to main upload the analysis code scanning compares a pull request's with.
 name: betterleaks
 

@@ -1,4 +1,4 @@
-# Trivy on the checkout (D314), on each pull request, each push to main and by hand: `trivy fs` for vulnerable
+# Trivy on the checkout (D315), on each pull request, each push to main and by hand: `trivy fs` for vulnerable
 # dependencies in the lockfiles (Cargo.lock, the oracle's go.sum), `trivy config` for misconfigurations; High and
 # Critical findings in code scanning. It fails on a High or Critical vulnerability with a fixed version, outside
 # `required` (D48). `.trivyignore.yaml` lists what the design needs, each with its reason.

@@ -103,7 +103,7 @@ jobs:
       - env:
           TARGET: ${{ matrix.platform.target }}
         run: chmod +x "target/musl/$TARGET/speculaire"
-      # The suites, then the catalog check over their scrapes (D181).
+      # The suites, then the catalog check over their scrapes (D182).
       - env:
           RUNTIME: ${{ matrix.leg.runtime }}
           VERSION: ${{ matrix.leg.version }}
