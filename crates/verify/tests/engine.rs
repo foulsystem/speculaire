@@ -820,6 +820,34 @@ async fn a_trust_root_change_verifies_again_under_the_new_root_hash() {
     );
 }
 
+/// A key pending before and after a listing changes no lookup: neither the gate's waits nor the saver wake.
+#[tokio::test]
+async fn listing_a_root_still_pending_wakes_nobody() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let store = Arc::new(Store::open(dir.path()).expect("the store opens"));
+    let policies = policies(&[("a", "reg.test/a", SAN)]);
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    // The engine runs on this thread: the test's runtime has one.
+    let _recorder = metrics::set_default_local_recorder(&recorder);
+    let run = Run::start(&store, policies, true, Ok(pinned()));
+    let changed = run.verdicts.changed();
+    tokio::pin!(changed);
+    changed.as_mut().enable();
+
+    run.found
+        .send(Found::Roots {
+            listed: Roots::from([(digest(10), vec!["reg.test/a".to_owned()])]),
+            fetched: Roots::new(),
+        })
+        .expect("the engine runs");
+    tokio::time::timeout(Duration::from_millis(200), changed)
+        .await
+        .expect_err("no verdict changed");
+    let pending = r#"speculaire_verdicts{state="pending"} 1"#;
+    assert!(handle.render().contains(pending), "{}", handle.render());
+}
+
 #[tokio::test]
 async fn a_policy_change_leaves_a_root_whose_discovery_runs_to_its_end() {
     let fixture = Fixture::load("keyless").await;
