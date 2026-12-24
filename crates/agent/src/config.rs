@@ -173,121 +173,43 @@ impl Config {
         } = self;
         let mut kept = Vec::new();
         keep(&mut kept, "role", role, &running.role);
-        keep(
-            &mut kept,
-            "identity.certificate",
-            certificate,
-            &running.identity.certificate,
-        );
-        keep(&mut kept, "identity.ca", ca, &running.identity.ca);
-        keep(
-            &mut kept,
-            "runtime.containerd_socket",
-            containerd_socket,
-            &running.runtime.containerd_socket,
-        );
-        keep(
-            &mut kept,
-            "runtime.containerd_config",
-            containerd_config,
-            &running.runtime.containerd_config,
-        );
-        keep(
-            &mut kept,
-            "runtime.crio_socket",
-            crio_socket,
-            &running.runtime.crio_socket,
-        );
-        keep(&mut kept, "nri.socket", socket, &running.nri.socket);
-        keep(
-            &mut kept,
-            "verify.trusted_root",
-            trusted_root,
-            &running.verify.trusted_root,
-        );
-        keep(
-            &mut kept,
-            "verify.tuf_url",
-            tuf_url,
-            &running.verify.tuf_url,
-        );
-        keep(
-            &mut kept,
-            "verify.tuf_cache",
-            tuf_cache,
-            &running.verify.tuf_cache,
-        );
-        keep(
-            &mut kept,
-            "verify.tuf_refresh",
-            tuf_refresh,
-            &running.verify.tuf_refresh,
-        );
-        keep(&mut kept, "verify.cache", cache, &running.verify.cache);
-        keep(&mut kept, "sbom.max_size", max_size, &running.sbom.max_size);
-        keep(&mut kept, "mirror.address", mirror, &running.mirror.address);
-        keep(
-            &mut kept,
-            "mirror.registries",
-            registries,
-            &running.mirror.registries,
-        );
-        keep(
-            &mut kept,
-            "mirror.directory",
-            directory,
-            &running.mirror.directory,
-        );
-        keep(
-            &mut kept,
-            "blob_cache.directory",
-            blob_directory,
-            &running.blob_cache.directory,
-        );
-        keep(
-            &mut kept,
-            "artifacts.directory",
-            artifact_directory,
-            &running.artifacts.directory,
-        );
-        keep(
-            &mut kept,
-            "artifacts.grace",
-            grace,
-            &running.artifacts.grace,
-        );
-        keep(&mut kept, "peer.address", peer, &running.peer.address);
-        keep(
-            &mut kept,
-            "metrics.address",
-            metrics,
-            &running.metrics.address,
-        );
-        keep(&mut kept, "reflector.url", url, &running.reflector.url);
-        keep(
-            &mut kept,
-            "reflector.members",
-            members,
-            &running.reflector.members,
-        );
-        keep(
-            &mut kept,
-            "reflector.listen",
-            listen,
-            &running.reflector.listen,
-        );
-        keep(
-            &mut kept,
-            "trace.endpoint",
-            endpoint,
-            &running.trace.endpoint,
-        );
-        keep(
-            &mut kept,
-            "trace.sample_percent",
-            sample_percent,
-            &running.trace.sample_percent,
-        );
+        macro_rules! keep_keys {
+            ($($new:ident => $table:ident.$key:ident,)*) => {$(
+                keep(
+                    &mut kept,
+                    concat!(stringify!($table), ".", stringify!($key)),
+                    $new,
+                    &running.$table.$key,
+                );
+            )*};
+        }
+        keep_keys! {
+            certificate => identity.certificate,
+            ca => identity.ca,
+            containerd_socket => runtime.containerd_socket,
+            containerd_config => runtime.containerd_config,
+            crio_socket => runtime.crio_socket,
+            socket => nri.socket,
+            trusted_root => verify.trusted_root,
+            tuf_url => verify.tuf_url,
+            tuf_cache => verify.tuf_cache,
+            tuf_refresh => verify.tuf_refresh,
+            cache => verify.cache,
+            max_size => sbom.max_size,
+            mirror => mirror.address,
+            registries => mirror.registries,
+            directory => mirror.directory,
+            blob_directory => blob_cache.directory,
+            artifact_directory => artifacts.directory,
+            grace => artifacts.grace,
+            peer => peer.address,
+            metrics => metrics.address,
+            url => reflector.url,
+            members => reflector.members,
+            listen => reflector.listen,
+            endpoint => trace.endpoint,
+            sample_percent => trace.sample_percent,
+        }
         kept
     }
 }
@@ -832,14 +754,6 @@ impl std::fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-impl ParseError {
-    /// The dotted key that holds the error, such as `gate.mode`; empty for a syntax error outside any key.
-    #[must_use]
-    pub fn key(&self) -> &str {
-        &self.key
-    }
-}
-
 /// Parses config text, and returns the dotted keys it holds that this version does not know (D241).
 ///
 /// # Errors
@@ -1097,6 +1011,91 @@ mod tests {
         assert_eq!(new.sbom, running.sbom);
     }
 
+    /// D47: each restart key is named as the config writes it.
+    #[test]
+    fn a_reload_names_every_restart_key() {
+        let running = Config::default();
+        let mut new = parse(
+            r#"
+            role = "reflector"
+            [identity]
+            certificate = "/a"
+            ca = "/a"
+            [runtime]
+            containerd_socket = "/a"
+            containerd_config = "/a"
+            crio_socket = "/a"
+            [nri]
+            socket = "/a"
+            [verify]
+            trusted_root = "/a"
+            tuf_url = "https://tuf.example"
+            tuf_cache = "/srv/a/b"
+            tuf_refresh = 1
+            cache = "/srv/a/b"
+            [sbom]
+            max_size = "1MiB"
+            [mirror]
+            address = "127.0.0.1:1"
+            registries = ["registry.example"]
+            directory = "/srv/a/b"
+            [blob_cache]
+            directory = "/srv/a/b"
+            [artifacts]
+            directory = "/srv/a/b"
+            grace = 1
+            [peer]
+            address = "127.0.0.1:1"
+            [metrics]
+            address = "127.0.0.1:1"
+            [reflector]
+            url = "https://reflector.example"
+            listen = "127.0.0.1:1"
+            [[reflector.members]]
+            node = "cp-1"
+            address = "10.0.0.1:1"
+            [trace]
+            endpoint = "http://127.0.0.1:1"
+            sample_percent = 1
+            "#,
+        )
+        .unwrap()
+        .0;
+        let kept = new.keep_restart_keys(&running);
+        assert_eq!(
+            kept,
+            [
+                "role",
+                "identity.certificate",
+                "identity.ca",
+                "runtime.containerd_socket",
+                "runtime.containerd_config",
+                "runtime.crio_socket",
+                "nri.socket",
+                "verify.trusted_root",
+                "verify.tuf_url",
+                "verify.tuf_cache",
+                "verify.tuf_refresh",
+                "verify.cache",
+                "sbom.max_size",
+                "mirror.address",
+                "mirror.registries",
+                "mirror.directory",
+                "blob_cache.directory",
+                "artifacts.directory",
+                "artifacts.grace",
+                "peer.address",
+                "metrics.address",
+                "reflector.url",
+                "reflector.members",
+                "reflector.listen",
+                "trace.endpoint",
+                "trace.sample_percent",
+            ]
+        );
+        assert_eq!(new, running);
+    }
+
     #[test]
     fn peer_zone_is_auto_none_or_a_zone_and_says_only_a_zone() {
         let zone =
@@ -1189,7 +1188,7 @@ mod tests {
         ];
         for (text, key, message) in cases {
             let err = parse(text).unwrap_err();
-            assert_eq!(err.key(), key, "{text}");
+            assert_eq!(err.key, key, "{text}");
             let shown = err.to_string();
             assert!(
                 shown.starts_with("line ") && shown.contains(key) && shown.contains(message),
