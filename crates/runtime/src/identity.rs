@@ -137,11 +137,7 @@ struct ById(ArcSwap<HashMap<Digest, Arc<Image>>>);
 
 impl ById {
     fn keep(&self, list: &List) {
-        let images = list
-            .images()
-            .map(|image| (image.id.clone(), Arc::new(image.clone())))
-            .collect();
-        self.0.store(Arc::new(images));
+        self.0.store(Arc::clone(&list.images));
     }
 
     fn get(&self, id: &Digest) -> Option<Arc<Image>> {
