@@ -20,9 +20,8 @@ const TUF_ROOT: &[u8] = include_bytes!("tuf_root.json");
 /// The TUF target that holds the trusted root.
 const TARGET: &str = "trusted_root.json";
 
-/// A trusted root the agent verifies against: the parsed `trusted_root.json`, its hash and its expiry.
+/// A trusted root the agent verifies against: what a `trusted_root.json` holds, its hash and its expiry.
 pub struct TrustRoot {
-    root: TrustedRoot,
     hash: RootHash,
     expiry: Option<Timestamp>,
     /// The root's keys and certificates, prepared once for every bundle.
@@ -143,7 +142,6 @@ impl TrustRoot {
             .map(|(_, cert)| cert.subject().as_raw().to_vec())
             .collect();
         Ok(Self {
-            root,
             hash,
             expiry,
             verifier,
@@ -190,12 +188,6 @@ impl TrustRoot {
         let metadata = metadata_expiry(updater.trusted());
         root.expiry = Some(root.expiry.map_or(metadata, |keys| keys.min(metadata)));
         Ok(root)
-    }
-
-    /// The trusted root.
-    #[must_use]
-    pub const fn root(&self) -> &TrustedRoot {
-        &self.root
     }
 
     /// The SHA-256 of the file as read (D20).

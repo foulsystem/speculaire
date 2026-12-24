@@ -1337,7 +1337,7 @@ pub fn simplesigning(data: &[u8]) {
 ///
 /// When parsing panics, or the statement written back from its parts differs.
 pub fn statement(data: &[u8]) {
-    let Ok(statement) = Statement::parse(data) else {
+    let Some(statement) = Statement::parse(data) else {
         return;
     };
     let predicate_type =

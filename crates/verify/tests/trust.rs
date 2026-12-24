@@ -100,10 +100,6 @@ fn a_pinned_root_loads_with_its_hash_and_the_latest_end_of_its_keys() {
         root.hash(),
         TrustRoot::parse(&bytes).expect("parses").hash()
     );
-    assert_eq!(
-        root.root().tlogs.len(),
-        TrustRoot::parse(&bytes).expect("parses").root().tlogs.len()
-    );
     let end = root.expiry().expect("the recorded root's certificates end");
     assert!(end > expiry(), "{end}");
 }
