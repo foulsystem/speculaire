@@ -78,6 +78,9 @@ pub enum Source {
 }
 
 impl Source {
+    /// Every source, each at its own index.
+    const ALL: [Self; 3] = [Self::Local, Self::Peer, Self::Upstream];
+
     /// The `source` label.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -146,78 +149,32 @@ pub fn describe() {
     );
 }
 
-/// One value for each kind of request.
-struct ByKind<T> {
-    manifest: T,
-    blob: T,
-    referrers: T,
-}
-
-impl<T> ByKind<T> {
-    fn new(mut make: impl FnMut(Kind) -> T) -> Self {
-        Self {
-            manifest: make(Kind::Manifest),
-            blob: make(Kind::Blob),
-            referrers: make(Kind::Referrers),
-        }
-    }
-
-    const fn get(&self, kind: Kind) -> &T {
-        match kind {
-            Kind::Manifest => &self.manifest,
-            Kind::Blob => &self.blob,
-            Kind::Referrers => &self.referrers,
-        }
-    }
-}
-
-/// One value for each source.
-struct BySource<T> {
-    local: T,
-    peer: T,
-    upstream: T,
-}
-
-impl<T> BySource<T> {
-    fn new(mut make: impl FnMut(Source) -> T) -> Self {
-        Self {
-            local: make(Source::Local),
-            peer: make(Source::Peer),
-            upstream: make(Source::Upstream),
-        }
-    }
-
-    const fn get(&self, source: Source) -> &T {
-        match source {
-            Source::Local => &self.local,
-            Source::Peer => &self.peer,
-            Source::Upstream => &self.upstream,
-        }
-    }
-}
-
 /// The series of one kind of request.
 struct KindSeries {
     served: Counter,
     fall_through: Counter,
     error: Counter,
     refused: Counter,
-    first_byte: BySource<Histogram>,
+    /// By [`Source`].
+    first_byte: [Histogram; Source::ALL.len()],
     /// The first byte of a 404, whether a *fall through* or an error, or of a refusal.
     first_404: Histogram,
-    body: BySource<Histogram>,
+    /// By [`Source`].
+    body: [Histogram; Source::ALL.len()],
 }
 
 /// The pull API's series.
 pub(crate) struct PullSeries {
-    kinds: ByKind<KindSeries>,
-    bytes: BySource<Counter>,
+    /// By [`Kind`].
+    kinds: [KindSeries; Kind::ALL.len()],
+    /// By [`Source`].
+    bytes: [Counter; Source::ALL.len()],
 }
 
 impl PullSeries {
     /// Registers every series.
     pub(crate) fn new() -> Self {
-        let kinds = ByKind::new(|kind| {
+        let kinds = Kind::ALL.map(|kind| {
             let kind = kind.label();
             let requests =
                 |outcome: Outcome| counter!(REQUESTS, "kind" => kind, "result" => outcome.result());
@@ -226,24 +183,24 @@ impl PullSeries {
                 fall_through: requests(Outcome::FallThrough),
                 error: requests(Outcome::Error),
                 refused: requests(Outcome::Refused),
-                first_byte: BySource::new(
+                first_byte: Source::ALL.map(
                     |source| histogram!(FIRST_BYTE, "kind" => kind, "source" => source.label()),
                 ),
                 first_404: histogram!(FIRST_BYTE, "kind" => kind, "source" => Outcome::FallThrough.source()),
-                body: BySource::new(
+                body: Source::ALL.map(
                     |source| histogram!(BODY, "kind" => kind, "source" => source.label()),
                 ),
             }
         });
-        let bytes = BySource::new(|source| counter!(BYTES, "source" => source.label()));
+        let bytes = Source::ALL.map(|source| counter!(BYTES, "source" => source.label()));
         Self { kinds, bytes }
     }
 
     /// Counts a request of `kind`, `started` then, whose response head is ready.
     pub(crate) fn answered(&self, kind: Kind, outcome: Outcome, started: Instant) {
-        let series = self.kinds.get(kind);
+        let series = &self.kinds[kind as usize];
         let (requests, first_byte) = match outcome {
-            Outcome::Served(source) => (&series.served, series.first_byte.get(source)),
+            Outcome::Served(source) => (&series.served, &series.first_byte[source as usize]),
             Outcome::FallThrough => (&series.fall_through, &series.first_404),
             Outcome::Error => (&series.error, &series.first_404),
             Outcome::Refused => (&series.refused, &series.first_404),
@@ -263,10 +220,10 @@ impl PullSeries {
         response: Response<Body>,
     ) -> Response<Body> {
         let bytes = match kind {
-            Kind::Blob => self.bytes.get(source).clone(),
+            Kind::Blob => self.bytes[source as usize].clone(),
             Kind::Manifest | Kind::Referrers => Counter::noop(),
         };
-        let seconds = self.kinds.get(kind).body.get(source).clone();
+        let seconds = self.kinds[kind as usize].body[source as usize].clone();
         Metered::wrap(response, bytes, seconds, (started, span), Body::new)
     }
 }
@@ -469,6 +426,15 @@ pub enum Fetched {
 }
 
 impl Fetched {
+    /// Every end, each at its own index.
+    const ALL: [Self; 5] = [
+        Self::Ok,
+        Self::DigestMismatch,
+        Self::Busy,
+        Self::Timeout,
+        Self::Error,
+    ];
+
     /// The `result` label.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -494,6 +460,9 @@ pub enum Proximity {
 }
 
 impl Proximity {
+    /// Every proximity, each at its own index.
+    const ALL: [Self; 3] = [Self::Same, Self::Other, Self::Unzoned];
+
     /// Where a peer in `there` is from an agent in `here`.
     #[must_use]
     pub fn between(here: Option<&Zone>, there: Option<&Zone>) -> Self {
@@ -539,68 +508,14 @@ pub fn describe_fetch() {
 
 /// The fetcher's series.
 pub(crate) struct FetchSeries {
-    ended: ByProximity<Results>,
-    bytes: ByProximity<Counter>,
+    /// By [`Proximity`], then by [`Fetched`].
+    ended: [[Ended; Fetched::ALL.len()]; Proximity::ALL.len()],
+    /// By [`Proximity`].
+    bytes: [Counter; Proximity::ALL.len()],
     hedges: Counter,
     tag_peer: Counter,
     tag_miss: Counter,
     tag_conflicts: Counter,
-}
-
-/// One value for each `zone` label.
-struct ByProximity<T> {
-    same: T,
-    other: T,
-    unzoned: T,
-}
-
-impl<T> ByProximity<T> {
-    fn new(mut make: impl FnMut(Proximity) -> T) -> Self {
-        Self {
-            same: make(Proximity::Same),
-            other: make(Proximity::Other),
-            unzoned: make(Proximity::Unzoned),
-        }
-    }
-
-    const fn get(&self, zone: Proximity) -> &T {
-        match zone {
-            Proximity::Same => &self.same,
-            Proximity::Other => &self.other,
-            Proximity::Unzoned => &self.unzoned,
-        }
-    }
-}
-
-/// The series of requests to peers in one `zone`, one per way they ended.
-struct Results {
-    ok: Ended,
-    digest_mismatch: Ended,
-    busy: Ended,
-    timeout: Ended,
-    error: Ended,
-}
-
-impl Results {
-    fn new(zone: Proximity) -> Self {
-        Self {
-            ok: Ended::new(Fetched::Ok, zone),
-            digest_mismatch: Ended::new(Fetched::DigestMismatch, zone),
-            busy: Ended::new(Fetched::Busy, zone),
-            timeout: Ended::new(Fetched::Timeout, zone),
-            error: Ended::new(Fetched::Error, zone),
-        }
-    }
-
-    const fn get(&self, result: Fetched) -> &Ended {
-        match result {
-            Fetched::Ok => &self.ok,
-            Fetched::DigestMismatch => &self.digest_mismatch,
-            Fetched::Busy => &self.busy,
-            Fetched::Timeout => &self.timeout,
-            Fetched::Error => &self.error,
-        }
-    }
 }
 
 /// The series of requests to peers that ended one way.
@@ -623,8 +538,8 @@ impl FetchSeries {
     /// Registers every series.
     pub(crate) fn new() -> Self {
         Self {
-            ended: ByProximity::new(Results::new),
-            bytes: ByProximity::new(|zone| counter!(FETCH_BYTES, "zone" => zone.label())),
+            ended: Proximity::ALL.map(|zone| Fetched::ALL.map(|result| Ended::new(result, zone))),
+            bytes: Proximity::ALL.map(|zone| counter!(FETCH_BYTES, "zone" => zone.label())),
             hedges: counter!(HEDGES),
             tag_peer: counter!(TAG_LOOKUPS, "result" => "peer"),
             tag_miss: counter!(TAG_LOOKUPS, "result" => "miss"),
@@ -634,14 +549,14 @@ impl FetchSeries {
 
     /// Counts a request to a peer in `zone` that ended as `result` after `took`.
     pub(crate) fn fetched(&self, result: Fetched, zone: Proximity, took: Duration) {
-        let ended = self.ended.get(zone).get(result);
+        let ended = &self.ended[zone as usize][result as usize];
         ended.count.increment(1);
         ended.seconds.record(took);
     }
 
     /// Counts blob bytes received from a peer in `zone`.
     pub(crate) fn received(&self, zone: Proximity, bytes: u64) {
-        self.bytes.get(zone).increment(bytes);
+        self.bytes[zone as usize].increment(bytes);
     }
 
     /// Counts a hedged request.

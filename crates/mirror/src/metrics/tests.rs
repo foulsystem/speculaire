@@ -42,3 +42,19 @@ fn a_peer_is_in_the_same_zone_only_when_both_have_that_zone() {
         );
     }
 }
+
+#[test]
+fn each_label_is_at_its_own_index() {
+    for (i, kind) in Kind::ALL.into_iter().enumerate() {
+        assert_eq!(kind as usize, i, "{kind:?}");
+    }
+    for (i, source) in Source::ALL.into_iter().enumerate() {
+        assert_eq!(source as usize, i, "{source:?}");
+    }
+    for (i, zone) in Proximity::ALL.into_iter().enumerate() {
+        assert_eq!(zone as usize, i, "{zone:?}");
+    }
+    for (i, result) in Fetched::ALL.into_iter().enumerate() {
+        assert_eq!(result as usize, i, "{result:?}");
+    }
+}
