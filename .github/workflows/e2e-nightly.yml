@@ -1,6 +1,6 @@
 # Every leg of D63's matrix, on both architectures, every suite: with the agents as the chart's pods (D208), on IPv4,
-# and as the unit, in both passes (D190). ci.yml leaves out the suites and the pass D272 moved here. A failed run is
-# reported by alert.yml (D314).
+# but Kubernetes 1.35, which the chart at chart_rev refuses (D349), and as the unit, in both passes (D190). ci.yml
+# leaves out the suites and the pass D272 moved here. A failed run is reported by alert.yml (D314).
 name: e2e-nightly
 
 on:
@@ -27,6 +27,7 @@ jobs:
     uses: ./.github/workflows/e2e.yml
     with:
       install: daemonset
+      exclude: '[{"leg":{"kubernetes":"1.35"}}]'
 
   e2e-unit:
     needs: musl

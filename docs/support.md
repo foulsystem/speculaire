@@ -1,6 +1,6 @@
 # Support
 
-Which speculaire releases get fixes, which upgrade to which, and which runtimes and Kubernetes each runs on (D40, D266). The README, `SECURITY.md`, `docs/operations.md` and the chart's `kubeVersion` point here and state no version of their own. Releases are the [GitHub releases](https://github.com/spnngl/speculaire/releases), the first 0.1.0 (D228).
+Which speculaire releases get fixes, which upgrade to which, and which runtimes and Kubernetes each runs on (D40, D266). The README, `SECURITY.md` and `docs/operations.md` point here and state no version of their own. Releases are the [GitHub releases](https://github.com/spnngl/speculaire/releases), the first 0.1.0 (D228).
 
 ## Releases
 
@@ -33,7 +33,7 @@ CRI-O closes the NRI gaps from 1.38 (D254). Gaps of a runtime rather than of a v
 
 - **Runtimes:** each containerd minor above runs on each Kubernetes minor; CRI-O runs on its own minor only (D63).
 - **Distributions:** kubeadm layouts only: the agent reads the kubelet's client certificate and the cluster CA where kubeadm writes them (D16).
-- **The chart's `kubeVersion`** is the oldest minor above (D213, D266).
+- **The chart's `kubeVersion`** is the oldest minor above (D213, D266), but from chart 0.9.0 it is 1.36, ahead of the release that drops 1.35 (D349).
 - **Nodes:** Linux on x86_64 or aarch64 (D252).
 
 ## How the lists move
@@ -103,4 +103,5 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **A renamed metric** is exported under both names, doubling its series, until the old name goes two minors later (D251).
 - **Cache paths:** `verify.tuf_cache`, `verify.cache`, `artifacts.directory` and `blob_cache.directory` lie two directories below `/` at least, three below `/etc`, `/usr` and `/var`, since `unconfigure` removes them (D308).
 - **Removal** leaves the empty directories `/var/lib/speculaire` and `/run/speculaire` on each node; the agent deletes what it kept in them (D276).
+- **Kubernetes 1.35 and the chart:** chart 0.9.0 and later refuse to install on 1.35. There, install chart 0.8.1, which runs speculaire 0.2.1, or the systemd unit; e2e runs the chart on 1.36 and 1.37 only (D349).
 - **The chart** runs the image its version pins: a release reaches chart users once spnngl/images and spnngl/charts have each merged its bump (D213, D228).
