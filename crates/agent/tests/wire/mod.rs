@@ -147,7 +147,7 @@ pub(crate) fn containerd(dir: &std::path::Path, pulled: &Pulled) -> (Fake, NodeI
 
 /// Runs the tasks on `runtime` until what the identity reads from `fake` in the background is read, or a loaded machine
 /// puts it in a sample: both event subscriptions open, and the images listed again `SETTLE` after
-/// (`crates/runtime/src/containerd/store.rs`).
+/// (`crates/runtime/src/containerd/store.rs`). Only `annotation` reads them (D368): on `nri` this never returns.
 pub(crate) fn settle(runtime: &tokio::runtime::Runtime, fake: &Fake) {
     runtime.block_on(async {
         while fake.subscribers() < 2 || fake.listings() < 2 {
@@ -342,7 +342,7 @@ impl Wire {
         // What the identity reads in the background is read first, so that the calls below are as many in every run:
         // their number shapes the heap that the samples start on (D344).
         let fake = wire.fake.take();
-        if let Some(fake) = &fake {
+        if let (Path::Annotation, Some(fake)) = (path, &fake) {
             settle(&wire.runtime, fake);
         }
         // The store is read, the list kept and the chain ID cached before the first sample.

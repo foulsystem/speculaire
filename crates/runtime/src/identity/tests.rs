@@ -1,6 +1,9 @@
 //! Each path on requests made up for the cases a runtime does not record; `tests/identity.rs` has recorded ones.
 
+use std::time::Duration;
+
 use futures_util::FutureExt as _;
+use speculaire_fake_runtime::{Answers, Fake};
 use speculaire_nri::api::{self, Container};
 use speculaire_nri::create;
 use speculaire_oci::platform::Matcher;
@@ -273,6 +276,30 @@ fn each_runtime_has_its_path() {
         image_id.identify_now(&create::Pod::default(), &view),
         Some(Identified::Image(_))
     ));
+}
+
+#[tokio::test]
+async fn containerd_s_store_is_followed_from_the_first_configure_that_chooses_annotation() {
+    let (identity, dir) = containerd();
+    let fake = Fake::start(
+        &dir.path().join("containerd.sock"),
+        Answers::containerd("2.4.2"),
+    )
+    .unwrap();
+    let followed = async {
+        assert_eq!(identity.configure("v2.4.2"), "nri");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!((fake.connections(), fake.listings()), (0, 0));
+        assert_eq!(identity.configure("v2.3.7"), "annotation");
+        // The image store's events and the snapshots'.
+        while fake.subscribers() < 2 || fake.listings() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        () = identity.follow() => unreachable!("it never returns"),
+        followed = tokio::time::timeout(Duration::from_secs(5), followed) => followed.unwrap(),
+    }
 }
 
 #[test]

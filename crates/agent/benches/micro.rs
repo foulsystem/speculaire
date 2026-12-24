@@ -46,7 +46,7 @@ impl Node {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let pulled = image(dir.path());
         let (fake, identity) = containerd(dir.path(), &pulled);
-        identity.configure(runtime_version);
+        let path = identity.configure(runtime_version);
         let settings = Arc::new(Settings::new(&gate_settings()));
         let decider = Arc::new(Decider::new(
             Arc::new(identity),
@@ -88,7 +88,9 @@ impl Node {
         // What the identity reads in the background is read first, so that the calls below are as many in every run:
         // their number shapes the heap that the count starts on (D344). The store is read, and the chain ID kept,
         // before the count.
-        settle(&node.runtime, &node.fake);
+        if path == "annotation" {
+            settle(&node.runtime, &node.fake);
+        }
         while node.decide() != allowed() {
             node.runtime
                 .block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
