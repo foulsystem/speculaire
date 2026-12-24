@@ -1,7 +1,8 @@
-//! The metered body, and the `zone` label, alone.
+//! The metered body, the `zone` label, and the series before any request, alone.
 
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Body as _;
+use metrics_exporter_prometheus::PrometheusBuilder;
 
 use super::*;
 
@@ -57,4 +58,13 @@ fn each_label_is_at_its_own_index() {
     for (i, result) in Fetched::ALL.into_iter().enumerate() {
         assert_eq!(result as usize, i, "{result:?}");
     }
+}
+
+#[test]
+fn a_result_no_request_had_yet_is_exported_at_zero() {
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let _series = ::metrics::with_local_recorder(&recorder, PullSeries::new);
+    let text = recorder.handle().render();
+    let series = r#"speculaire_mirror_requests_total{kind="referrers",result="error"} 0"#;
+    assert!(text.lines().any(|line| line == series), "{text}");
 }
