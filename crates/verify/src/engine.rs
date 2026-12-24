@@ -638,8 +638,9 @@ impl<D: Discover> Engine<D> {
                     policies: *policies,
                     root: trust,
                 };
+                // Not `keep`: no lookup changes, so nobody is woken.
                 if self.verdicts.get(key).verdict == Verdict::Pending {
-                    self.verdicts.keep(key, Verdict::Pending);
+                    self.verdicts.replace(key, Verdict::Pending);
                 }
             }
             // A pull stores the manifests after the fetch that verified the root first, so its listing reads them (D172).
