@@ -31,7 +31,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 futures-util.workspace = true
-hyper = { workspace = true, features = ["server"] }
 hyper-util.workspace = true
 metrics-exporter-prometheus.workspace = true
 speculaire-pki = { workspace = true, features = ["testing"] }

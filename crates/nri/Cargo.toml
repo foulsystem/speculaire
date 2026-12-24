@@ -16,7 +16,7 @@ testing = []
 futures-util.workspace = true
 prost.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util"] }
 # D107: the frame and ttrpc headers, read in place.
 zerocopy = { workspace = true, features = ["derive"] }
 
@@ -30,15 +30,7 @@ fastrand.workspace = true
 speculaire-nri = { workspace = true, features = ["testing"] }
 speculaire-oracle-harness.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = [
-  "io-util",
-  "macros",
-  "net",
-  "rt",
-  "rt-multi-thread",
-  "test-util",
-  "time",
-] }
+tokio = { workspace = true, features = ["test-util"] }
 
 # D163: the queues' lock in the tests of `just shuttle`.
 [target.'cfg(shuttle)'.dev-dependencies]

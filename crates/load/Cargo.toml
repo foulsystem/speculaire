@@ -20,14 +20,7 @@ speculaire-pki = { workspace = true, features = ["testing"] }
 speculaire-reflect.workspace = true
 speculaire-runtime.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = [
-  "io-util",
-  "net",
-  "process",
-  "rt",
-  "sync",
-  "time",
-] }
+tokio = { workspace = true, features = ["io-util", "process"] }
 tokio-rustls.workspace = true
 tracing.workspace = true
 
