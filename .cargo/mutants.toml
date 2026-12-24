@@ -45,6 +45,8 @@ exclude_re = [
   'engine\.rs:\d+:\d+: replace <impl Discover for Discovery>::config -> Option<Digest> with None$',
   # The exemptions' log line at start (D18): the decisions are the same either way.
   'gate\.rs:\d+:\d+: replace exempted with \(\)$',
+  # Hints lost at the very nanosecond that ends "soon after the list was read": the wait doubles or starts again.
+  'images\.rs:\d+:\d+: replace < with <= in follow$',
   # A stale verdict read at the very nanosecond `verify.stale_max` ends: it is pending this lookup or the next.
   'engine\.rs:\d+:\d+: replace < with <= in Verdicts::get$',
   # Whether a change queued roots: when it queued none, asking the runtime what runs and sorting the queue change no
