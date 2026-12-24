@@ -18,6 +18,9 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Every kind, each at its own index.
+    pub(crate) const ALL: [Self; 3] = [Self::Manifest, Self::Blob, Self::Referrers];
+
     /// The `kind` label of the mirror's metrics.
     #[must_use]
     pub const fn label(self) -> &'static str {
