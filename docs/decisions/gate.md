@@ -291,7 +291,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Tested:** a unit test against the fake containerd, whose snapshots belong to one snapshotter, proves the handler's snapshotter is the one asked. No e2e: a RuntimeClass whose handler names another snapshotter needs a second snapshotter in the kind node.
 - **Revisit when:** containerd 2.3 reaches end of life, with D170.
 
-## D172: The gate decides each container from its verdict, waits up to `gate.wait` for a missing one, and on CRI-O keeps only the manifests whose config digest is the image ID (amends D18, D65, D169; amended by D174, D175, D179, D189)
+## D172: The gate decides each container from its verdict, waits up to `gate.wait` for a missing one, and on CRI-O keeps only the manifests whose config digest is the image ID (amends D18, D65, D169; amended by D174, D175, D179, D189, D369)
 
 - **Decision:**
   - **Order:** `gate::decision::Decider::decide` takes each `CreateContainer`. A pod namespace in `gate.exempt.namespaces` is `exempt` before any lookup. Then the identity is read (D169, D170); an image whose names match a `gate.exempt.images` glob is `exempt`. Then `Verdicts::identified` gives the verdict, and its `None`, no matching policy, is `unmatched` (D23). A verdict served stale is counted `stale="true"` (D21).
@@ -561,3 +561,11 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Because:** only `annotation` reads them. On containerd 2.4, the main target (D15), the agent held two event subscriptions, listed the image store every 60 s and copied its map at each image event for nothing.
 - **Cost:** on containerd 2.3 the copy is empty at the first `Configure`: a container created before the first `List` ends costs one `Get` (D355) and one `Stat`.
 - **Revisit when:** containerd 2.3 reaches end of life, with D170.
+
+## D369: The engine reads no config digest on containerd (amends D172)
+
+- **Decision:** on a node whose runtime is containerd, the engine is built with `Engine::without_configs` and records no root's config digest. By default an engine reads them.
+- **Because:**
+  - Only `Identified::Image` is checked against a config digest, and only CRI-O's path makes one. On containerd each root a policy matches cost a read, a hash and a parse of its index and of its platform manifest, and a root whose platform manifest the node lacks cost them again at every change of the image list.
+  - `NodeIdentity` and `node.runtime()` come from the same `Kind`, and the gate refuses a `Configure` naming another runtime, so CRI-O's path never meets an engine that skipped the read. An unrecorded config digest passes the check, so skipping is what a caller asks for, not the default.
+- **Revisit when:** a containerd identity path compares an image with a config digest.

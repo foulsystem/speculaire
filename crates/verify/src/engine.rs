@@ -470,6 +470,8 @@ pub struct Engine<D> {
     /// The roots to verify again after a change, in order.
     reverify: VecDeque<Digest>,
     running: Running,
+    /// Whether it reads the config digest of each root's manifest.
+    configs: bool,
     /// The sender [`Engine::asker`] clones, and its receiver.
     asks_in: (mpsc::UnboundedSender<Asked>, mpsc::UnboundedReceiver<Asked>),
 }
@@ -499,7 +501,18 @@ impl<D: Discover> Engine<D> {
             asks: JoinSet::new(),
             reverify: VecDeque::new(),
             running,
+            configs: true,
             asks_in: mpsc::unbounded_channel(),
+        }
+    }
+
+    /// The engine of a containerd node, which reads no config digest: only CRI-O's image ID is checked against one
+    /// (D172, D369).
+    #[must_use]
+    pub fn without_configs(self) -> Self {
+        Self {
+            configs: false,
+            ..self
         }
     }
 
@@ -854,7 +867,7 @@ impl<D: Discover> Engine<D> {
 
     /// Records the config digest of `digest`'s manifest for the node's platform, unless read already (D65, D172).
     async fn configure(&self, digest: &Digest) {
-        if !self.verdicts.configured(digest) {
+        if self.configs && !self.verdicts.configured(digest) {
             let config = self.discovery.config(digest).await;
             self.verdicts.configure(digest, config);
         }
