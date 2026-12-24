@@ -1792,6 +1792,18 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** the slowest passing leg took 28.6 of its 30 minutes (run 51601905885). On failed legs, saving the journals, deleting the cluster and uploading took under 10 s.
 - **Revisit when:** a leg is cancelled at its job's timeout again: the minute is too short.
 
+## D351: Pull requests save no build cache outside `ci.yml`'s rules, and the fuzz corpora are artifacts (amends D27)
+
+- **Decision:**
+  - `deep.yml` and `mutants.yml` have no `rust-cache` step, and `rapx.yml` saves its cache on `main` only, as `ci.yml` and `e2e.yml` do.
+  - `fuzz.yml` uploads each target's corpus as the artifact `fuzz-corpus-<target>`, kept 90 days, and starts from the newest one that a run of this repository uploaded.
+- **Because:**
+  - A repository's caches share 10 GB, and GitHub evicts the least recently used. On 2026-12-24 they held 10.6 GB: two generations of `ci.yml`'s, about 5 GB each, and a pull request's `properties`, 0.5 GB. No fuzz corpus was left two days after the last run that saved them, so the next would have started from the seeds.
+  - A cache that a pull request saves serves that pull request only. `deep` and `mutants` never run on a push to `main`, so the first run of each pull request built from nothing anyway.
+  - An artifact is outside the quota. A fork's pull request can upload one under any name, so the fetch keeps those whose head repository is this one.
+- **Cost:** a second push to a pull request builds these jobs again. In six `deep` runs of 2026-12-24, `just careful address` took 168–181 s from the cache and 309–394 s without, `just shuttle` 9–11 s and 56–82 s. Neither workflow is in `required`.
+- **Revisit when:** the caches of one `main` generation no longer fit in the quota, or `deep` joins `required`.
+
 ## D352: `next-runtimes.yml` runs its legs through `e2e.yml` (amends D249, D318, D350)
 
 - **Decision:**

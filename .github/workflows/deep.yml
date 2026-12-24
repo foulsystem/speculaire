@@ -7,7 +7,7 @@ name: deep
 # proves the frame decoders of the NRI multiplexer, ttrpc and the reflector (`just kani`, D163, D312); `valgrind` runs
 # the reflector under a short load in Valgrind's memcheck and DHAT, then a peer pull in DHAT (`just valgrind`, D104,
 # D116); `properties` runs the property tests at the nightly's case count on one slice of the tests (`just properties`,
-# D340). Also by hand.
+# D340). Also by hand. No build cache: a pull request's would evict main's (D351).
 on:
   workflow_dispatch:
   pull_request:
@@ -59,9 +59,6 @@ jobs:
           # renovate: datasource=crate depName=just
           just-version: "1.59.0"
       - run: just toolchains
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: . -> target/careful
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-careful@${{ env.CARGO_CAREFUL_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
@@ -92,9 +89,6 @@ jobs:
           just-version: "1.59.0"
       # The stable of rust-toolchain.toml.
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: . -> target/shuttle
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
@@ -172,7 +166,6 @@ jobs:
           # renovate: datasource=crate depName=just
           just-version: "1.59.0"
       - run: just toolchains
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
