@@ -12,6 +12,7 @@ use zerocopy::big_endian::U32;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::api::{ConfigureRequest, Empty, SynchronizeRequest};
+use crate::queue::SPARE_MAX;
 use crate::wire;
 
 #[expect(unreachable_pub, reason = "generated: prost makes every message `pub`")]
@@ -140,8 +141,8 @@ pub(crate) enum CallError {
     Status(Status),
 }
 
-/// Reads the requests of NRI's plugin service, each into one buffer kept for the connection's life (D107). Responses
-/// and stream data are skipped.
+/// Reads the requests of NRI's plugin service, each into one buffer kept for the connection's life (D107), but for one
+/// over 64 KiB, as a list of containers makes it. Responses and stream data are skipped.
 ///
 /// It reads no further than the message it reads, so it can be dropped between two messages.
 #[derive(Debug)]
@@ -173,6 +174,9 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         let (stream, end) = loop {
             if mem::take(&mut self.whole) {
                 self.filled = 0;
+                if self.buf.len() > SPARE_MAX {
+                    self.buf = Vec::new();
+                }
             }
             let read = self.buf.get(..self.filled).unwrap_or_default();
             let wanted = match Header::read_from_prefix(read) {
@@ -472,6 +476,23 @@ mod tests {
         );
         let end = requests.next().await.unwrap_err();
         assert!(matches!(end, RequestError::Io(e) if e.kind() == io::ErrorKind::UnexpectedEof));
+    }
+
+    #[tokio::test]
+    async fn the_buffer_of_a_message_over_the_largest_kept_is_freed_before_the_next() {
+        let message = |payload: usize| {
+            request_message(1, "CreateContainer", &vec![0; payload], Duration::ZERO).unwrap()
+        };
+        let around = message(SPARE_MAX).len() - SPARE_MAX;
+        for (size, kept) in [(SPARE_MAX, true), (SPARE_MAX + 1, false)] {
+            let mut wire = message(size - around);
+            assert_eq!(wire.len(), size);
+            wire.extend(request_message(3, "Shutdown", &[], Duration::ZERO).unwrap());
+            let mut requests = Reader::new(wire.as_slice());
+            assert_eq!(requests.next().await.unwrap().stream, 1);
+            assert_eq!(requests.next().await.unwrap().stream, 3);
+            assert_eq!(requests.buf.capacity() >= SPARE_MAX, kept, "{size} bytes");
+        }
     }
 
     #[tokio::test]
