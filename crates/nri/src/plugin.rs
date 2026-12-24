@@ -55,8 +55,6 @@ pub struct Configuration {
     pub runtime_version: String,
     /// The NRI version the runtime links.
     pub nri_version: NriVersion,
-    /// How long the runtime waits for a plugin to register.
-    pub registration_timeout: Duration,
     /// How long the runtime waits for each answer.
     pub request_timeout: Duration,
 }
@@ -439,9 +437,9 @@ fn configuration(request: ConfigureRequest) -> Configuration {
     let ConfigureRequest {
         runtime_name,
         runtime_version,
-        registration_timeout,
         request_timeout,
         nri_version,
+        ..
     } = request;
     let nri_version = match nri_version.as_str() {
         "" | version::UNKNOWN | version::DEVEL => {
@@ -455,14 +453,12 @@ fn configuration(request: ConfigureRequest) -> Configuration {
         }
         _ => NriVersion::Announced(nri_version),
     };
-    let millis = |millis: i64| Duration::from_millis(u64::try_from(millis).unwrap_or(0));
     Configuration {
         runtime_name,
         runtime_version,
         nri_version,
-        registration_timeout: millis(registration_timeout),
         // NRI before v0.7.0 announces none (v0.7.0 `pkg/api/api.proto:120`): zero would refuse every request at once.
-        request_timeout: match millis(request_timeout) {
+        request_timeout: match Duration::from_millis(u64::try_from(request_timeout).unwrap_or(0)) {
             Duration::ZERO => REQUEST_TIMEOUT,
             timeout => timeout,
         },
@@ -672,7 +668,6 @@ mod tests {
                 runtime_name: "cri-o".to_owned(),
                 runtime_version: "v1.35.10".to_owned(),
                 nri_version: NriVersion::Inferred("v0.11.0"),
-                registration_timeout: Duration::from_secs(5),
                 request_timeout: Duration::from_millis(1500),
             }]
         );
@@ -724,9 +719,9 @@ mod tests {
             configuration(ConfigureRequest {
                 runtime_name: name.to_owned(),
                 runtime_version: version.to_owned(),
-                registration_timeout: -1,
                 request_timeout: 2000,
                 nri_version: nri.to_owned(),
+                ..ConfigureRequest::default()
             })
         };
         let announced = read("containerd", "v2.4.2", "v0.12.3");
@@ -734,7 +729,6 @@ mod tests {
             announced.nri_version,
             NriVersion::Announced("v0.12.3".to_owned())
         );
-        assert_eq!(announced.registration_timeout, Duration::ZERO);
         assert_eq!(announced.request_timeout, Duration::from_secs(2));
         // A runtime that announces no request timeout waits NRI's default, not none.
         let unannounced = configuration(ConfigureRequest {

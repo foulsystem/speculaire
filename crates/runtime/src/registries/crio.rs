@@ -152,13 +152,11 @@ impl Registries for CrioRegistries {
     }
 
     fn poll(&self) -> Option<Result<Reloaded, Error>> {
-        let problems = self.live.poll(|problems| self.read(problems))?;
-        Some(problems.map(|problems| Reloaded { problems }))
+        self.live.poll(|problems| self.read(problems))
     }
 
     fn reload(&self) -> Result<Reloaded, Error> {
-        let problems = self.live.reload(|problems| self.read(problems))?;
-        Ok(Reloaded { problems })
+        self.live.reload(|problems| self.read(problems))
     }
 }
 

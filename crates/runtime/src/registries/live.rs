@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 
-use super::Error;
+use super::{Error, Reloaded};
 use crate::watch::Watch;
 
 struct Loaded<T> {
@@ -48,7 +48,7 @@ impl<T> Live<T> {
     pub(crate) fn poll(
         &self,
         read: impl FnMut(&mut Vec<String>) -> (Vec<PathBuf>, Result<T, Error>),
-    ) -> Option<Result<Vec<String>, Error>> {
+    ) -> Option<Result<Reloaded, Error>> {
         let current = self.state.load();
         let before = current.watch.changed()?;
         Some(self.read(&current, before, read))
@@ -66,7 +66,7 @@ impl<T> Live<T> {
     pub(crate) fn reload(
         &self,
         read: impl FnMut(&mut Vec<String>) -> (Vec<PathBuf>, Result<T, Error>),
-    ) -> Result<Vec<String>, Error> {
+    ) -> Result<Reloaded, Error> {
         let current = self.state.load();
         let before = current.watch.again();
         self.read(&current, before, read)
@@ -79,7 +79,7 @@ impl<T> Live<T> {
         current: &Loaded<T>,
         mut before: Watch,
         mut read: impl FnMut(&mut Vec<String>) -> (Vec<PathBuf>, Result<T, Error>),
-    ) -> Result<Vec<String>, Error> {
+    ) -> Result<Reloaded, Error> {
         // Each turn watches more paths, and a read names only the paths its files name: the turns end once those stop
         // naming new ones.
         let (mut paths, value, problems) = loop {
@@ -98,7 +98,7 @@ impl<T> Live<T> {
                     watch: before.follow(paths),
                     value: Ok(Arc::new(value)),
                 }));
-                Ok(problems)
+                Ok(Reloaded { problems })
             }
             Err(error) => {
                 paths.extend_from_slice(before.roots());
@@ -179,7 +179,7 @@ mod tests {
         std::fs::write(&file, "a").expect("a file");
         let live = Live::new();
         let mut reads = 0;
-        let problems = live
+        let reloaded = live
             .reload(|problems| {
                 let text = std::fs::read_to_string(&file).expect("the file");
                 problems.push(text.clone());
@@ -194,7 +194,7 @@ mod tests {
         // Read again once stamped: the value is the file as written, and the problems are those of that read.
         assert_eq!(reads, 2);
         assert_eq!(*live.get().expect("a value"), "ab");
-        assert_eq!(problems, ["ab"]);
+        assert_eq!(reloaded.problems, ["ab"]);
         assert!(!changed(&live));
     }
 

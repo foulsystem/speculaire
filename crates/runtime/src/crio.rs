@@ -111,18 +111,43 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest response read: CRI-O's whole config is a few tens of KiB.
 const MAX_RESPONSE: u64 = 4_194_304;
 
-/// The settings of CRI-O's NRI that the agent depends on (D54, D64), under `[crio.nri]`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The settings of CRI-O's NRI that the agent depends on (D54, D64), under `[crio.nri]`; unset is NRI on, connections
+/// open, no required plugin, NRI's request timeout.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct Nri {
-    /// `enable_nri`.
+    /// Whether NRI is on.
+    #[serde(rename = "enable_nri")]
     pub enabled: bool,
-    /// `nri_disable_connections`.
+    /// Whether CRI-O refuses the plugins that connect to it.
+    #[serde(rename = "nri_disable_connections")]
     pub disable_connections: bool,
-    /// `nri_validator_required_plugins`, under `[crio.nri.default_validator]`: the plugins CRI-O refuses containers
-    /// without.
-    pub required_plugins: Vec<String>,
-    /// `nri_plugin_request_timeout`: how long CRI-O waits for the gate's answer (D64).
+    /// How long CRI-O waits for the gate's answer (D64).
+    #[serde(rename = "nri_plugin_request_timeout")]
     pub request_timeout: RequestTimeout,
+    /// `[crio.nri.default_validator]`.
+    #[serde(rename = "default_validator")]
+    pub validator: Validator,
+}
+
+impl Default for Nri {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            disable_connections: false,
+            request_timeout: RequestTimeout::Default,
+            validator: Validator::default(),
+        }
+    }
+}
+
+/// The settings of NRI's default validator, under `[crio.nri.default_validator]`.
+#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Validator {
+    /// The plugins CRI-O refuses containers without.
+    #[serde(rename = "nri_validator_required_plugins")]
+    pub required_plugins: Vec<String>,
 }
 
 /// Why CRI-O's config could not be read.
@@ -230,7 +255,7 @@ struct Crio {
     root: String,
     storage_driver: String,
     image: Image,
-    nri: NriSection,
+    nri: Nri,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -238,32 +263,6 @@ struct Crio {
 struct Image {
     global_auth_file: String,
     auto_reload_registries: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(default)]
-struct NriSection {
-    enable_nri: bool,
-    nri_disable_connections: bool,
-    nri_plugin_request_timeout: RequestTimeout,
-    default_validator: Validator,
-}
-
-impl Default for NriSection {
-    fn default() -> Self {
-        Self {
-            enable_nri: true,
-            nri_disable_connections: false,
-            nri_plugin_request_timeout: RequestTimeout::Default,
-            default_validator: Validator::default(),
-        }
-    }
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct Validator {
-    nri_validator_required_plugins: Vec<String>,
 }
 
 impl Config {
@@ -274,19 +273,6 @@ impl Config {
     /// When the text is not TOML or a key has the wrong type.
     pub fn parse(text: &str) -> Result<Self, Error> {
         Ok(toml::from_str(text)?)
-    }
-
-    /// The NRI settings, under `[crio.nri]`; unset is NRI on, connections open, no required plugin, NRI's request
-    /// timeout.
-    #[must_use]
-    pub fn nri(&self) -> Nri {
-        let nri = &self.crio.nri;
-        Nri {
-            enabled: nri.enable_nri,
-            disable_connections: nri.nri_disable_connections,
-            required_plugins: nri.default_validator.nri_validator_required_plugins.clone(),
-            request_timeout: nri.nri_plugin_request_timeout,
-        }
     }
 
     /// The credential file CRI-O reads, `[crio.image] global_auth_file` (v1.37.0 `pkg/config/config.go:717`, handed to
@@ -414,29 +400,32 @@ mod tests {
     #[test]
     fn the_nri_settings_come_from_crio_nri_and_its_default_validator() {
         assert_eq!(
-            Config::parse(CONFIG).unwrap().nri(),
+            Config::parse(CONFIG).unwrap().crio.nri,
             Nri {
                 enabled: true,
                 disable_connections: false,
-                required_plugins: vec!["speculaire".to_owned(), "other".to_owned()],
                 request_timeout: RequestTimeout::Set(Duration::from_millis(500)),
+                validator: Validator {
+                    required_plugins: vec!["speculaire".to_owned(), "other".to_owned()],
+                },
             }
         );
         let off = "[crio.nri]\nenable_nri = false\nnri_disable_connections = true\n";
-        let nri = Config::parse(off).unwrap().nri();
-        assert!(!nri.enabled && nri.disable_connections && nri.required_plugins.is_empty());
+        let nri = Config::parse(off).unwrap().crio.nri;
+        assert!(!nri.enabled && nri.disable_connections);
+        assert_eq!(nri.validator, Validator::default());
     }
 
     #[test]
     fn missing_keys_have_crios_defaults() {
         for text in ["", "[crio]\n", "[crio.nri]\n"] {
             assert_eq!(
-                Config::parse(text).unwrap().nri(),
+                Config::parse(text).unwrap().crio.nri,
                 Nri {
                     enabled: true,
                     disable_connections: false,
-                    required_plugins: Vec::new(),
                     request_timeout: RequestTimeout::Default,
+                    validator: Validator::default(),
                 },
                 "{text:?}"
             );
@@ -496,8 +485,8 @@ mod tests {
             String::from_utf8(request[..n].to_vec()).unwrap()
         });
         assert_eq!(
-            config(&path).unwrap().nri(),
-            Config::parse(CONFIG).unwrap().nri()
+            config(&path).unwrap().crio.nri,
+            Config::parse(CONFIG).unwrap().crio.nri
         );
         let request = server.join().unwrap();
         assert!(request.starts_with("GET /config HTTP/1.0\r\n"), "{request}");

@@ -303,8 +303,8 @@ pub fn reference(data: &[u8]) {
 
 /// What CRI-O's inspect API answers to `GET /config`, as the agent reads it (D64).
 ///
-/// Reading the body, then the NRI settings, the credential file, `auto_reload_registries` and the images' directory
-/// from it, never panics.
+/// Reading the body, its NRI settings included, then the credential file, `auto_reload_registries` and the images'
+/// directory from it, never panics.
 ///
 /// # Panics
 ///
@@ -312,7 +312,6 @@ pub fn reference(data: &[u8]) {
 pub fn crio_inspect(data: &[u8]) {
     use speculaire_runtime::crio::{Config, body};
     if let Ok(config) = body(data).and_then(Config::parse) {
-        let _ = config.nri();
         let _ = config.global_auth_file();
         let _ = config.auto_reload_registries();
         let _ = config.images_directory();

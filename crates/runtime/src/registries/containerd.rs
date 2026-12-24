@@ -201,17 +201,13 @@ impl Registries for ContainerdRegistries {
     }
 
     fn poll(&self) -> Option<Result<Reloaded, Error>> {
-        let problems = self
-            .live
-            .poll(|problems| read(&self.config, &self.defaults, problems))?;
-        Some(problems.map(|problems| Reloaded { problems }))
+        self.live
+            .poll(|problems| read(&self.config, &self.defaults, problems))
     }
 
     fn reload(&self) -> Result<Reloaded, Error> {
-        let problems = self
-            .live
-            .reload(|problems| read(&self.config, &self.defaults, problems))?;
-        Ok(Reloaded { problems })
+        self.live
+            .reload(|problems| read(&self.config, &self.defaults, problems))
     }
 }
 

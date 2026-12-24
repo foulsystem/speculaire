@@ -29,11 +29,11 @@ impl Settings for Containerd {
     fn required_plugins(&self) -> Result<Required, Error> {
         let config = self.config();
         // containerd without a config file has no NRI validator either.
-        let plugins = match containerd_config::load_plugins(&config).map(|p| p.nri.required_plugins)
+        let plugins = match containerd_config::load_plugins(config).map(|p| p.nri.required_plugins)
         {
-            Err(e) if config_missing(&e, &config) => Vec::new(),
+            Err(e) if config_missing(&e, config) => Vec::new(),
             other => other.map_err(|source| Error::Containerd {
-                path: config,
+                path: config.to_owned(),
                 source: Box::new(source),
             })?,
         };
@@ -53,13 +53,13 @@ impl Settings for Containerd {
         );
         let config = self.config();
         let at_config = |message: String| Problem {
-            path: config.clone(),
+            path: config.to_owned(),
             message,
         };
-        let plugins = match containerd_config::load_plugins(&config) {
+        let plugins = match containerd_config::load_plugins(config) {
             Ok(plugins) => plugins,
             // containerd without a config file runs on its defaults.
-            Err(e) if config_missing(&e, &config) => Plugins::default(),
+            Err(e) if config_missing(&e, config) => Plugins::default(),
             Err(e) => {
                 problems.push(at_config(format!(
                     "cannot read containerd's config: {}",
@@ -102,13 +102,13 @@ impl Settings for Containerd {
             }
         } else if release.is_some() {
             images(plugins.discard_unpacked_layers, &at_config, &mut problems);
-            let roots = match containerd_config::load(&config) {
+            let roots = match containerd_config::load(config) {
                 Ok(registry) => match registry.hosts {
                     Hosts::ConfigPath(roots) => roots,
                     Hosts::Mirrors(_) => Vec::new(),
                 },
                 // The config file is missing: containerd runs on its defaults.
-                Err(e) if config_missing(&e, &config) => default_roots(&self.paths),
+                Err(e) if config_missing(&e, config) => default_roots(&self.paths),
                 Err(e) => {
                     problems.push(at_config(format!(
                         "the registry section is invalid: {}",
