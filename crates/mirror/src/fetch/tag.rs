@@ -9,17 +9,16 @@ use bytes::Bytes;
 use futures_util::StreamExt as _;
 use futures_util::stream::FuturesUnordered;
 use http::HeaderValue;
-use http_body_util::{BodyExt as _, Limited};
 use hyper::Response;
+use speculaire_oci::hash;
 use speculaire_oci::reference::Digest;
 use speculaire_oci::tagged::Tagged;
-use speculaire_oci::{hash, manifest};
 use tokio::sync::Notify;
 use tokio::time::timeout;
 use tracing::{debug, warn};
 
 use super::links::Client;
-use super::{Fetcher, Holder, ask};
+use super::{Fetcher, Holder, small};
 use crate::pulls::Body;
 use crate::serve::{manifest_response, media_type};
 
@@ -104,23 +103,9 @@ impl Fetcher {
 
 /// The manifest `holder` serves at `path`, whole; `None` when it gives no manifest.
 async fn resolve(client: &Client, holder: &Holder, path: &str) -> Option<Resolved> {
-    let (body, size) = ask(client, holder, path, 0).await.ok()?;
-    let Some(limit) = usize::try_from(size)
-        .ok()
-        .filter(|_| size <= manifest::MAX_SIZE)
-    else {
-        debug!(node = %holder.node, size, "a peer's tag answer is larger than a manifest");
-        return None;
-    };
-    let bytes = match Limited::new(body, limit).collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(err) => {
-            debug!(node = %holder.node, error = %err, "a peer's tag answer broke off or is too large");
-            return None;
-        }
-    };
-    let Some(media_type) = media_type(&bytes).filter(|_| bytes.len() as u64 == size) else {
-        debug!(node = %holder.node, "a peer's tag answer is no manifest of its length");
+    let bytes = small(client, holder, path).await?;
+    let Some(media_type) = media_type(&bytes) else {
+        debug!(node = %holder.node, "a peer's tag answer is no manifest");
         return None;
     };
     let digest = hash::of("sha256", &bytes).expect("SHA-256 is a known algorithm");

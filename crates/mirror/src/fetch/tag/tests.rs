@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use futures_util::FutureExt as _;
 use http::StatusCode;
+use http_body_util::BodyExt as _;
 use speculaire_runtime::images::{Image, RepoDigest};
 
 use super::*;

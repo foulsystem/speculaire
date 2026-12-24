@@ -7,17 +7,14 @@
 //! referrers of anything but a digest (D124). Anything else, and anything the node no longer holds, is a 404.
 
 use std::future::Future;
-use std::io;
 use std::num::NonZeroUsize;
-use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::task::{Context, Poll};
 use std::time::Instant;
 
 use bytes::Bytes;
 use http_body_util::BodyExt as _;
-use hyper::body::{Frame, Incoming};
+use hyper::body::Incoming;
 use hyper::header::{HeaderValue, RANGE};
 use hyper::{Request, Response, StatusCode};
 use speculaire_oci::manifest::{self, Children};
@@ -30,11 +27,11 @@ use tracing::{Instrument as _, Span, debug_span, field, warn};
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 use crate::listed::Listed;
-use crate::metrics::{Metered, PeerSeries, Uploaded};
+use crate::metrics::{PeerSeries, Uploaded};
 use crate::pulls::{Answer, Body, from_content};
 use crate::referrers::{self, Referrers};
 use crate::request::{Kind, Reference, Route, TRACEPARENT, artifact_type, route, traceparent};
-use crate::serve::{Api, listen, manifest_response, media_type, status};
+use crate::serve::{Api, Guarded, listen, manifest_response, media_type, status};
 
 /// Serves the peer API on `listener`, from `content`, the tags `listed` and the `artifacts` the node holds, under
 /// `uploads`, until `stop` completes.
@@ -133,24 +130,6 @@ impl Drop for Upload {
     }
 }
 
-/// A body that holds its upload until hyper drops it: at its end, or when the connection goes.
-struct Uploading {
-    body: Metered<Body>,
-    _upload: Upload,
-}
-
-impl hyper::body::Body for Uploading {
-    type Data = Bytes;
-    type Error = io::Error;
-
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
-        Pin::new(&mut self.body).poll_frame(cx)
-    }
-}
-
 /// The peer API's answers.
 struct Peer<C, A> {
     content: Arc<C>,
@@ -241,9 +220,9 @@ impl<C: Content, A: Referrers> Peer<C, A> {
                 series.upload(Uploaded::Served);
                 match upload {
                     Some(upload) => series.measure(started, response, |body| {
-                        Uploading {
+                        Guarded {
                             body,
-                            _upload: upload,
+                            guard: upload,
                         }
                         .boxed_unsync()
                     }),
