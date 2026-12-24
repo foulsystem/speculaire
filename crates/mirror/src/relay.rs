@@ -11,8 +11,8 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::io;
 use std::sync::{Arc, Mutex};
+use std::{io, iter};
 
 use bytes::Bytes;
 use futures_util::TryStreamExt as _;
@@ -53,7 +53,8 @@ pub(crate) struct Known {
 
 #[derive(Default)]
 struct Entry {
-    names: HashSet<String>,
+    /// Few, and one string for all the digests of a manifest.
+    names: Vec<Arc<str>>,
     /// The size the last manifest that gave one gave.
     size: Option<u64>,
 }
@@ -68,26 +69,23 @@ impl Known {
 
     /// Remembers that the manifest `digest` and its `children` may be served for `name`, and the children's sizes.
     pub(crate) fn learn(&self, name: &str, digest: &Digest, children: &[Descriptor]) {
-        self.insert(digest, None, name);
-        for child in children {
-            self.insert(&child.digest, child.size, name);
-        }
-    }
-
-    fn insert(&self, digest: &Digest, size: Option<u64>, name: &str) {
+        let name: Arc<str> = name.into();
+        let below = children.iter().map(|child| (&child.digest, child.size));
         let mut names = self
             .names
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if names.len() >= KNOWN_LIMIT && !names.contains_key(digest) {
-            // Pulls in flight fail and are retried, which re-teaches the names: bounded memory over exactness.
-            names.clear();
+        for (digest, size) in iter::once((digest, None)).chain(below) {
+            if names.len() >= KNOWN_LIMIT && !names.contains_key(digest) {
+                // Pulls in flight fail and are retried, which re-teaches the names: bounded memory over exactness.
+                names.clear();
+            }
+            let held = names.entry(digest.clone()).or_default();
+            if !held.names.contains(&name) {
+                held.names.push(Arc::clone(&name));
+            }
+            held.size = size.or(held.size);
         }
-        let held = names.entry(digest.clone()).or_default();
-        if !held.names.contains(name) {
-            held.names.insert(name.to_owned());
-        }
-        held.size = size.or(held.size);
         self.digests
             .set(u32::try_from(names.len()).unwrap_or(u32::MAX));
     }
@@ -97,7 +95,7 @@ impl Known {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(digest)
-            .is_some_and(|held| held.names.contains(name))
+            .is_some_and(|held| held.names.iter().any(|known| **known == *name))
     }
 
     /// The size a manifest gave `digest`, when one did.
@@ -206,7 +204,7 @@ impl Relay {
             match manifest::children(&bytes) {
                 Ok(Children::Index { manifests }) => pending.extend(manifests),
                 Ok(Children::Image { config, layers }) => {
-                    protected.extend(std::iter::once(config).chain(layers));
+                    protected.extend(iter::once(config).chain(layers));
                 }
                 Err(_) => {}
             }
