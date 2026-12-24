@@ -22,6 +22,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: foulsystem/.github/.github/workflows/commit-check.yml@db80030dae61478ebddf95e646dd3fc1666f52ce # main
+    uses: foulsystem/.github/.github/workflows/commit-check.yml@19c9912961c07d5926290d97913e890ea9bad84b # main
     with:
       branch: false
