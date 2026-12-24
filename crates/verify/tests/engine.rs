@@ -123,6 +123,17 @@ struct Run {
 
 impl Run {
     fn start(store: &Arc<Store>, policies: Policies, finds: bool, trust: Held) -> Self {
+        Self::start_as(store, policies, finds, trust, |engine| engine)
+    }
+
+    /// [`Self::start`], with the engine `set` makes of the default one.
+    fn start_as(
+        store: &Arc<Store>,
+        policies: Policies,
+        finds: bool,
+        trust: Held,
+        set: impl FnOnce(Engine<Scripted>) -> Engine<Scripted>,
+    ) -> Self {
         let discovery = Arc::new(Scripted {
             store: Arc::clone(store),
             finds,
@@ -139,7 +150,7 @@ impl Run {
         let (policies, policy_feed) = watch::channel(Arc::new(policies));
         let (trust, held) = watch::channel(trust);
         let runtime = Arc::clone(&discovery);
-        let engine = Engine::new(
+        let engine = set(Engine::new(
             Arc::clone(&discovery),
             policy_feed,
             Signatures::new(MAX_SIZE),
@@ -152,7 +163,7 @@ impl Run {
                     .clone();
                 Box::pin(std::future::ready(running))
             }),
-        );
+        ));
         let verdicts = Arc::clone(engine.verdicts());
         let signatures = Arc::clone(engine.signatures());
         let asker = engine.asker();
@@ -1181,6 +1192,33 @@ async fn a_root_recorded_while_the_engines_discovery_fails_is_verified() {
 
     drop(sources);
     assert_eq!(run.verdict(key).await, Verdict::Allow);
+}
+
+#[tokio::test]
+async fn an_engine_without_configs_verifies_and_reads_no_config_digest() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[("a", "reg.test/a", SAN)]);
+    let run = Run::start_as(
+        &fixture.store,
+        policies.clone(),
+        true,
+        Ok(pinned()),
+        Engine::without_configs,
+    );
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+
+    run.listed(
+        &list(&[(&digest(1), &[("reg.test/a", root)])]),
+        root,
+        Ok(()),
+    );
+    assert_eq!(run.verdict(key).await, Verdict::Allow);
+    assert_eq!(run.discovery.config_reads.load(Ordering::Relaxed), 0);
 }
 
 #[tokio::test]

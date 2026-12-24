@@ -25,6 +25,7 @@ use speculaire_reflect::client::{self, Client, Holdings, LookupError, Lookups, S
 use speculaire_reflect::prewarm::{Plan, Resolve};
 use speculaire_reflect::{Member, Reflector, Settings, Zone, Zones};
 use speculaire_runtime::content::{self, Blob, Content};
+use speculaire_runtime::detect::Runtime;
 use speculaire_runtime::inventory::{Change, Inventory, Update};
 use speculaire_runtime::registries::{self, Registries, Reloaded};
 use speculaire_runtime::watch::Watch;
@@ -726,6 +727,10 @@ fn start_discovery(
         trust.clone(),
         running(node.socket().to_owned()),
     );
+    let engine = match node.runtime() {
+        Runtime::Containerd => engine.without_configs(),
+        Runtime::CriO => engine,
+    };
     let verifier = Verifier {
         verdicts: Arc::clone(engine.verdicts()),
         policies,
