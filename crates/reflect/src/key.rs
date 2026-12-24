@@ -31,6 +31,23 @@ impl Key {
             _ => None,
         }
     }
+
+    /// The digest as text, in one allocation of its length.
+    pub(crate) fn text(&self) -> String {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let (algorithm, bytes): (&str, &[u8]) = match self {
+            Self::Sha256(bytes) => ("sha256:", bytes),
+            Self::Sha384(bytes) => ("sha384:", bytes),
+            Self::Sha512(bytes) => ("sha512:", bytes),
+        };
+        let mut text = String::with_capacity(algorithm.len() + 2 * bytes.len());
+        text.push_str(algorithm);
+        for byte in bytes {
+            text.push(char::from(DIGITS[usize::from(byte >> 4)]));
+            text.push(char::from(DIGITS[usize::from(byte & 0xf)]));
+        }
+        text
+    }
 }
 
 impl From<&Digest> for Key {
@@ -42,13 +59,7 @@ impl From<&Digest> for Key {
 
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (algorithm, bytes): (&str, &[u8]) = match self {
-            Self::Sha256(bytes) => ("sha256", bytes),
-            Self::Sha384(bytes) => ("sha384", bytes),
-            Self::Sha512(bytes) => ("sha512", bytes),
-        };
-        write!(f, "{algorithm}:")?;
-        bytes.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+        f.write_str(&self.text())
     }
 }
 
