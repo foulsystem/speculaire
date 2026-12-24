@@ -198,13 +198,16 @@ fn netem_delays_what_leaves_a_node() {
         .parse()
         .unwrap()
     };
+    // Netem holds the SYN 300 ms of CLOCK_MONOTONIC, but curl times by CLOCK_MONOTONIC_RAW, which the clock's NTP
+    // correction does not speed up: curl may see less than 300 ms. Chrony slews by up to 83333 ppm.
+    let delayed = 0.25;
     {
         let _netem = cluster.netem(&client, "delay 300ms").unwrap();
         let slow = connect();
-        assert!(slow >= 0.3, "{slow} s");
+        assert!(slow >= delayed, "{slow} s");
     }
     let fast = connect();
-    assert!(fast < 0.3, "{fast} s");
+    assert!(fast < delayed, "{fast} s");
 }
 
 #[test]
