@@ -17,19 +17,19 @@ Each patch release of a minor runs; the last column names the gaps of the minor,
 | --- | --- | --- | --- |
 | containerd | 2.3 | 2028-04-30, LTS | The gate identifies the image by its name annotation, checked by chain ID (D242); the NRI gaps before 2.3.8 (D254) |
 | containerd | 2.4 | 2027-05-16 | The NRI gaps before 2.4.3 (D254) |
-| CRI-O | 1.35 | 2027-02-28, with Kubernetes 1.35 | The NRI gaps (D243) |
 | CRI-O | 1.36 | 2027-06-28, with Kubernetes 1.36 | The NRI gaps (D243) |
 | CRI-O | 1.37 | 2027-10-28, with Kubernetes 1.37 | The NRI gaps (D243) |
+| CRI-O | 1.38 | 2028-02-28, with Kubernetes 1.38 | None (D254) |
 
-CRI-O closes the NRI gaps from 1.38 (D254). Gaps of a runtime rather than of a version are in [Known limits](#known-limits).
+Gaps of a runtime rather than of a version are in [Known limits](#known-limits).
 
 ## Kubernetes
 
 | Minor | Upstream support ends |
 | --- | --- |
-| 1.35 | 2027-02-28 |
 | 1.36 | 2027-06-28 |
 | 1.37 | 2027-10-28 |
+| 1.38 | 2028-02-28 |
 
 - **Runtimes:** each containerd minor above runs on each Kubernetes minor; CRI-O runs on its own minor only (D63).
 - **Distributions:** kubeadm layouts only: the agent reads the kubelet's client certificate and the cluster CA where kubeadm writes them (D16).

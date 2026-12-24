@@ -8,8 +8,8 @@ use crate::settings::{self, Required, Settings, check_version};
 use crate::version::Release;
 use crate::wiring::{Error, Problem};
 
-/// The oldest CRI-O the agent supports: the oldest Kubernetes minor kind ships (D63, D86).
-pub const MINIMUM: Release = Release::new(1, 35, 0);
+/// The oldest CRI-O the agent supports: the oldest CRI-O minor of `docs/support.md` (D86, D266).
+pub const MINIMUM: Release = Release::new(1, 36, 0);
 
 /// The key of CRI-O's NRI config that `unconfigure` checks.
 const REQUIRED: &str = "`nri_validator_required_plugins` of [crio.nri.default_validator]";

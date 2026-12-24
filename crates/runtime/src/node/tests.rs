@@ -140,7 +140,7 @@ fn a_runtime_that_is_too_old_is_refused_with_the_version_it_reports() {
     for (runtime, name, old, ok) in [
         (Runtime::Containerd, "containerd", "v2.2.9", "v2.3.0"),
         (Runtime::Containerd, "containerd", "1.7.29", "2.3.0-rc.1"),
-        (Runtime::CriO, "cri-o", "1.34.9", "1.35.0"),
+        (Runtime::CriO, "cri-o", "1.35.13", "1.36.0"),
     ] {
         let node = Tree::configured(runtime);
         node.version(name, old);
