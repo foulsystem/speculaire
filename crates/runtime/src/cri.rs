@@ -37,7 +37,7 @@ const IMAGE_FS_INFO_METHOD: &str = "/runtime.v1.ImageService/ImageFsInfo";
 const CONTAINER_RUNNING: i32 = 1;
 
 /// The largest answer that is read: a node with thousands of images lists them in megabytes.
-const MAX_LIST: usize = 64 << 20;
+pub(crate) const MAX_LIST: usize = 64 << 20;
 
 /// `VersionRequest`.
 #[derive(Clone, PartialEq, prost::Message)]

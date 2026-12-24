@@ -24,6 +24,7 @@ use tokio::time::MissedTickBehavior;
 
 use super::events::{BACKLOG, Lost, forward};
 use super::{Containerd, NAMESPACE, with_namespace};
+use crate::cri::MAX_LIST;
 
 /// How often the images are listed again, for a change whose event was lost.
 pub const RECONCILE: Duration = Duration::from_secs(60);
@@ -156,6 +157,7 @@ async fn list(channel: Channel) -> Result<HashMap<String, Digest>, Status> {
     });
     with_namespace(&mut request);
     let images = ImagesClient::new(channel)
+        .max_decoding_message_size(MAX_LIST)
         .list(request)
         .await?
         .into_inner()
