@@ -19,7 +19,7 @@ use speculaire_mirror::request::{self, Kind};
 use speculaire_mirror::{Answer, Pull, Pulls as _};
 use speculaire_oci::index::Index;
 use speculaire_oci::manifest::{self, Children};
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::Matcher;
 use speculaire_oci::reference::{Digest, Reference};
 use speculaire_runtime::containerd::Containerd;
 use speculaire_runtime::content::{self, Content};
@@ -35,7 +35,7 @@ use crate::telemetry::PREWARM_REFETCHED;
 pub(crate) struct Refetch {
     /// The runtime's CRI socket, whose image list names what a tag was pulled by.
     socket: PathBuf,
-    host: Host,
+    matcher: Matcher,
     destination: Destination,
 }
 
@@ -96,7 +96,7 @@ impl Refetch {
     ) -> Self {
         Self {
             socket: containerd.socket().to_owned(),
-            host: Host::current(),
+            matcher: Matcher::current(),
             destination: Destination::Store(Box::new(Store {
                 containerd,
                 fetcher,
@@ -109,7 +109,7 @@ impl Refetch {
     pub(crate) fn relay(socket: PathBuf, relay: Arc<Relay>) -> Self {
         Self {
             socket,
-            host: Host::current(),
+            matcher: Matcher::current(),
             destination: Destination::Relay(relay),
         }
     }
@@ -136,8 +136,8 @@ impl Refetch {
             return;
         };
         let missing = match &self.destination {
-            Destination::Store(store) => missing(&store.containerd, &root, &self.host).await,
-            Destination::Relay(relay) => missing(&**relay.cache(), &root, &self.host).await,
+            Destination::Store(store) => missing(&store.containerd, &root, &self.matcher).await,
+            Destination::Relay(relay) => missing(&**relay.cache(), &root, &self.matcher).await,
         };
         let missing = match missing {
             Ok(missing) => missing,
@@ -240,17 +240,18 @@ fn root(listed: &[Image], image: &Reference) -> Option<Digest> {
         .map(|repo| repo.digest.clone())
 }
 
-/// The layers of the image manifest `root` leads to on `host`, that `content` holds no blob of, in order and once each.
+/// The layers of the image manifest `root` leads to on the node of `matcher`, that `content` holds no blob of, in order
+/// and once each.
 async fn missing(
     content: &impl Content,
     root: &Digest,
-    host: &Host,
+    matcher: &Matcher,
 ) -> Result<Vec<Digest>, Unread> {
     let mut digest = root.clone();
     let mut bytes = read(content, &digest).await?;
     if let Children::Index { .. } = manifest::children(&bytes)? {
         digest = Index::parse(&bytes)?
-            .platform_manifest(host)
+            .platform_manifest(matcher)
             .ok_or_else(|| Unread::NoPlatform(root.to_string()))?
             .clone();
         bytes = read(content, &digest).await?;

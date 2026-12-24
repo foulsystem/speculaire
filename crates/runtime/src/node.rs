@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use speculaire_nri::NAME as PLUGIN;
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::Matcher;
 use speculaire_oci::reference::Digest;
 
 use crate::certificates;
@@ -232,7 +232,7 @@ impl Node {
     pub fn identity(&self) -> NodeIdentity {
         match &self.kind {
             Kind::Containerd(containerd) => {
-                NodeIdentity::containerd(Annotation::new(containerd.clone(), Host::current()))
+                NodeIdentity::containerd(Annotation::new(containerd.clone(), Matcher::current()))
             }
             Kind::CriO(_) => NodeIdentity::crio(),
         }

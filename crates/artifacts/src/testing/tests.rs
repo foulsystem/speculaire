@@ -105,13 +105,10 @@ fn the_oracle_names_each_signer_and_check() {
 
 #[test]
 fn an_image_runs_on_any_platform_and_an_index_on_those_it_holds() {
-    let arm64 = Host {
-        arch: "arm64".to_owned(),
-        ..platform()
-    };
+    let arm64 = node("arm64");
 
     assert!(Layout::open("keyless").runs_on(&arm64));
-    assert!(Layout::open("buildkit-signed").runs_on(&platform()));
+    assert!(Layout::open("buildkit-signed").runs_on(&node("amd64")));
     assert!(!Layout::open("buildkit-signed").runs_on(&arm64));
 }
 

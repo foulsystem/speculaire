@@ -16,7 +16,7 @@ use speculaire_agent::{config, telemetry};
 use speculaire_fake_runtime::{Answers, Fake, Snapshot};
 use speculaire_mirror::listed::Listed;
 use speculaire_nri::{Answer, testing};
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::{Host, Matcher};
 use speculaire_oci::reference::Digest;
 use speculaire_runtime::containerd::Containerd;
 use speculaire_runtime::cri::ListedImage;
@@ -137,10 +137,11 @@ pub(crate) fn containerd(dir: &std::path::Path, pulled: &Pulled) -> (Fake, NodeI
         arch: "amd64".to_owned(),
         variant: String::new(),
     };
+    let matcher = Matcher::only(&host).expect("a Linux node");
     let containerd = Containerd::new(Paths::under(dir), &socket, None);
     (
         fake,
-        NodeIdentity::containerd(Annotation::new(containerd, host)),
+        NodeIdentity::containerd(Annotation::new(containerd, matcher)),
     )
 }
 

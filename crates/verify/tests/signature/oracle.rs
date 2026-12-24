@@ -1,9 +1,8 @@
 //! What the recording workflow's oracle found (D141), found again under the pinned trusted root: each check of each
 //! case, and the runnable image on each platform it holds.
 
-use speculaire_artifacts::testing::{Check, Expected, Layout, Signer};
+use speculaire_artifacts::testing::{Check, Expected, Layout, Signer, node};
 use speculaire_oci::index::Index;
-use speculaire_oci::platform::Host;
 use speculaire_verify::Report;
 
 use super::*;
@@ -72,13 +71,9 @@ async fn the_runnable_image_is_allowed_on_amd64_and_arm64_under_its_signers_poli
     let policy = policy(&[authority(Expected::of(RUNNABLE).signer.as_ref())]);
 
     for arch in ["amd64", "arm64"] {
-        let host = Host {
-            os: "linux".to_owned(),
-            arch: arch.to_owned(),
-            variant: String::new(),
-        };
-        assert!(index.platform_manifest(&host).is_some(), "linux/{arch}");
-        let fixture = Fixture::on(RUNNABLE, &host).await;
+        let node = node(arch);
+        assert!(index.platform_manifest(&node).is_some(), "linux/{arch}");
+        let fixture = Fixture::on(RUNNABLE, &node).await;
 
         let report = Report::check(
             format!("{RUNNABLE}@{}", fixture.root),

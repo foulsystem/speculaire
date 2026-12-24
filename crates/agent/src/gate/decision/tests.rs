@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use metrics_exporter_prometheus::PrometheusBuilder;
 use speculaire_nri::api::{self, Container, CreateContainerRequest, PodSandbox};
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::Matcher;
 use speculaire_oci::reference::Digest;
 use speculaire_oci::tagged::Tagged;
 use speculaire_runtime::containerd::Containerd;
@@ -499,7 +499,7 @@ fn on(
             dir.path().join("containerd.sock"),
             None,
         );
-        NodeIdentity::containerd(Annotation::new(containerd, Host::current()))
+        NodeIdentity::containerd(Annotation::new(containerd, Matcher::current()))
     };
     let decider = Decider::new(
         Arc::new(identity),

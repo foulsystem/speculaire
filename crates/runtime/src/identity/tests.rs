@@ -3,7 +3,7 @@
 use futures_util::FutureExt as _;
 use speculaire_nri::api::{self, Container};
 use speculaire_nri::create;
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::Matcher;
 
 use super::*;
 use crate::containerd::Containerd;
@@ -240,7 +240,7 @@ fn containerd() -> (NodeIdentity, tempfile::TempDir) {
         dir.path().join("containerd.sock"),
         None,
     );
-    let identity = NodeIdentity::containerd(Annotation::new(containerd, Host::current()));
+    let identity = NodeIdentity::containerd(Annotation::new(containerd, Matcher::current()));
     (identity, dir)
 }
 

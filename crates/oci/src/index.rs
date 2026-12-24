@@ -7,7 +7,7 @@
 use serde::Deserialize;
 
 use crate::manifest::MAX_DESCRIPTORS;
-use crate::platform::{Host, Matcher, Platform};
+use crate::platform::{Matcher, Platform};
 use crate::reference::Digest;
 use crate::referrers::{Error, MANIFEST};
 
@@ -130,18 +130,17 @@ impl Index {
         Ok(Self { entries })
     }
 
-    /// The image manifest containerd picks for `host`'s default platform, as `images.Manifest` picks it with
+    /// The image manifest containerd picks on the node of `matcher`, as `images.Manifest` picks it with
     /// `platforms.Default()` (containerd v2.4.2 `core/images/image.go:214-240`,
     /// `internal/cri/server/images/service.go:122`).
     ///
-    /// Of the entries whose platform the host runs, or that have none, the best match comes first, the first listed
+    /// Of the entries whose platform the node runs, or that have none, the best match comes first, the first listed
     /// among equals, and one without a platform last. Attestation manifests are never picked. containerd checks the
-    /// config's platform of an entry without one, which this cannot: such an entry stands for an image the host runs.
+    /// config's platform of an entry without one, which this cannot: such an entry stands for an image the node runs.
     /// `None` when nothing matches, when the pick is a nested index, a type containerd does not run or has no valid
-    /// digest, or for a Windows host.
+    /// digest.
     #[must_use]
-    pub fn platform_manifest(&self, host: &Host) -> Option<&Digest> {
-        let matcher = Matcher::only(host)?;
+    pub fn platform_manifest(&self, matcher: &Matcher) -> Option<&Digest> {
         let (best, _) = self
             .entries
             .iter()
@@ -156,7 +155,7 @@ impl Index {
             })
             // `sort.SliceStable` then the first: a later entry wins only when strictly better.
             .reduce(|best, next| {
-                if better(&matcher, next.1, best.1) {
+                if better(matcher, next.1, best.1) {
                     next
                 } else {
                     best
@@ -204,17 +203,19 @@ fn better(matcher: &Matcher, a: Option<&Platform>, b: Option<&Platform>) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::Host;
 
     fn digest(n: u8) -> Digest {
         Digest::parse(&format!("sha256:{}", format!("{n:02x}").repeat(32))).unwrap()
     }
 
-    fn host(arch: &str, variant: &str) -> Host {
-        Host {
+    fn host(arch: &str, variant: &str) -> Matcher {
+        let host = Host {
             os: "linux".to_owned(),
             arch: arch.to_owned(),
             variant: variant.to_owned(),
-        }
+        };
+        Matcher::only(&host).expect("a Linux node")
     }
 
     /// An entry: its digest, media type and `os/arch[/variant]`, `-` for none.
@@ -268,11 +269,6 @@ mod tests {
             Some(&digest(1))
         );
         assert_eq!(multi.platform_manifest(&host("s390x", "")), None);
-        let windows = Host {
-            os: "windows".to_owned(),
-            ..host("amd64", "")
-        };
-        assert_eq!(multi.platform_manifest(&windows), None);
     }
 
     #[test]

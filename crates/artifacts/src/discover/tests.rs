@@ -23,6 +23,7 @@ use speculaire_runtime::registries::{
 use tokio::net::TcpListener;
 
 use super::*;
+use crate::testing::node;
 
 mod recorded;
 
@@ -185,14 +186,6 @@ fn descriptor(media_type: &str, digest: &Digest, size: usize) -> Value {
     json!({"mediaType": media_type, "digest": digest.to_string(), "size": size})
 }
 
-fn platform() -> Host {
-    Host {
-        os: "linux".to_owned(),
-        arch: "amd64".to_owned(),
-        variant: String::new(),
-    }
-}
-
 /// A test: one registry, a store, and discovery through `Fixed` with the limits of D121.
 pub(super) struct Test {
     pub(super) registry: Registry,
@@ -227,7 +220,7 @@ impl Test {
             peers,
             Arc::new(Fixed(candidates(&registry))),
             MIRROR.to_owned(),
-            platform(),
+            node("amd64"),
             limits,
         );
         Self {
