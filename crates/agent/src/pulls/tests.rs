@@ -15,7 +15,7 @@ fn image(text: &str) -> Reference {
 }
 
 fn prewarm(member: &str, text: &str) -> Pushed {
-    Pushed {
+    Pushed::Push {
         member: member.to_owned(),
         push: Push::Prewarm(image(text)),
     }
@@ -23,7 +23,7 @@ fn prewarm(member: &str, text: &str) -> Pushed {
 
 fn list(member: &str, texts: &[&str]) -> Pushed {
     let images = texts.iter().map(|text| image(text)).collect();
-    Pushed {
+    Pushed::Push {
         member: member.to_owned(),
         push: Push::List(PrewarmList::new(images).expect("a short list")),
     }
@@ -202,6 +202,29 @@ fn a_pulled_image_a_list_names_is_pinned_until_no_list_names_it() {
         state.take(list("cp-2", &["other:1"]), now),
         [Pinning::Unpin(image("app:1"))]
     );
+}
+
+/// D191: a member that left names nothing any more: what only its list named is unpinned and not retried.
+#[test]
+fn a_member_that_left_takes_its_list_with_it() {
+    let (mut state, _) = state();
+    let now = Instant::now();
+    state.take(list("cp-1", &["app:1", "failed:1"]), now);
+    state.take(list("cp-2", &["app:1"]), now);
+    state.pinned.insert(image("app:1"));
+    state.take(prewarm("cp-1", "failed:1"), now);
+    state.next(now);
+    state.done(image("failed:1"), failed(), now);
+    state.take(list("cp-2", &[]), now);
+    let left = |member: &str| Pushed::Left {
+        member: member.to_owned(),
+    };
+    assert_eq!(
+        state.take(left("cp-1"), now),
+        [Pinning::Unpin(image("app:1"))]
+    );
+    assert_eq!(state.wake(), None);
+    assert_eq!(state.take(left("cp-3"), now), [], "it sent no list");
 }
 
 /// D191: an image held before a list named it, as from a pod's pull, is pinned at its `Prewarm`, once.

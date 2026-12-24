@@ -215,7 +215,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Decision:**
   - **Version:** protocol version 2 takes `Prewarm` and `PrewarmList`. A reflector sends them only on a stream whose `Hello` says 2 or later, and still accepts version 1 (D2).
   - **Trust:** the agent takes pushes only on its `Announce` streams, each dialled to a member of the `Members` list expecting the member's node (D98). A push on the `Members` connection is ignored.
-  - **Client:** `Client::spawn` takes a channel; each push, parsed into `push::Push` (an image `PullImage` would take, as containerd's CRI plugin parses it, or a list of at most 64), goes to it with the member's node, as `Pushed`. A push that does not parse is logged and dropped, and the stream stays. A full channel holds the stream, lookups' answers included, so the agent reads it at once. The agent's prewarm worker reads it (D188).
+  - **Client:** `Client::spawn` takes a channel; each push, parsed into `push::Push` (an image `PullImage` would take, as containerd's CRI plugin parses it, or a list of at most 64), goes to it with the member's node, as `Pushed`. So does the leaving of a member whose node a new `Members` list no longer names (D191). A push that does not parse is logged and dropped, and the stream stays. A full channel holds the stream, lookups' answers included, so the agent reads it at once. The agent's prewarm worker reads it (D188).
 - **Because:**
   - A push makes the node pull. Only a member, a control-plane node whose certificate the agent checked (`docs/security.md`), may ask for that.
   - A version 1 agent drops a `Prewarm` and does not know `PrewarmList`. The version tells the reflector whom a push reaches, and queueing nothing for the others costs nothing.
@@ -256,7 +256,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - **Pull:** the agent pulls a pushed image with CRI `PullImage` on the runtime's socket, the same call on containerd and CRI-O, behind the `Pull` trait a `Node` hands out (D90). The request carries no credentials: a registry that needs them is prewarmed only where the registry config holds them (D17). A pull is cut after 30 minutes.
   - **Drop:** a `Prewarm` of an image `Images` lists, or that is queued, pulling, waiting for a retry, or pulled in the last 60 s, counts `dropped` (D51).
   - **Order:** one pull at a time, in the order the pushes came, ahead of any retry. The worker reads the channel while it pulls, so a push never holds a stream (D184).
-  - **Retry:** a failed or skipped pull is tried again after 30 s, doubling up to 10 minutes, while some member's latest `PrewarmList` names the image. A new `PrewarmList` makes those retries due at once and forgets the images no list names.
+  - **Retry:** a failed or skipped pull is tried again after 30 s, doubling up to 10 minutes, while some member's latest `PrewarmList` names the image. A new `PrewarmList` makes those retries due at once and forgets the images no list names, and so does a member's leaving, which drops its list (D191).
   - **Disk:** before each pull, the agent reads the usage of the image filesystem: `statvfs` on the mount point of `ImageFsInfo`'s first entry, asked once, counted as the kubelet counts it. Above `prewarm.max_disk_percent` (default 80, live) the pull is skipped and counts `no_space`, with one warning until a pull goes through. When the usage cannot be read, the agent warns and pulls.
   - **Metric:** `speculaire_prewarm_pulls_total{result}`, `result` one of `ok`, `failed`, `dropped`, `no_space`, each series at zero from startup.
   - **Stop:** the worker stops before the client closes its streams (D39 step 3). The pull in flight is cut, and the runtime cancels it with the call.
@@ -273,7 +273,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 
 - **Decision:**
   - **Pin:** after a prewarm pull goes through, while some member's latest `PrewarmList` names the image, the agent sets `io.cri-containerd.pinned=pinned` and its own mark `speculaire.prewarm=pinned` on the image's name, with the images service's `Update`. The request carries the image as `Get` returned it, and its field mask names the two labels. A `Prewarm` of an image the node holds pins it too. A name pinned already is left as it is, without the mark.
-  - **Unpin:** at each new `PrewarmList`, the agent takes both labels off every name it marked that no member's latest list names. At start it reads the marked names from containerd, so a restart forgets no pin. A failed pin or unpin logs a warning; an unpin is tried again at the next list.
+  - **Unpin:** at each new `PrewarmList`, and when a member leaves the `Members` list, which drops its list, the agent takes both labels off every name it marked that no member's latest list names. At start it reads the marked names from containerd, so a restart forgets no pin. A failed pin or unpin logs a warning; an unpin is tried again at the next list.
   - **Leave:** a pin without the mark, such as the sandbox image's from the CRI config's `pinned_images`, kind's, or an operator's, is never taken off.
   - **Unconfigure:** `speculaire unconfigure` takes off every pin the agent marked and prints `unpinned <image>` for each. A containerd that does not answer leaves the pins, with a note, and the rest goes on (D32).
   - **CRI-O:** the agent pins nothing, and logs it at debug: CRI-O pins only through `pinned_images` in its config (D65).
@@ -282,6 +282,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - A pull adds the label and never removes it (`internal/cri/server/images/image_pull.go:399-438`), so without the mark the agent cannot tell its pins from the sandbox image's.
   - containerd reads the request's target before the field mask, and crashes on an image without one (v2.4.2 `plugins/services/images/helpers.go:50`): the first e2e run took containerd down. The mask leaves a target a pull moved meanwhile.
   - Pinning only listed images keeps GC's say over everything else: a member's list holds at most 64 images (D187).
+  - A list kept after its member left, as when a control-plane node is replaced, would keep its images pinned and retried until the agent restarts. A member whose address alone changed has not left.
 - **Measured:** in e2e on containerd 2.4, kind arm64, a list that drops the image unpins it on all 3 nodes 0.54 s after the write; the case takes 2.2 to 2.5 s.
 - **Revisit when:** CRI-O gains a pin that does not edit its configuration, or the kubelet frees pinned images.
 
