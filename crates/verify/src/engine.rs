@@ -742,9 +742,7 @@ impl<D: Discover> Engine<D> {
         match discovered {
             Ok(()) => {
                 root.discovered = true;
-                if !root.asking {
-                    self.verify(digest).await;
-                }
+                self.verify(digest).await;
             }
             // The engine's own retries pace those of a root it waits on.
             Err(e) if !root.discovered && !root.asking && root.retry_at.is_none() => {
@@ -761,11 +759,14 @@ impl<D: Discover> Engine<D> {
         };
         root.asking = false;
         match (ask, answer) {
-            (Ask::Discover, Ok(())) => {
+            // The listing's discovery may have recorded the root meanwhile.
+            (Ask::Discover, Err(e)) if self.discovery.store().recorded(digest).is_none() => {
+                self.unverified(digest, &e);
+            }
+            (Ask::Discover, _) => {
                 root.discovered = true;
                 self.verify(digest).await;
             }
-            (Ask::Discover, Err(e)) => self.unverified(digest, &e),
             // Upstream adding nothing leaves the rejection as the store's artifacts give it.
             (Ask::Again, answer) => {
                 if let Err(e) = answer {
@@ -860,10 +861,15 @@ impl<D: Discover> Engine<D> {
             .ok_or_else(|| "artifacts not recorded".to_owned())
     }
 
-    /// Verifies each key of `digest` over its recorded artifacts, and keeps what it came to.
+    /// Verifies each key of `digest` over its recorded artifacts, and keeps what it came to. While discovery runs for
+    /// the engine it does nothing: the answer verifies.
     #[instrument(name = "verification", level = "debug", skip_all, fields(image = %digest))]
     async fn verify(&mut self, digest: &Digest) {
-        let Some(root) = self.roots.get(digest).filter(|root| !root.keys.is_empty()) else {
+        let Some(root) = self
+            .roots
+            .get(digest)
+            .filter(|root| !root.keys.is_empty() && !root.asking)
+        else {
             return;
         };
         let started = Instant::now();
