@@ -383,7 +383,7 @@ fn the_containerd_config_can_be_somewhere_else() {
     );
     assert_eq!(
         Containerd::new(Paths::system(), socket, None).config(),
-        std::path::PathBuf::from("/etc/containerd/config.toml")
+        std::path::Path::new("/etc/containerd/config.toml")
     );
 }
 

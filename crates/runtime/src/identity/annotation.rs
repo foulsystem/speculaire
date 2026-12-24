@@ -86,9 +86,9 @@ impl Annotation {
     /// ones read before when it cannot be read, as containerd keeps running on the config it read.
     pub fn configure(&self) {
         let config = self.containerd.config();
-        let snapshotters = match containerd_config::load_snapshotters(&config) {
+        let snapshotters = match containerd_config::load_snapshotters(config) {
             Ok(snapshotters) => snapshotters,
-            Err(err) if crate::containerd::config_missing(&err, &config) => Snapshotters::default(),
+            Err(err) if crate::containerd::config_missing(&err, config) => Snapshotters::default(),
             Err(err) => {
                 warn!(config = %config.display(), %err, "containerd's config cannot be read: the gate keeps looking for container snapshots in the snapshotters it read before");
                 return;

@@ -50,7 +50,7 @@ pub(crate) fn with_namespace<T>(request: &mut containerd_client::tonic::Request<
 pub struct Containerd {
     pub(crate) paths: Paths,
     socket: PathBuf,
-    config: Option<PathBuf>,
+    config: PathBuf,
     content_directory: PathBuf,
     /// A channel to the content service, made once and kept; shared by the clones of this value.
     channel: Arc<tokio::sync::Mutex<Option<Channel>>>,
@@ -62,10 +62,8 @@ impl Containerd {
     /// the default one (`runtime.containerd_config`, D87).
     #[must_use]
     pub fn new(paths: Paths, socket: impl Into<PathBuf>, config: Option<PathBuf>) -> Self {
-        let file = config
-            .clone()
-            .unwrap_or_else(|| paths.at(containerd_config::DEFAULT_PATH));
-        let content_directory = paths.at(&root(&file)).join(CONTENT_PLUGIN);
+        let config = config.unwrap_or_else(|| paths.at(containerd_config::DEFAULT_PATH));
+        let content_directory = paths.at(&root(&config)).join(CONTENT_PLUGIN);
         Self {
             paths,
             socket: socket.into(),
@@ -84,10 +82,8 @@ impl Containerd {
 
     /// containerd's `config.toml`.
     #[must_use]
-    pub fn config(&self) -> PathBuf {
-        self.config
-            .clone()
-            .unwrap_or_else(|| self.paths.at(containerd_config::DEFAULT_PATH))
+    pub fn config(&self) -> &Path {
+        &self.config
     }
 
     /// A channel to containerd, made once and kept; `None` while there is no containerd to connect to. Once made, it

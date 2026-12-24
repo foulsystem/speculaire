@@ -25,15 +25,15 @@ impl Containerd {
     /// The directories of containerd's `config_path`.
     fn roots(&self) -> Result<Vec<PathBuf>, Error> {
         let config = self.config();
-        match containerd_config::load(&config) {
+        match containerd_config::load(config) {
             Ok(registry) => match registry.hosts {
                 Hosts::ConfigPath(roots) => Ok(roots),
-                Hosts::Mirrors(_) => Err(Error::LegacyMirrors(config)),
+                Hosts::Mirrors(_) => Err(Error::LegacyMirrors(config.to_owned())),
             },
             // containerd without a config file runs on its defaults.
-            Err(e) if config_missing(&e, &config) => Ok(default_roots(&self.paths)),
+            Err(e) if config_missing(&e, config) => Ok(default_roots(&self.paths)),
             Err(source) => Err(Error::Containerd {
-                path: config,
+                path: config.to_owned(),
                 source: Box::new(source),
             }),
         }

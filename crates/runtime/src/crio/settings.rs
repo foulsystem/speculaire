@@ -17,7 +17,7 @@ const REQUIRED: &str = "`nri_validator_required_plugins` of [crio.nri.default_va
 impl CriO {
     /// CRI-O's NRI settings, from its inspect API.
     fn nri(&self) -> Result<Nri, super::Error> {
-        Ok(config(&self.socket)?.nri())
+        Ok(config(&self.socket)?.crio.nri)
     }
 
     /// The problem of CRI-O's drop-in not being there, if it is not (D66).
@@ -37,7 +37,7 @@ impl Settings for CriO {
         Ok(Required {
             runtime: Runtime::CriO.name(),
             key: REQUIRED,
-            plugins: self.nri()?.required_plugins,
+            plugins: self.nri()?.validator.required_plugins,
         })
     }
 

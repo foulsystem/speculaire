@@ -118,7 +118,6 @@ fn the_plugin_registers_collects_a_split_synchronize_and_answers_with_the_runtim
             runtime_name: "containerd".to_owned(),
             runtime_version: "v2.4.3".to_owned(),
             nri_version: NriVersion::Announced("v0.12.5".to_owned()),
-            registration_timeout: Duration::from_secs(3),
             request_timeout: Duration::from_millis(1500),
         }]
     );
