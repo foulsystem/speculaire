@@ -219,7 +219,7 @@ struct Retry {
 struct State {
     /// Whether the runtime lists an image.
     held: Box<dyn Fn(&Reference) -> bool + Send>,
-    /// Each member's latest `PrewarmList`.
+    /// The latest `PrewarmList` of each member that has not left.
     lists: HashMap<String, PrewarmList>,
     /// Pushed images, in the order they came.
     queue: VecDeque<Reference>,
@@ -252,13 +252,16 @@ impl State {
     /// Takes what a member pushed, and answers the pins it changes: on for a held image a list names, off for the
     /// pinned images it leaves no list naming.
     fn take(&mut self, pushed: Pushed, now: Instant) -> Vec<Pinning> {
-        match pushed.push {
-            Push::Prewarm(image) => {
+        match pushed {
+            Pushed::Push {
+                member,
+                push: Push::Prewarm(image),
+            } => {
                 self.pulled.retain(|_, at| now.duration_since(*at) < RELIST);
                 let held = (self.held)(&image);
                 if self.in_flight(&image) || self.pulled.contains_key(&image) || held {
                     counter!(PREWARM_PULLS, "result" => "dropped").increment(1);
-                    debug!(%image, member = pushed.member, "dropped a prewarm of an image held or in flight");
+                    debug!(%image, member, "dropped a prewarm of an image held or in flight");
                     // Held before a list named it, from a pod's pull, or pulled while the pin failed.
                     if held && !self.pinned.contains(&image) && named(&self.lists, &image) {
                         return vec![Pinning::Pin(image)];
@@ -268,20 +271,34 @@ impl State {
                 }
                 Vec::new()
             }
-            Push::List(list) => {
-                self.lists.insert(pushed.member, list);
-                let lists = &self.lists;
-                self.retries.retain_mut(|retry| {
-                    retry.at = now;
-                    named(lists, &retry.image)
-                });
-                self.pinned
-                    .iter()
-                    .filter(|image| !named(lists, image))
-                    .map(|image| Pinning::Unpin(image.clone()))
-                    .collect()
+            Pushed::Push {
+                member,
+                push: Push::List(list),
+            } => {
+                self.lists.insert(member, list);
+                self.relisted(now)
             }
+            // Without a list of its own, its leaving changes nothing: after a restart, no list may have come yet.
+            Pushed::Left { member } => match self.lists.remove(&member) {
+                Some(_) => self.relisted(now),
+                None => Vec::new(),
+            },
         }
+    }
+
+    /// After a change of the lists: makes the retries due, forgets those no list names, and answers the pins to take
+    /// off.
+    fn relisted(&mut self, now: Instant) -> Vec<Pinning> {
+        let lists = &self.lists;
+        self.retries.retain_mut(|retry| {
+            retry.at = now;
+            named(lists, &retry.image)
+        });
+        self.pinned
+            .iter()
+            .filter(|image| !named(lists, image))
+            .map(|image| Pinning::Unpin(image.clone()))
+            .collect()
     }
 
     /// Whether `image` is queued, pulling or waiting for a retry.

@@ -185,8 +185,12 @@ pub(crate) fn answer_prewarm(
     );
     tokio::spawn(async move {
         let mut pulling = None;
-        while let Some(Pushed { member, push }) = pushes.recv().await {
-            let Push::Prewarm(_) = push else {
+        while let Some(pushed) = pushes.recv().await {
+            let Pushed::Push {
+                member,
+                push: Push::Prewarm(_),
+            } = pushed
+            else {
                 continue;
             };
             let at = Instant::now();
@@ -487,7 +491,7 @@ mod tests {
             Push::Prewarm(speculaire_oci::reference::Reference::parse_docker_ref(IMAGE).unwrap());
         for member in ["a", "b"] {
             pushes
-                .send(Pushed {
+                .send(Pushed::Push {
                     member: member.to_owned(),
                     push: prewarm.clone(),
                 })

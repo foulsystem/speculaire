@@ -80,13 +80,21 @@ pub struct Peer {
     pub zone: Option<Zone>,
 }
 
-/// What a member pushed (D184).
+/// What the client hands over of a member, by its node.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pushed {
-    /// The member's node.
-    pub member: String,
-    /// What it pushed.
-    pub push: Push,
+pub enum Pushed {
+    /// The member pushed (D184).
+    Push {
+        /// The member's node.
+        member: String,
+        /// What it pushed.
+        push: Push,
+    },
+    /// The member left the members, and its latest list with it (D191).
+    Left {
+        /// The member's node.
+        member: String,
+    },
 }
 
 /// Why a [`Lookups::lookup`] has no answer.
@@ -181,8 +189,8 @@ struct Shared {
 
 impl Client {
     /// Starts asking for the members, and announces `holdings` to each, as this node per `credentials`. What a member
-    /// pushes goes to `pushes`, whose receiver the agent reads at once: a full channel holds the member's stream, its
-    /// lookups' answers included, and a closed one drops what follows.
+    /// pushes, and that it left, goes to `pushes`, whose receiver the agent reads at once: a full channel holds the
+    /// member's stream, its lookups' answers included, and a closed one drops what follows.
     #[must_use]
     pub fn spawn(
         config: Config,
@@ -414,6 +422,17 @@ async fn supervise(shared: Arc<Shared>, stop: CancellationToken) {
                     info!(node = %member.node, address = %member.address, "reflector left the members");
                     token.cancel();
                     let _ = task.await;
+                    // One that moved to another address keeps its node, and its list.
+                    if members.iter().all(|listed| listed.node != member.node) {
+                        let left = Pushed::Left {
+                            member: member.node,
+                        };
+                        // A full channel does not hold the stop; an agent that takes no pushes closed its receiver.
+                        tokio::select! {
+                            () = stop.cancelled() => {}
+                            _ = shared.pushes.send(left) => {}
+                        }
+                    }
                 }
                 for member in members {
                     streams.entry(member).or_insert_with_key(|member| {

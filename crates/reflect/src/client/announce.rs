@@ -231,7 +231,7 @@ async fn hand_over(member: &str, push: Result<Push, Malformed>, pushes: &mpsc::S
         Ok(push) => {
             let member = member.to_owned();
             // An agent that takes no pushes closed its receiver.
-            let _ = pushes.send(Pushed { member, push }).await;
+            let _ = pushes.send(Pushed::Push { member, push }).await;
         }
         Err(err) => warn!(node = member, error = %err, "push from the reflector dropped"),
     }
@@ -585,11 +585,11 @@ mod tests {
         assert_eq!(
             got,
             [
-                Pushed {
+                Pushed::Push {
                     member: "b".to_owned(),
                     push: Push::Prewarm(image("nginx")),
                 },
-                Pushed {
+                Pushed::Push {
                     member: "b".to_owned(),
                     push: Push::List(PrewarmList::new(vec![image("quay.io/a/b:1")]).unwrap()),
                 },

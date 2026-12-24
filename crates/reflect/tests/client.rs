@@ -566,7 +566,7 @@ async fn only_a_member_pushes_and_its_pushes_reach_the_channel() {
     let got = tokio::time::timeout(Duration::from_secs(5), received.recv()).await;
     assert_eq!(
         got.unwrap(),
-        Some(Pushed {
+        Some(Pushed::Push {
             member: "cp-2".to_owned(),
             push: Push::Prewarm(image.clone()),
         })
@@ -574,6 +574,65 @@ async fn only_a_member_pushes_and_its_pushes_reach_the_channel() {
     assert_eq!(
         test.reflectors[0].pushes().prewarm("node-a", &image),
         Err(PushError::NoStream)
+    );
+    a.stop().await;
+}
+
+/// Stops the reflector behind the load balancer and starts it again listing `members`: the end of its stream makes the
+/// agent ask for them (D2).
+async fn relist(test: &mut Test, members: Vec<Member>) {
+    test.reflectors.remove(1).stop().await;
+    let listener = TcpListener::bind(test.members[1].address).await.unwrap();
+    let credentials = credentials(&test.cluster, &test.dir, "cp-2");
+    let reflector = Reflector::spawn(listener, &credentials, Settings::new(members)).unwrap();
+    test.reflectors.push(reflector);
+}
+
+#[tokio::test]
+async fn a_member_that_leaves_is_handed_over_and_one_that_moves_is_not() {
+    let mut test = Test::start(&[]).await;
+    let holdings = Arc::new(Holdings::default());
+    holdings.add(Source::Content, &digest(1));
+    let (pushes, mut received) = mpsc::channel(4);
+    let a = test.client("node-a", &holdings, None, unzoned(), pushes);
+    let peer = SocketAddr::from(([127, 0, 0, 1], PEER_PORT));
+    test.wait(&digest(1), &[("node-a", peer)]).await;
+    // cp-1 moves to another address: its pushes go on from there, and nothing says it left.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let moved = Member {
+        node: "cp-1".to_owned(),
+        address: listener.local_addr().unwrap(),
+    };
+    test.members[0] = moved;
+    let listed = test.members.clone();
+    let credentials = credentials(&test.cluster, &test.dir, "cp-1");
+    test.reflectors[0] =
+        Reflector::spawn(listener, &credentials, Settings::new(listed.clone())).unwrap();
+    relist(&mut test, listed).await;
+    // Both streams are up again: only the end of one that was makes the agent ask for the members at once.
+    test.wait(&digest(1), &[("node-a", peer)]).await;
+    let image = Reference::parse_docker_ref("registry.example/app:1").unwrap();
+    test.reflectors[0]
+        .pushes()
+        .prewarm("node-a", &image)
+        .unwrap();
+    let got = tokio::time::timeout(Duration::from_secs(5), received.recv()).await;
+    assert_eq!(
+        got.unwrap(),
+        Some(Pushed::Push {
+            member: "cp-1".to_owned(),
+            push: Push::Prewarm(image),
+        })
+    );
+    // cp-1 leaves.
+    let alone = vec![test.members[1].clone()];
+    relist(&mut test, alone).await;
+    let got = tokio::time::timeout(Duration::from_secs(15), received.recv()).await;
+    assert_eq!(
+        got.unwrap(),
+        Some(Pushed::Left {
+            member: "cp-1".to_owned(),
+        })
     );
     a.stop().await;
 }
