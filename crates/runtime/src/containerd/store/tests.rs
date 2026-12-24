@@ -149,6 +149,24 @@ async fn the_store_holds_every_image_listed() {
     assert_eq!(kept.store.get("busybox:1.37"), None);
 }
 
+/// A list over tonic's default limit of 4 MiB a message.
+#[tokio::test]
+async fn a_store_of_many_images_is_listed_whole() {
+    let kept = keep(&[]);
+    kept.fake.update(|answers| {
+        answers.image_store = (0..20_000)
+            .map(|i| (format!("registry.test/{i:0>200}:1"), digest('a')))
+            .collect();
+    });
+    kept.shows(
+        &format!("registry.test/{:0>200}:1", 19_999),
+        Some('a'),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(kept.store.names().len(), 20_000);
+}
+
 #[tokio::test]
 async fn an_image_created_while_listing_shows_once_listed_again() {
     let kept = keep(&[("docker.io/library/busybox:1.37", 'a')]);
