@@ -124,7 +124,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - The project should pass its own gate. dedens ships no SBOM (`docs/research/ci-dedens.md` §3).
 - **Revisit when:** —
 
-## D29: Go is a test oracle, never shipped (amended by D48, D70, D79, D162, D246)
+## D29: Go is a test oracle, never shipped (amended by D48, D70, D79, D162, D246, D357)
 
 - **Decision:**
   - Production code is pure Rust.
@@ -304,7 +304,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** D61's revisit, in M6.
 
 
-## D70: The oracle lands with its pins and `version`; each subcommand lands with the port it checks (amends D29; amended by D79, D80, D81, D162, D246)
+## D70: The oracle lands with its pins and `version`; each subcommand lands with the port it checks (amends D29; amended by D79, D80, D81, D162, D246, D357)
 
 - **Decision:**
   - `oracle/` is the Go module `github.com/spnngl/speculaire/oracle`. M1 ships it with one subcommand, `speculaire-oracle version`, which prints the containerd and NRI versions it links, from its build info, as one JSON line: `{"containerd":"v2.4.2","nri":"v0.12.3"}`.
@@ -749,7 +749,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** merges to `main` are rare enough that runs no longer queue, or a failure on `main` takes a bisection between skipped commits more than once in a milestone.
 
 
-## D162: `nri-runtime` is a session on `pkg/adaptation` and NRI's own stub, with a raw mode for the frames NRI never writes (amends D29, D70)
+## D162: `nri-runtime` is a session on `pkg/adaptation` and NRI's own stub, with a raw mode for the frames NRI never writes (amends D29, D70; amended by D357)
 
 - **Decision:**
   - `nri-version` answers each `{runtime, version}` case with `{"nri_version": ...}` or `{"error": ...}` from `api.InferVersionFromRuntime`.

@@ -5,7 +5,7 @@
 // cases as JSON lines on stdin and prints one JSON line per case on stdout (D70): `hosts` and `config` run containerd's
 // registry configuration code, `registries`, `certs` and `auth` that of go.podman.io/image, which CRI-O links;
 // `reference` runs the image reference parser of containerd's CRI plugin, and `platform` its platform matcher and
-// pick of an index's image; `nri-version` runs NRI's inference of a runtime's NRI version.
+// pick of an index's image.
 //
 // `nri-runtime` is a session: each JSON line is a command to an NRI runtime on pkg/adaptation, which drives plugins
 // as containerd and CRI-O do, or to its raw mode, which writes frames pkg/adaptation never sends (nri.go, nriraw.go).
@@ -46,14 +46,13 @@ func main() {
 
 // subcommands maps a name to the function that answers one case.
 var subcommands = map[string]func(line []byte) (any, error){
-	"hosts":       hostsCase,
-	"config":      configCase,
-	"registries":  registriesCase,
-	"certs":       certsCase,
-	"auth":        authCase,
-	"reference":   referenceCase,
-	"platform":    platformCase,
-	"nri-version": nriVersionCase,
+	"hosts":      hostsCase,
+	"config":     configCase,
+	"registries": registriesCase,
+	"certs":      certsCase,
+	"auth":       authCase,
+	"reference":  referenceCase,
+	"platform":   platformCase,
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -76,7 +75,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func usage(stderr io.Writer) int {
-	fmt.Fprintln(stderr, "usage: speculaire-oracle version | hosts | config | registries | certs | auth | reference | platform | nri-version | nri-runtime")
+	fmt.Fprintln(stderr, "usage: speculaire-oracle version | hosts | config | registries | certs | auth | reference | platform | nri-runtime")
 	return 2
 }
 

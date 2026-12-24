@@ -87,7 +87,7 @@ Every metric speculaire exports; a new one is listed in the change that builds i
 
 | Metric | Type | Labels | Runtime | Meaning |
 |---|---|---|---|---|
-| `speculaire_build_info` | gauge | `version`, `runtime` = `containerd`\|`cri-o`, `runtime_version`, `nri_version` | both | 1 for the versions in use, from NRI's first `Configure`; a series a later `Configure` replaced is 0 (D68, D168); `nri_version` stays empty when NRI gives none and infers none, as on CRI-O 1.35 and 1.36 |
+| `speculaire_build_info` | gauge | `version`, `runtime` = `containerd`\|`cri-o`, `runtime_version`, `nri_version` | both | 1 for the versions in use, from NRI's first `Configure`; a series a later `Configure` replaced is 0 (D68, D168); `nri_version` is what the runtime announces, nothing on CRI-O 1.35 and 1.36 (D357) |
 | `speculaire_runtime_alive_tasks` | gauge | — | both | Tasks alive in the agent's async runtime, read at each scrape |
 | `speculaire_runtime_global_queue_depth` | gauge | — | both | Tasks waiting in the async runtime's global queue, read at each scrape: above zero for long, the workers cannot keep up |
 | `speculaire_allocator_committed_bytes` | gauge | — | both | Memory mimalloc committed to the heap, read at each scrape: its live blocks and the freed ones it keeps, resident or not; not thread stacks nor what C libraries allocate. Released builds only, whose allocator is mimalloc (D46, D273) |

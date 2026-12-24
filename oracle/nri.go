@@ -18,30 +18,6 @@ import (
 	"github.com/containerd/ttrpc"
 )
 
-// NRIVersionCase is one `nri-version` case: a runtime as it names itself in `Configure`, and its version.
-type NRIVersionCase struct {
-	Runtime string `json:"runtime"`
-	Version string `json:"version"`
-}
-
-// NRIVersionAnswer is the NRI version NRI infers for the runtime, or why it cannot.
-type NRIVersionAnswer struct {
-	NRIVersion string `json:"nri_version,omitempty"`
-	Error      string `json:"error,omitempty"`
-}
-
-func nriVersionCase(line []byte) (any, error) {
-	var c NRIVersionCase
-	if err := json.Unmarshal(line, &c); err != nil {
-		return nil, err
-	}
-	version, err := api.InferVersionFromRuntime(c.Runtime, c.Version)
-	if err != nil {
-		return NRIVersionAnswer{Error: err.Error()}, nil
-	}
-	return NRIVersionAnswer{NRIVersion: version}, nil
-}
-
 // StartCommand starts a runtime on pkg/adaptation, listening on Socket, as containerd and CRI-O do.
 type StartCommand struct {
 	Socket         string `json:"socket"`

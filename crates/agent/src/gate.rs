@@ -12,7 +12,7 @@ use metrics::{Counter, Histogram};
 use speculaire_mirror::listed::Listed;
 use speculaire_nri::api::{Container, PodSandbox};
 use speculaire_nri::{
-    Answer, Configuration, End, Handler, NriVersion, OnFailure, REGISTRATION_TIMEOUT, create, serve,
+    Answer, Configuration, End, Handler, OnFailure, REGISTRATION_TIMEOUT, create, serve,
 };
 use speculaire_runtime::detect::Runtime;
 use speculaire_runtime::identity::NodeIdentity;
@@ -301,12 +301,7 @@ impl Handler for Plugin {
         let versions = Versions {
             runtime,
             runtime_version: configuration.runtime_version.clone(),
-            nri_version: match &configuration.nri_version {
-                NriVersion::Announced(version) => version.clone(),
-                NriVersion::Inferred(version) => (*version).to_owned(),
-                // CRI-O 1.35 and 1.36 announce none, and NRI cannot infer it from their versions (D64).
-                NriVersion::Unknown { .. } => String::new(),
-            },
+            nri_version: configuration.nri_version.clone(),
         };
         info!(
             runtime,

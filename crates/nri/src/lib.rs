@@ -10,7 +10,6 @@ mod sync;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod ttrpc;
-pub mod version;
 mod wire;
 
 /// NRI's messages, generated from the subset of `pkg/api/api.proto` the plugin uses (D166).
@@ -26,6 +25,6 @@ pub mod api {
 pub use frame::{MAX_PAYLOAD, Oversize};
 pub use mux::{ConnId, Connection, Connections, Mux, MuxError};
 pub use plugin::{
-    Answer, Configuration, End, Handler, INDEX, MAX_IN_FLIGHT, NAME, NriVersion, OnFailure,
+    Answer, Configuration, End, Handler, INDEX, MAX_IN_FLIGHT, NAME, OnFailure,
     REGISTRATION_TIMEOUT, RegistrationError, serve,
 };
