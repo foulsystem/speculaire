@@ -243,7 +243,11 @@ impl Clearance {
         let access = match checked {
             Checked::Open(named) => Some(Access::Open(named)),
             Checked::Closed => Some(Access::Closed),
-            Checked::Absent => None,
+            Checked::Absent => {
+                // An open verdict before the 404 is no longer the last one: a failure after it opens nothing (D298).
+                self.seen().remove(&key);
+                None
+            }
             Checked::Failed => last
                 .map(|seen| seen.access)
                 .filter(|access| *access != Access::Closed),

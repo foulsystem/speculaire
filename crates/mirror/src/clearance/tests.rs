@@ -254,6 +254,20 @@ async fn while_upstream_fails_a_manifest_last_seen_open_stays_open_and_another_i
 }
 
 #[tokio::test]
+async fn a_404_ends_an_open_verdict_so_that_a_failure_after_it_is_closed() {
+    let upstream = Upstream::new(404);
+    upstream.answer(TAG, 200);
+    let clearance = checking(&upstream).await;
+    let now = Instant::now();
+    assert!(clearance.open_at(NAME, Reference::Tag("1"), now).await);
+    upstream.answer(TAG, 404);
+    let later = now + CHECKED_FOR;
+    assert!(!clearance.open_at(NAME, Reference::Tag("1"), later).await);
+    upstream.answer(TAG, 500);
+    assert!(!clearance.open_at(NAME, Reference::Tag("1"), later).await);
+}
+
+#[tokio::test]
 async fn one_endpoint_that_serves_is_enough_and_the_nodes_own_mirror_is_never_asked() {
     let (denies, serves, mirror) = (Upstream::new(401), Upstream::new(200), Upstream::new(200));
     let (denies_at, serves_at, mirror_at) = (
