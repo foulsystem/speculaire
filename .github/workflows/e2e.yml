@@ -1,5 +1,6 @@
 # The suites on a kind cluster per leg of D63's matrix, natively on each architecture, with the binary the calling run
 # built as the artifact `speculaire-<target>` (D27). ci.yml and e2e-nightly.yml call it; the matrix is here only.
+# next-runtimes.yml calls it with its own legs (D249).
 name: e2e
 
 on:
@@ -9,6 +10,19 @@ on:
         description: How the agents run, SPECULAIRE_E2E_INSTALL (D208)
         type: string
         required: true
+      legs:
+        description: The matrix's legs, as JSON. Without `kubernetes`, the newest; `commit` is SPECULAIRE_E2E_COMMIT, for version `main` (D249)
+        type: string
+        default: |
+          [
+            {"runtime": "containerd", "version": "2.3", "kubernetes": "1.37", "newest": false},
+            {"runtime": "containerd", "version": "2.4", "kubernetes": "1.37", "newest": true},
+            {"runtime": "containerd", "version": "2.4", "kubernetes": "1.36", "newest": false},
+            {"runtime": "containerd", "version": "2.4", "kubernetes": "1.35", "newest": false},
+            {"runtime": "crio", "version": "1.37", "kubernetes": "1.37", "newest": true},
+            {"runtime": "crio", "version": "1.36", "kubernetes": "1.36", "newest": false},
+            {"runtime": "crio", "version": "1.35", "kubernetes": "1.35", "newest": false}
+          ]
       exclude:
         description: 'The matrix''s exclude, as JSON: `[{"leg":{"newest":false}}]` keeps the newest containerd and CRI-O (D113)'
         type: string
@@ -21,23 +35,20 @@ on:
         description: Whether each leg runs the suites again on a dual-stack cluster (D94, D190)
         type: boolean
         default: false
+      timeout:
+        description: The minutes each leg may take
+        type: number
+        default: 30
 
 permissions: {}
 
 jobs:
   e2e:
-    name: ${{ inputs.install }} (${{ matrix.leg.runtime }} ${{ matrix.leg.version }}, kubernetes ${{ matrix.leg.kubernetes }}, ${{ matrix.platform.os }})
+    name: ${{ inputs.install }} (${{ matrix.leg.runtime }} ${{ matrix.leg.version }}, kubernetes ${{ matrix.leg.kubernetes || 'newest' }}, ${{ matrix.platform.os }})
     strategy:
       fail-fast: false
       matrix:
-        leg:
-          - { runtime: containerd, version: "2.3", kubernetes: "1.37", newest: false }
-          - { runtime: containerd, version: "2.4", kubernetes: "1.37", newest: true }
-          - { runtime: containerd, version: "2.4", kubernetes: "1.36", newest: false }
-          - { runtime: containerd, version: "2.4", kubernetes: "1.35", newest: false }
-          - { runtime: crio, version: "1.37", kubernetes: "1.37", newest: true }
-          - { runtime: crio, version: "1.36", kubernetes: "1.36", newest: false }
-          - { runtime: crio, version: "1.35", kubernetes: "1.35", newest: false }
+        leg: ${{ fromJSON(inputs.legs) }}
         platform:
           - os: ubuntu-26.04
             target: x86_64-unknown-linux-musl
@@ -45,7 +56,7 @@ jobs:
             target: aarch64-unknown-linux-musl
         exclude: ${{ fromJSON(inputs.exclude) }}
     runs-on: ${{ matrix.platform.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.timeout }}
     permissions:
       contents: read
     env:
@@ -55,6 +66,7 @@ jobs:
       PROTOC_VERSION: "37.1"
       SPECULAIRE_E2E_INSTALL: ${{ inputs.install }}
       SPECULAIRE_E2E_SKIP: ${{ inputs.skip }}
+      SPECULAIRE_E2E_COMMIT: ${{ matrix.leg.commit }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -62,7 +74,9 @@ jobs:
           egress-policy: audit
 
       # A minute before the job's timeout, which would cancel the job, its journals lost (D350).
-      - run: echo "SPECULAIRE_E2E_DEADLINE=$(($(date +%s) + 29 * 60))" >>"$GITHUB_ENV"
+      - env:
+          TIMEOUT: ${{ inputs.timeout }}
+        run: echo "SPECULAIRE_E2E_DEADLINE=$(($(date +%s) + (TIMEOUT - 1) * 60))" >>"$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -107,7 +121,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-journals-${{ inputs.install }}-${{ matrix.leg.runtime }}-${{ matrix.leg.version }}-k${{ matrix.leg.kubernetes }}-${{ matrix.platform.os }}
+          name: e2e-journals-${{ inputs.install }}-${{ matrix.leg.runtime }}-${{ matrix.leg.version }}-k${{ matrix.leg.kubernetes || 'newest' }}-${{ matrix.platform.os }}
           path: |
             target/e2e/journals
             target/e2e/scrapes

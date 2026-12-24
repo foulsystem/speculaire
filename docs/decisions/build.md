@@ -1163,7 +1163,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - An external audit costs more than the project's size bears; the user chose a self review.
 - **Revisit when:** a report misses one of the times, or a second maintainer joins.
 
-## D249: The unit install's suites run weekly on containerd's and CRI-O's main (amends D63, D113; amended by D314)
+## D249: The unit install's suites run weekly on containerd's and CRI-O's main (amends D63, D113; amended by D314, D352)
 
 - **Decision:**
   - `next-runtimes.yml` runs every Monday and by `workflow_dispatch`, outside `required`: two legs, containerd's main and CRI-O's main, each on Kubernetes' newest minor, on `ubuntu-26.04` (x86_64), the unit install's IPv4 pass with the catalog check (D182). A failed run on the default branch opens one issue labelled `next-runtimes`, or comments on the open one, as `e2e-nightly.yml` does.
@@ -1575,7 +1575,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a tool install-action cannot fetch from its manifest fails the job until the manifest has it, where it was installed by another route. One more job and an artifact round trip (about 20 s).
 - **Revisit when:** the upload API accepts the repository's reports: `fail-on-error` goes, and the job is checked on a coverage drop (D72).
 
-## D318: CI's runners pull Docker Hub's images from mirrors for every `docker pull` (amends D122)
+## D318: CI's runners pull Docker Hub's images from mirrors for every `docker pull` (amends D122; amended by D352)
 
 - **Decision:**
   - The local action `.github/actions/docker-hub-mirrors` writes `/etc/docker/certs.d/docker.io/hosts.toml`: mirror.gcr.io, then `public.ecr.aws/docker` (`override_path`, `library/*` only), then Docker Hub, each with `pull`, `resolve` and `referrers`. dockerd's containerd image store reads it at each pull.
@@ -1780,7 +1780,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** no DaemonSet coverage on Kubernetes 1.35 while speculaire still lists it; D266's rule that the row and the chart's `kubeVersion` move together does not hold until 1.35 leaves.
 - **Revisit when:** Kubernetes 1.35 leaves `docs/support.md` (#388): then drop the exclude with its leg.
 
-## D350: An e2e leg stops itself a minute before its job's timeout (amends D314)
+## D350: An e2e leg stops itself a minute before its job's timeout (amends D314; amended by D352)
 
 - **Decision:**
   - `e2e.yml` and `next-runtimes.yml` set `SPECULAIRE_E2E_DEADLINE`, in Unix seconds, to a minute before their job's `timeout-minutes`. Past it, `just e2e` stops `e2e-up` or `e2e-test` with `timeout`, saves the journals, deletes the cluster and fails. Without the variable, as on a laptop, nothing is bounded.
@@ -1791,3 +1791,13 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - A deadline, not a duration: the two passes of a nightly unit leg share one job.
 - **Measured:** the slowest passing leg took 28.6 of its 30 minutes (run 51601905885). On failed legs, saving the journals, deleting the cluster and uploading took under 10 s.
 - **Revisit when:** a leg is cancelled at its job's timeout again: the minute is too short.
+
+## D352: `next-runtimes.yml` runs its legs through `e2e.yml` (amends D249, D318, D350)
+
+- **Decision:**
+  - `e2e.yml` takes its legs as JSON, by default D63's matrix, and its job's minutes, 30 by default. A leg may carry the `commit` of version `main`, and without `kubernetes` runs on the newest minor.
+  - `next-runtimes.yml` finds the two commits in one job, `commits`, then calls `e2e.yml` with them, on x86_64, with 60 minutes.
+  - `e2e.yml` alone sets `SPECULAIRE_E2E_DEADLINE` (D350), from those minutes.
+- **Because:** `next-runtimes.yml` was a copy of `e2e.yml`'s job, and had drifted: it lacked D318's `docker-hub-mirrors` step, which it now gets.
+- **Cost:** when one of the two commits cannot be read, neither leg runs.
+- **Revisit when:** the legs on main need steps the release legs do not.
