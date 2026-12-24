@@ -67,13 +67,14 @@ The agent process on a node: its settings, and how it installs into and leaves c
   3. closes its stream to every reflector, which drops this node's entries at EOF (D2), so no lookup returns it any more;
   4. waits for in-flight mirror responses and peer uploads for up to `shutdown.drain_timeout` (default 10 s), then aborts the rest; a fetching peer resumes elsewhere with `Range` (D7);
   5. saves the cache (D31);
-  6. disconnects from NRI and exits. Until then, the gate keeps deciding from memory.
+  6. disconnects from NRI and exits. Until then, the gate keeps deciding from memory. The status listener's answers in flight get 1 s more, then are cut.
 
   The unit sets `TimeoutStopSec=20s`. A stopping reflector closes the streams of its agents. They keep their streams to the other members and retry this one with jittered backoff (D33).
 - **Because:**
   - Withdrawing before draining stops new work from arriving at a node that is leaving.
   - With `required_plugins` set, every container creation fails while the plugin is gone, so NRI goes last to keep that window as short as possible.
   - 10 s finishes a 1 GB blob at 1 Gb/s; a bigger transfer resumes elsewhere.
+  - An unbounded last wait would let one status client, such as a 120 s CPU profile (D237), hold a node without its gate until systemd's `SIGKILL`, which skips D276's removal.
 - **Revisit when:** —
 
 ## D42: `/metrics`, `/readyz` and `/livez` listen on `metrics.address`, plain HTTP (amended by D45, D237, D307)

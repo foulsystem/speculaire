@@ -251,7 +251,7 @@ Set `trace.endpoint` to an OpenTelemetry collector's OTLP/gRPC port, such as `"h
 5. The cache is saved.
 6. The gate disconnects from NRI, and the agent exits.
 
-Until step 6, the gate decides each container creation from memory, as when running. Keep `shutdown.drain_timeout` under the unit's `TimeoutStopSec=20s`, less the save, or systemd kills the agent before it saves. Once stopped, pulls fall through to upstream, and with `required_plugins` set, container creation is rejected.
+Until step 6, the gate decides each container creation from memory, as when running. Keep `shutdown.drain_timeout` under the unit's `TimeoutStopSec=20s`, less the save and 1 s for the status listener's last answers, or systemd kills the agent before it saves. Once stopped, pulls fall through to upstream, and with `required_plugins` set, container creation is rejected.
 
 ## Metrics to alert on
 
