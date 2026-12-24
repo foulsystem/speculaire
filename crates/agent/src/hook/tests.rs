@@ -1,10 +1,13 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::Router;
+use axum::extract::RawQuery;
 use axum::routing::get;
 use bytes::Bytes;
+use http::StatusCode;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use speculaire_runtime::registries::Endpoint;
@@ -16,6 +19,7 @@ const UID: &str = "ds-uid";
 fn daemonset(generation: i64, observed: i64, desired: i64, ready: i64) -> Value {
     json!({
         "metadata": {"uid": UID, "generation": generation},
+        "spec": {"selector": {"matchLabels": {"app.kubernetes.io/name": "speculaire", "component": "hook"}}},
         "status": {
             "observedGeneration": observed,
             "desiredNumberScheduled": desired,
@@ -137,12 +141,21 @@ fn what_is_not_an_object_is_refused() {
     assert!(Pods::parse(b"{}").is_err());
 }
 
-/// An API server answering `daemonsets` in turn, the last one again once done, and `pods` to every request, at an
-/// endpoint without TLS.
+/// The query of the `DaemonSet`'s pods.
+const PODS: &str =
+    "limit=500&labelSelector=app%2Ekubernetes%2Eio%2Fname%3Dspeculaire%2Ccomponent%3Dhook";
+
+/// An API server answering `daemonsets` in turn, the last one again once done, and `pods` to every list of the
+/// `DaemonSet`'s pods, at an endpoint without TLS.
 async fn server(daemonsets: &[Value], pods: Value) -> Api {
+    paged(daemonsets, HashMap::from([(PODS.to_owned(), pods)])).await
+}
+
+/// [`server`], answering each list of pods with the page of `pages` its query names.
+async fn paged(daemonsets: &[Value], pages: HashMap<String, Value>) -> Api {
     let daemonsets: Arc<[String]> = daemonsets.iter().map(Value::to_string).collect();
     let asked = Arc::new(AtomicUsize::new(0));
-    let pods = pods.to_string();
+    let pages = Arc::new(pages);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = Router::new()
@@ -155,7 +168,10 @@ async fn server(daemonsets: &[Value], pods: Value) -> Api {
         )
         .route(
             "/api/v1/namespaces/speculaire/pods",
-            get(move || async move { pods }),
+            get(move |RawQuery(query): RawQuery| async move {
+                let page = query.and_then(|query| pages.get(&query));
+                page.map(Value::to_string).ok_or(StatusCode::BAD_REQUEST)
+            }),
         );
     tokio::spawn(async move { axum::serve(listener, app).await });
     let endpoint = Endpoint {
@@ -201,6 +217,27 @@ async fn the_wait_fails_at_the_first_failure() {
         .unwrap_err();
     assert_eq!(error.to_string(), "hook: b: unconfigure failed: refused");
     assert_eq!(out, b"", "the failure is the error alone");
+}
+
+#[tokio::test]
+async fn a_failure_on_a_later_page_is_named() {
+    let ready = pod("a", UID, true, &json!({"name": "unconfigure"}));
+    let pages = HashMap::from([
+        (
+            PODS.to_owned(),
+            json!({"metadata": {"continue": "next="}, "items": [ready]}),
+        ),
+        (
+            format!("{PODS}&continue=next%3D"),
+            json!({"metadata": {}, "items": [pod("b", UID, false, &failed("refused"))]}),
+        ),
+    ]);
+    let api = paged(&[daemonset(1, 1, 2, 1)], pages).await;
+    let error = api
+        .wait(&["hook".to_owned()], Duration::ZERO, &mut Vec::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "hook: b: unconfigure failed: refused");
 }
 
 #[tokio::test]

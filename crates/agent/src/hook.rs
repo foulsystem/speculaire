@@ -2,6 +2,7 @@
 //! [`sleep`], which keeps the pod ready; its wait pod runs [`wait_daemonset`], which follows that `DaemonSet` through the
 //! Kubernetes API until every pod is ready, and names the node of each whose init container failed.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use bytes::Bytes;
 use http::StatusCode;
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
 use speculaire_registry::Client;
@@ -21,6 +23,8 @@ use crate::kube::{authority, endpoint, get, reason};
 const ACCOUNT: &str = "/var/run/secrets/kubernetes.io/serviceaccount";
 /// How often the API is asked.
 const POLL: Duration = Duration::from_secs(1);
+/// The most pods one answer lists.
+const PAGE: usize = 500;
 
 /// Does nothing until SIGTERM or SIGINT: as a container's PID 1, it is sent no signal it has no handler for.
 ///
@@ -127,11 +131,9 @@ impl Api {
         loop {
             let mut done = true;
             let mut failed = Vec::new();
-            // One list for every DaemonSet: it may be large.
-            let pods = self.pods().await;
             for (name, last) in names.iter().zip(&mut lines) {
                 // The API server may be away a moment: an error is waited on like a pod, and the deadline bounds both.
-                let progress = self.progress(name, &pods).await;
+                let progress = self.progress(name).await;
                 let line = match &progress {
                     Ok(progress) => format!("{name}: {progress}"),
                     Err(e) => format!("{name}: {e:#}"),
@@ -167,8 +169,9 @@ impl Api {
             tokio::time::sleep(POLL).await;
         }
     }
-    /// Where the `DaemonSet` `name` stands now, among `pods`, the namespace's.
-    async fn progress(&self, name: &str, pods: &anyhow::Result<Pods>) -> anyhow::Result<Progress> {
+
+    /// Where the `DaemonSet` `name` stands now.
+    async fn progress(&self, name: &str) -> anyhow::Result<Progress> {
         let namespace = &self.namespace;
         let daemonset = self
             .get(&format!(
@@ -176,18 +179,25 @@ impl Api {
             ))
             .await?;
         let daemonset = DaemonSet::parse(&daemonset)?;
-        let pods = pods.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
-        Ok(Progress::of(&daemonset, pods))
+        let pods = self.pods(&daemonset).await?;
+        Ok(Progress::of(&daemonset, &pods))
     }
 
-    /// The pods of the namespace now.
-    async fn pods(&self) -> anyhow::Result<Pods> {
-        let namespace = &self.namespace;
-        Pods::parse(
-            &self
-                .get(&format!("/api/v1/namespaces/{namespace}/pods"))
-                .await?,
-        )
+    /// The pods `daemonset` selects now, listed in pages: a fleet's in one answer would pass the size `get` reads.
+    async fn pods(&self, daemonset: &DaemonSet) -> anyhow::Result<Pods> {
+        let list = format!(
+            "/api/v1/namespaces/{}/pods?limit={PAGE}&labelSelector={}",
+            self.namespace,
+            daemonset.selector()
+        );
+        let mut pods = Pods::parse(&self.get(&list).await?)?;
+        while !pods.metadata.next.is_empty() {
+            let next = utf8_percent_encode(&pods.metadata.next, NON_ALPHANUMERIC);
+            let page = Pods::parse(&self.get(&format!("{list}&continue={next}")).await?)?;
+            pods.metadata = page.metadata;
+            pods.items.extend(page.items);
+        }
+        Ok(pods)
     }
 
     /// The body of a 200 to `GET path`.
@@ -281,6 +291,8 @@ impl std::fmt::Display for Progress {
 pub struct DaemonSet {
     metadata: Metadata,
     #[serde(default)]
+    spec: DaemonSetSpec,
+    #[serde(default)]
     status: DaemonSetStatus,
 }
 
@@ -293,6 +305,16 @@ impl DaemonSet {
     pub fn parse(body: &[u8]) -> anyhow::Result<Self> {
         serde_json::from_slice(body).context("the DaemonSet")
     }
+
+    /// Its `matchLabels` as a `labelSelector`, percent-encoded.
+    fn selector(&self) -> String {
+        let mut selector = String::new();
+        for (key, value) in &self.spec.selector.match_labels {
+            let separator = if selector.is_empty() { "" } else { "," };
+            let _ = write!(selector, "{separator}{key}={value}");
+        }
+        utf8_percent_encode(&selector, NON_ALPHANUMERIC).to_string()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -300,6 +322,18 @@ struct Metadata {
     uid: String,
     #[serde(default)]
     generation: i64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct DaemonSetSpec {
+    selector: Selector,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Selector {
+    match_labels: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -313,7 +347,17 @@ struct DaemonSetStatus {
 /// What [`Progress`] reads of a list of pods.
 #[derive(Debug, Deserialize)]
 pub struct Pods {
+    #[serde(default)]
+    metadata: ListMetadata,
     items: Vec<Pod>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ListMetadata {
+    /// The token of the page after this one, empty on the last.
+    #[serde(rename = "continue")]
+    next: String,
 }
 
 impl Pods {
