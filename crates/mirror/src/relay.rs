@@ -46,7 +46,7 @@ const KNOWN_LIMIT: usize = 200_000;
 /// The names under which each digest was served, and its size: a blob or a manifest is served only for a name that a
 /// manifest served earlier pointed it out for (D66), and is no longer than the size that manifest gave (D306).
 /// `speculaire_relay_known_digests` counts the digests (D273).
-struct Known {
+pub(crate) struct Known {
     names: Mutex<HashMap<Digest, Entry>>,
     digests: ::metrics::Gauge,
 }
@@ -59,10 +59,18 @@ struct Entry {
 }
 
 impl Known {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             names: Mutex::default(),
             digests: ::metrics::gauge!(metrics::RELAY_KNOWN),
+        }
+    }
+
+    /// Remembers that the manifest `digest` and its `children` may be served for `name`, and the children's sizes.
+    pub(crate) fn learn(&self, name: &str, digest: &Digest, children: &[Descriptor]) {
+        self.insert(digest, None, name);
+        for child in children {
+            self.insert(&child.digest, child.size, name);
         }
     }
 
@@ -84,7 +92,7 @@ impl Known {
             .set(u32::try_from(names.len()).unwrap_or(u32::MAX));
     }
 
-    fn has(&self, digest: &Digest, name: &str) -> bool {
+    pub(crate) fn has(&self, digest: &Digest, name: &str) -> bool {
         self.names
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -232,7 +240,7 @@ impl Relay {
                 && let Some(media_type) = media_type(&bytes)
                 && let Ok(children) = manifest::descriptors(&bytes)
             {
-                self.learn(pull.name, digest, &children);
+                self.known.learn(pull.name, digest, &children);
                 return Answer::Served(
                     metrics::Source::Local,
                     manifest_response(&bytes, digest, media_type, pull.head),
@@ -367,7 +375,7 @@ impl Relay {
 
     /// Learns what is below a manifest served for `name`, and keeps it in the cache.
     async fn hold(&self, name: &str, digest: &Digest, bytes: &[u8], children: &[Descriptor]) {
-        self.learn(name, digest, children);
+        self.known.learn(name, digest, children);
         // A manifest kept already is only served again, which moves it in the eviction order as a write would. One of
         // another size, torn by a crash, is written again.
         if let Ok(Some(blob)) = self.cache.open(digest).await
@@ -377,14 +385,6 @@ impl Relay {
         }
         if let Err(err) = self.keep(digest, bytes).await {
             warn!(error = %err, digest = %digest, "the blob cache could not keep a manifest");
-        }
-    }
-
-    /// Remembers that `digest` and what is below it may be served for `name`, and the sizes of what is below.
-    fn learn(&self, name: &str, digest: &Digest, children: &[Descriptor]) {
-        self.known.insert(digest, None, name);
-        for child in children {
-            self.known.insert(&child.digest, child.size, name);
         }
     }
 
