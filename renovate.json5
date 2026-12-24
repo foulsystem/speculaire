@@ -91,8 +91,8 @@
             "automerge": false,
         },
         {
-            "description": "Each runtime and node image pin of the justfile stays on its minor: e2e covers every supported minor, and a new minor changes the matrix by hand (D40, D63).",
-            "matchDepNames": ["containerd/containerd", "cri-o/cri-o", "docker.io/kindest/node"],
+            "description": "Each runtime, node image and kubectl pin of the justfile stays on its minor: e2e covers every supported minor, and a new minor changes the matrix by hand (D40, D63).",
+            "matchDepNames": ["containerd/containerd", "cri-o/cri-o", "docker.io/kindest/node", "kubernetes/kubernetes"],
             "matchUpdateTypes": ["major", "minor"],
             "enabled": false,
         },
