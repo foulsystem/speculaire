@@ -7,7 +7,7 @@ use http_body_util::{BodyExt as _, Limited};
 use speculaire_registry::{Client, HEADER_TIMEOUT, Request};
 use speculaire_runtime::registries::{Credentials, Endpoint, Tls};
 
-/// The largest answer read: the namespace's pods.
+/// The largest answer read: a page of the uninstall's pods.
 const MAX_BODY: usize = 16 << 20;
 
 /// The status and the body of `GET path` on the API server at `endpoint`, both within [`HEADER_TIMEOUT`]. Nothing logs
