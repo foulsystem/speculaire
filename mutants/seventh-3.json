@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-24",
+  "commit": "77761d867ebf7b1af874d484b21b4ed91c9b41be",
+  "run": "https://github.com/spnngl/speculaire/actions/runs/51570575281",
+  "caught": 603,
+  "missed": 0,
+  "timeout": 0,
+  "unviable": 213,
+  "untested": 0
+}
