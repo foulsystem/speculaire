@@ -18,8 +18,8 @@ pub(crate) enum End {
 
 /// The most payloads read a queue keeps for the reader to fill again: one being read, one being filled.
 const SPARES: usize = 2;
-/// The largest payload a queue keeps: a few frames of requests, not a whole list of containers (D163).
-const SPARE_MAX: usize = 64 << 10;
+/// The largest buffer kept once read: a few frames of requests, not a whole list of containers (D163).
+pub(crate) const SPARE_MAX: usize = 64 << 10;
 
 /// The queue holds as many payloads as it may.
 #[derive(Debug)]

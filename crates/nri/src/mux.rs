@@ -99,7 +99,7 @@ pub struct Connections {
 #[derive(Debug)]
 pub struct Connection {
     queue: Arc<Queue>,
-    /// The payload being read, `read` bytes of it read.
+    /// The payload being read, `read` bytes of it read; empty between two payloads.
     payload: Vec<u8>,
     read: usize,
     outgoing: DuplexStream,
@@ -265,12 +265,9 @@ impl AsyncRead for Connection {
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         // An empty payload is skipped: reading nothing would read as the end of file.
-        while this.read == this.payload.len() {
+        while this.payload.is_empty() {
             match ready!(this.queue.poll_pop(cx)) {
-                Ok(payload) => {
-                    this.queue.recycle(mem::replace(&mut this.payload, payload));
-                    this.read = 0;
-                }
+                Ok(payload) => this.payload = payload,
                 Err(End::Clean) => return Poll::Ready(Ok(())),
                 Err(End::Aborted) => {
                     return Poll::Ready(Err(io::Error::new(
@@ -284,6 +281,10 @@ impl AsyncRead for Connection {
         let length = unread.len().min(buf.remaining());
         buf.put_slice(unread.get(..length).unwrap_or_default());
         this.read += length;
+        if this.read == this.payload.len() {
+            this.queue.recycle(mem::take(&mut this.payload));
+            this.read = 0;
+        }
         Poll::Ready(Ok(()))
     }
 }
@@ -381,6 +382,22 @@ mod tests {
         let (read, ended) = read_all(&mut connections.plugin_service).await;
         assert!(read == full && aborted(&ended), "{ended:?}");
         assert!(aborted(&read_all(&mut connections.runtime_service).await.1));
+    }
+
+    #[tokio::test]
+    async fn a_large_payload_is_freed_once_read() {
+        let payload = vec![7; 1 << 20];
+        let trunk = frame(1, &payload);
+        let (mux, mut connections) = Mux::new(trunk.as_slice(), tokio::io::sink());
+        mux.run().await.unwrap();
+        let mut read = vec![0; payload.len()];
+        connections
+            .plugin_service
+            .read_exact(&mut read)
+            .await
+            .unwrap();
+        assert!(read == payload);
+        assert_eq!(connections.plugin_service.payload.capacity(), 0);
     }
 
     #[tokio::test]
