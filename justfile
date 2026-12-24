@@ -704,15 +704,23 @@ load *args:
 
 # Needs Docker, and the binary of `just musl <arch>-unknown-linux-musl`, which it installs on each node.
 # Build the node image, start the cluster, run the suites, delete the cluster (D63): just e2e crio 1.37. A commit of the
-# runtime's main: SPECULAIRE_E2E_COMMIT=<commit> just e2e crio main (D249).
+# runtime's main: SPECULAIRE_E2E_COMMIT=<commit> just e2e crio main (D249). Past SPECULAIRE_E2E_DEADLINE, in Unix
+# seconds, the run is stopped and fails, its journals saved (D350).
 e2e runtime version kubernetes="": e2e-tools
     #!/usr/bin/env bash
     set -euo pipefail
     # A failed run saves the journals first, for CI to keep.
     trap 'status=$?; (( status == 0 )) || {{ just_executable() }} e2e-journals {{ runtime }} {{ version }} {{ quote(kubernetes) }} || true
         {{ just_executable() }} e2e-down {{ runtime }} {{ version }} {{ quote(kubernetes) }}' EXIT
-    {{ just_executable() }} e2e-up {{ runtime }} {{ version }} {{ quote(kubernetes) }}
-    {{ just_executable() }} e2e-test {{ runtime }} {{ version }} {{ quote(kubernetes) }}
+    bounded() {
+        if [[ -n "${SPECULAIRE_E2E_DEADLINE:-}" ]]; then
+            timeout --kill-after=10 "$((SPECULAIRE_E2E_DEADLINE - $(date +%s)))" "$@"
+        else
+            "$@"
+        fi
+    }
+    bounded {{ just_executable() }} e2e-up {{ runtime }} {{ version }} {{ quote(kubernetes) }}
+    bounded {{ just_executable() }} e2e-test {{ runtime }} {{ version }} {{ quote(kubernetes) }}
     # Every row of docs/metrics.md for the runtime was emitted, checked once per leg, after the IPv4 pass (D182).
     eval "$({{ just_executable() }} e2e-cluster {{ runtime }} {{ version }} {{ quote(kubernetes) }})"
     if [[ "$family" == ipv4 ]]; then
@@ -803,7 +811,8 @@ e2e-up runtime version kubernetes="": e2e-tools
             cat e2e/node/crio/kind-patches.yaml
         fi
     } >"$config"
-    kind create cluster --name "$cluster" --image "$image" --config "$config" --wait 180s
+    # Retained: a node that fails to start has its journal read.
+    kind create cluster --retain --name "$cluster" --image "$image" --config "$config" --wait 180s
     # The init container has no systemctl to reload CRI-O: CRI-O watches `registries.conf.d` instead (D201). The
     # upstreams' binary restarts it.
     if [[ "$install" == daemonset && '{{ runtime }}' == crio ]]; then
@@ -953,7 +962,8 @@ e2e-test runtime version kubernetes="" *args:
 # just e2e-journals crio 1.37
 e2e-journals runtime version kubernetes="":
     #!/usr/bin/env bash
-    set -euo pipefail
+    # Without `-e`: a node that is down costs its own journal, not the others'.
+    set -uo pipefail
     export PATH="{{ e2e_path }}:$PATH"
     eval "$({{ just_executable() }} e2e-cluster {{ runtime }} {{ version }} {{ quote(kubernetes) }})"
     dir="{{ e2e_dir }}/journals/$cluster"
@@ -969,12 +979,12 @@ e2e-journals runtime version kubernetes="":
                 --field-selector "spec.nodeName=$node" --output name)"
             if [[ -n "$pod" ]]; then
                 kubectl --context "kind-$cluster" logs --namespace speculaire --timestamps --all-containers \
-                    "$pod" >>"$dir/$node.speculaire.log" 2>&1 || true
+                    "$pod" >>"$dir/$node.speculaire.log" 2>&1
             fi
         fi
     done
     if [[ "$install" == daemonset ]]; then
-        kubectl --context "kind-$cluster" describe pods --namespace speculaire >"$dir/pods.txt" 2>&1 || true
+        kubectl --context "kind-$cluster" describe pods --namespace speculaire >"$dir/pods.txt" 2>&1
     fi
     docker logs "$cluster-lb" >"$dir/$cluster-lb.log" 2>&1
     echo "e2e: journals in $dir" >&2

@@ -1513,7 +1513,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **fearless_simd:** a loop of ours shows in a profile.
 
 
-## D314: `alert.yml` keeps one issue per failing scheduled workflow (amends D208, D249, D250)
+## D314: `alert.yml` keeps one issue per failing scheduled workflow (amends D208, D249, D250; amended by D350)
 
 - **Decision:** `alert.yml` runs when a scheduled run of `advisories`, `bench`, `e2e-nightly`, `fuzz`, `load`, `next-runtimes`, `rapx` or `scale` completes. A run that failed or timed out opens the issue ``Scheduled <workflow> fails``, or comments on the open one; a run that passed closes it. A cancelled or skipped run, and a run another trigger started, does nothing.
   - **Job:** `issues: write` alone, nothing checked out, no artifact read; the trigger carries zizmor's `dangerous-triggers` ignore with that reason.
@@ -1779,3 +1779,15 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Pull requests and `main` run the chart on the newest legs only (D208), both on 1.37, so only the nightly met it.
 - **Cost:** no DaemonSet coverage on Kubernetes 1.35 while speculaire still lists it; D266's rule that the row and the chart's `kubeVersion` move together does not hold until 1.35 leaves.
 - **Revisit when:** Kubernetes 1.35 leaves `docs/support.md` (#388): then drop the exclude with its leg.
+
+## D350: An e2e leg stops itself a minute before its job's timeout (amends D314)
+
+- **Decision:**
+  - `e2e.yml` and `next-runtimes.yml` set `SPECULAIRE_E2E_DEADLINE`, in Unix seconds, to a minute before their job's `timeout-minutes`. Past it, `just e2e` stops `e2e-up` or `e2e-test` with `timeout`, saves the journals, deletes the cluster and fails. Without the variable, as on a laptop, nothing is bounded.
+  - `alert.yml` still ignores a cancelled run (D314).
+  - `just e2e-journals` goes on past a node it cannot read, and `just e2e-up` keeps the nodes of a cluster that fails to start (`kind create cluster --retain`), for their journals.
+- **Because:**
+  - GitHub ends a job past `timeout-minutes` as cancelled, not failed: `if: failure()` skips the upload of the journals, and the run concludes `cancelled`, which opens no issue. Nightly runs 46135350542 (2026-11-28) and 49347985447 (2026-12-14) each lost a leg that way.
+  - A deadline, not a duration: the two passes of a nightly unit leg share one job.
+- **Measured:** the slowest passing leg took 28.6 of its 30 minutes (run 51601905885). On failed legs, saving the journals, deleting the cluster and uploading took under 10 s.
+- **Revisit when:** a leg is cancelled at its job's timeout again: the minute is too short.

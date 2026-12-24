@@ -310,7 +310,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D311 [build](build.md): rustix, not nix, sets D203's `PR_SET_THP_DISABLE`; nix 0.32 leaves the tree (amends D203)
 - D312 [build](build.md): Kani also proves ttrpc's header and the reflector's frame length, each refused over its limit before allocating; `just kani` runs every package with a proof (amends D163)
 - D313 [build](build.md): crossbeam, rayon, Prusti, Creusot, Aeneas with Charon, anneal and a direct fearless_simd evaluated on 2026-12-19 and rejected
-- D314 [build](build.md): `alert.yml` keeps one issue per scheduled workflow that fails, closes it on the next pass, and replaces the reports of `e2e-nightly.yml` and `next-runtimes.yml` (amends D208, D249, D250)
+- D314 [build](build.md): `alert.yml` keeps one issue per scheduled workflow that fails, closes it on the next pass, and replaces the reports of `e2e-nightly.yml` and `next-runtimes.yml` (amends D208, D249, D250; amended by D350)
 - D315 [build](build.md): the shared workflows come from `foulsystem/.github`, pinned by commit SHA; Trivy, dependency review, the daily scan of pull requests and issues, and Security Insights join them (amends D27, D265; amended by D339)
 - D316 [build](build.md): every job of the repository's workflows starts with harden-runner in `audit` mode, and moves to `block` one workflow at a time with its listed endpoints (amends D27)
 - D317 [build](build.md): the coverage upload is the job `coverage-upload`, the only one with `code-quality: write`, and every `taiki-e/install-action` step has `fallback: none` (amends D58, D72; amended by D348)
@@ -337,3 +337,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D347 [build](build.md): a failed pull through the e2e suites' pull helpers saves the node's clock, containerd's active ingests, the agent's metrics and the reflectors' holders of the image's blobs into `captures/` beside the leg's journals; the e2e agents log `speculaire_mirror::fetch` and `speculaire_reflect::client` at debug (amends D69)
 - D348 [build](build.md): `fuzz.yml` builds cargo-fuzz with `cargo install --locked` at the pinned version, cached by version, since install-action has no manifest for it; protoc stays on install-action with `fallback: none` (amends D317)
 - D349 [build](build.md): `e2e-nightly.yml` runs no DaemonSet leg on Kubernetes 1.35, as chart 0.9.0 and later, at `chart_rev`, require 1.36 ahead of the release that drops 1.35; `docs/support.md` points 1.35 users to chart 0.8.1 or the unit (amends D208, D266)
+- D350 [build](build.md): `just e2e` stops a leg at `SPECULAIRE_E2E_DEADLINE`, a minute before its job's timeout, so the leg fails with its journals saved and `alert.yml` reports it, instead of being cancelled (amends D314)
