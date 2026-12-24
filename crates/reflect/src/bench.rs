@@ -5,6 +5,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use crate::LOOKUP_PEERS;
 use crate::index::Index;
 use crate::key::Key;
+use crate::proto::LookupResponse;
 use crate::server::Limits;
 use crate::zone::{Zone, Zones};
 
@@ -58,6 +59,16 @@ impl Filled {
         self.index
             .lookup(digest, "agent-0", LOOKUP_PEERS, zones)
             .len()
+    }
+
+    /// The answer the reflector sends to the lookup [`Self::lookup`] makes under `Prefer`.
+    #[must_use]
+    pub fn answer(&self, n: usize) -> LookupResponse {
+        let digest = &self.pool[n % self.pool.len()];
+        let holders = self
+            .index
+            .lookup(digest, "agent-0", LOOKUP_PEERS, Zones::Prefer);
+        LookupResponse::of(0, &holders)
     }
 }
 

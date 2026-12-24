@@ -70,6 +70,15 @@ fn lookup((fleet, zones): (&'static Filled, Zones)) -> usize {
     black_box((0..100).map(|n| fleet.lookup(black_box(n), zones)).sum())
 }
 
+// 100 lookups in the fleet in 3 zones, each with the answer the reflector sends: 8 peers.
+#[library_benchmark(setup = fleet)]
+#[bench::prefer("prefer")]
+fn answer((fleet, _): (&'static Filled, Zones)) {
+    for n in 0..100 {
+        black_box(fleet.answer(black_box(n)));
+    }
+}
+
 // The fleet announcing to an empty index, as after the reflector restarts: the index takes it under one lock.
 #[library_benchmark]
 fn fill() -> Option<Filled> {
@@ -166,9 +175,21 @@ fn parse(message: AgentMessage) -> Result<Request, <Request as TryFrom<AgentMess
     black_box(Request::try_from(black_box(message)))
 }
 
+/// [`snapshot`]'s chunk as the agent holds it.
+fn chunk() -> Request {
+    Request::try_from(snapshot()).expect("the chunk's digests parse")
+}
+
+// One full `Snapshot` chunk of sha256 digests, spelled as an agent sends it.
+#[library_benchmark(setup = chunk)]
+#[bench::chunk()]
+fn encode(chunk: Request) -> AgentMessage {
+    black_box(AgentMessage::from(black_box(chunk)))
+}
+
 library_benchmark_group!(
     name = reflect,
-    benchmarks = [seed, lookup, fill, read, write, parse]
+    benchmarks = [seed, lookup, answer, fill, read, write, parse, encode]
 );
 
 main!(

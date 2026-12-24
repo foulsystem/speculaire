@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 
+use crate::index::Holder;
 use crate::key::Key;
 use crate::metrics::Reason;
 use crate::proto::{self, agent_message};
@@ -202,6 +203,25 @@ impl proto::Delta {
             added: texts(added),
             removed: texts(removed),
         }
+    }
+}
+
+impl proto::LookupResponse {
+    /// The answer to the lookup numbered `id`: `holders`.
+    pub(crate) fn of(id: u64, holders: &[Holder]) -> Self {
+        let peers = holders
+            .iter()
+            .map(|holder| proto::Peer {
+                node: holder.node.to_string(),
+                address: holder.peer.to_string(),
+                zone: holder
+                    .zone
+                    .as_ref()
+                    .map(Zone::to_string)
+                    .unwrap_or_default(),
+            })
+            .collect();
+        Self { peers, id }
     }
 }
 

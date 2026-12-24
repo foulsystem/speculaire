@@ -26,7 +26,7 @@ use crate::prewarm::{Plan, Resolve};
 use crate::proto::{self, reflector_message};
 use crate::session::{Rejection, Reply, Session};
 use crate::wave::{self, Waves};
-use crate::zone::{Zone, Zones};
+use crate::zone::Zones;
 
 /// The protocol version this reflector speaks (D97, D184).
 pub const PROTOCOL_VERSION: u32 = 2;
@@ -522,25 +522,10 @@ fn answer(
 fn lookup(api: &Api, node: &str, lookup: &Lookup) -> proto::LookupResponse {
     let start = Instant::now();
     let zones = *api.settings.zones.borrow();
-    let peers = api
-        .index
-        .lookup(&lookup.digest, node, LOOKUP_PEERS, zones)
-        .into_iter()
-        .map(|holder| proto::Peer {
-            node: holder.node.to_string(),
-            address: holder.peer.to_string(),
-            zone: holder
-                .zone
-                .as_ref()
-                .map(Zone::to_string)
-                .unwrap_or_default(),
-        })
-        .collect();
+    let holders = api.index.lookup(&lookup.digest, node, LOOKUP_PEERS, zones);
+    let response = proto::LookupResponse::of(lookup.id, &holders);
     api.series.lookup.record(start.elapsed());
-    proto::LookupResponse {
-        peers,
-        id: lookup.id,
-    }
+    response
 }
 
 fn stopping() -> proto::Refused {
