@@ -35,6 +35,8 @@ struct Scripted {
     /// Whether a discovery finds the artifacts.
     finds: bool,
     discovered: Mutex<Vec<Instant>>,
+    /// A discovery answers once it gets the permit, which a test may hold.
+    sources: Semaphore,
     again: Mutex<Vec<Instant>>,
     /// Upstream answers once the test adds a permit.
     upstream: Semaphore,
@@ -71,7 +73,11 @@ impl Discover for Scripted {
     }
 
     fn discover(&self, _: &Digest, _: &[String]) -> impl Future<Output = Result<(), Error>> + Send {
-        std::future::ready(self.answer(&self.discovered))
+        let answer = self.answer(&self.discovered);
+        async move {
+            let _answers = self.sources.acquire().await;
+            answer
+        }
     }
 
     fn again(&self, root: &Digest, _: &[String]) -> impl Future<Output = Result<(), Error>> + Send {
@@ -120,6 +126,7 @@ impl Run {
             store: Arc::clone(store),
             finds,
             discovered: Mutex::default(),
+            sources: Semaphore::new(1),
             again: Mutex::default(),
             upstream: Semaphore::new(0),
             reads: AtomicUsize::new(0),
@@ -319,6 +326,36 @@ async fn a_rejection_asks_upstream_once_and_stays_when_upstream_adds_nothing() {
             .len(),
         1
     );
+}
+
+/// A name gained while upstream is asked once more leaves the key pending until upstream answers (D126, D151).
+#[tokio::test]
+async fn a_root_renamed_while_upstream_is_asked_is_rejected_only_once_upstream_answers() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[("a", "reg.test/*", "https://example.test/another")]);
+    let image = digest(1);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+
+    run.listed(&list(&[(&image, &[("reg.test/a", root)])]), root, Ok(()));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let renamed = list(&[(&image, &[("reg.test/a", root), ("reg.test/b", root)])]);
+    run.found
+        .send(Found::Roots {
+            listed: roots(&renamed),
+            fetched: Roots::new(),
+        })
+        .expect("the engine runs");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(run.verdicts.get(key).verdict, Verdict::Pending);
+
+    run.discovery.upstream.add_permits(1);
+    assert!(matches!(run.verdict(key).await, Verdict::Rejected { .. }));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1012,6 +1049,39 @@ async fn a_listed_root_the_gate_waits_on_is_discovered_at_once_under_the_trigger
     assert_eq!(run.verdict(key).await, Verdict::Allow);
     let missed = r#"speculaire_verifications_total{result="allow",trigger="gate_miss"} 1"#;
     assert!(handle.render().contains(missed), "{}", handle.render());
+}
+
+/// The engine's own discovery failing does not hide the artifacts the listing's recorded meanwhile (D151, D174).
+#[tokio::test]
+async fn a_root_recorded_while_the_engines_discovery_fails_is_verified() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[("a", "reg.test/a", SAN)]);
+    let run = Run::start(&fixture.store, policies.clone(), false, Ok(pinned()));
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    let sources = run.discovery.sources.acquire().await;
+    run.asker
+        .send(Asked {
+            root: root.clone(),
+            names: vec!["reg.test/a".to_owned()],
+            by: Asking::GateMiss,
+        })
+        .expect("the engine runs");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    run.listed(
+        &list(&[(&digest(1), &[("reg.test/a", root)])]),
+        root,
+        Ok(()),
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(run.verdicts.get(key).verdict, Verdict::Pending);
+
+    drop(sources);
+    assert_eq!(run.verdict(key).await, Verdict::Allow);
 }
 
 #[tokio::test]
