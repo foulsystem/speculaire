@@ -1082,6 +1082,27 @@ async fn a_peer_slow_to_answer_is_hedged_and_the_first_good_answer_wins() {
     assert_counted(&handle, &["speculaire_peer_hedges_total 1"]);
 }
 
+#[tokio::test]
+async fn a_hedge_that_wins_is_timed_from_its_own_request() {
+    let mut nodes = Nodes::new();
+    let blob = pattern(1000, 0);
+    let digest = sha(&blob);
+    let (a, _) = nodes.peer("node-a", &[(&digest, &blob)], 4).await;
+    let (b, _) = nodes.peer("node-b", &[(&digest, &blob)], 4).await;
+    let late = behind(&a, Fault::Late(Duration::from_secs(4))).await;
+    let fetcher = nodes.hedging_fetcher(vec![late, b], SETTINGS);
+    // The hedge starts after 1 s, which leaves its handshake that long.
+    let delay = Duration::from_secs(1);
+    fetcher.0.answered(delay);
+    let download = fetcher.download(Kind::Blob, &digest, None).await.unwrap();
+    assert_eq!(
+        download.current.as_ref().unwrap().attempt.holder().node,
+        "node-b"
+    );
+    let took = *lock(&fetcher.0.times).back().unwrap();
+    assert!(took < delay, "{took:?}");
+}
+
 /// Peers `node-a1` and `node-a2` in zone `a` and `node-b1` in `b`, holding `blob`, in that order; `node-a1` uploads one
 /// blob at a time and is `late` to answer.
 async fn zoned_holders(nodes: &mut Nodes, blob: &Bytes, late: Option<Duration>) -> Vec<Holder> {
