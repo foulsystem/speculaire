@@ -1,9 +1,12 @@
 //! A pull by tag resolves from the peers whose runtime lists the tag, else upstream (D123).
 //!
-//! A, the first worker, holds [`SIGNED`]; B, the second worker, which runs no reflector, pulls it, then again with
-//! upstream unreachable, and restarts after; C, the control plane, pulls it with `mirror.resolve_tags` off. The upstream's access
-//! log, read by client, is the oracle: another node's discovery asks upstream for the image's artifacts whenever its
-//! image list changes (D121). The tests remove the image from every node, so they run one at a time.
+//! Each test pushes an image of its own: CRI-O merges the images that share a config, and lists each of their
+//! repositories with each of their digests (D65), so a node that holds [`e2e::TEST_IMAGE`] lists `e2e/signed` with
+//! busybox's digest too, which upstream does not name for the tag (D331). A, the first worker, holds the image; B, the
+//! second worker, which runs no reflector, pulls it, then again with upstream unreachable, and restarts after; C, the
+//! control plane, pulls it with `mirror.resolve_tags` off. The upstream's access log, read by client, is the oracle:
+//! another node's discovery asks upstream for the image's artifacts whenever its image list changes (D121). The tests
+//! reject upstream and reload agents, so they run one at a time.
 #![expect(
     clippy::unwrap_used,
     reason = "the helpers of a test fail it by panicking"
@@ -15,17 +18,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use e2e::balancer::PORT;
 use e2e::node::{ConfigEdit, PEER_PORT, addresses};
 use e2e::reflector::Holder;
-use e2e::upstream::{Digest, Image, Kind, SIGNED, Upstream};
+use e2e::upstream::{Digest, Image, Kind, Upstream};
 use e2e::{Cluster, LOGGED, until};
 
 const PEER: &str = r#"speculaire_tag_lookups_total{result="peer"}"#;
 const MISS: &str = r#"speculaire_tag_lookups_total{result="miss"}"#;
 
-/// The cluster, its three nodes, the upstream of [`SIGNED`] and [`SIGNED`] there.
+/// The cluster, its three nodes and the upstream the tests push to.
 struct Nodes {
     cluster: Cluster,
     upstream: Upstream,
-    signed: Image,
     a: String,
     b: String,
     c: String,
@@ -40,11 +42,9 @@ impl Nodes {
             cluster.control_plane(),
         );
         let upstream = cluster.upstream(Kind::Plain);
-        let signed = upstream.image(SIGNED).unwrap();
         Self {
             cluster,
             upstream,
-            signed,
             a,
             b,
             c,
@@ -139,14 +139,23 @@ impl Nodes {
         );
     }
 
-    /// A holds [`SIGNED`], and no other node does.
-    fn only_a_holds_signed(&self) -> &str {
-        let reference = &self.signed.reference;
-        self.rmi(reference);
-        self.wait_holders(reference, &[]);
-        self.pulled(&self.a, &self.signed);
-        self.wait_holders(reference, &[&self.a]);
-        reference
+    /// Pushes a new image, which no node holds, and returns it with its `<repository>:<tag>` upstream.
+    fn push(&self) -> (Image, String) {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let repository = format!("tags/{nanos}");
+        let image = self.upstream.push(&repository, 1 << 10).unwrap();
+        (image, format!("{repository}:1"))
+    }
+
+    /// Pushes a new image that A holds, and no other node does.
+    fn only_a_holds(&self) -> (Image, String) {
+        let (image, tagged) = self.push();
+        self.pulled(&self.a, &image);
+        self.wait_holders(&image.reference, &[&self.a]);
+        (image, tagged)
     }
 }
 
@@ -183,13 +192,14 @@ impl Drop for Off<'_> {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_tag_pulled_on_a_resolves_on_b_from_a_while_b_cannot_reach_upstream() {
     let nodes = Nodes::new();
-    let reference = nodes.only_a_holds_signed();
+    let (image, tagged) = nodes.only_a_holds();
+    let reference = &image.reference;
     // B serves only what upstream gave it within 5 minutes, and keeps it during an outage (D298): it pulls once first.
-    nodes.pulled(&nodes.b, &nodes.signed);
+    nodes.pulled(&nodes.b, &image);
     nodes.sh(&nodes.b, &format!("crictl rmi {reference}"));
     nodes.wait_holders(reference, &[&nodes.a]);
     let (pulls, peer) = (
-        nodes.upstream_pulls(&nodes.b, SIGNED),
+        nodes.upstream_pulls(&nodes.b, &tagged),
         nodes.metric(&nodes.b, PEER),
     );
     {
@@ -198,11 +208,11 @@ fn a_tag_pulled_on_a_resolves_on_b_from_a_while_b_cannot_reach_upstream() {
             .reject(&nodes.b, nodes.upstream.address())
             .unwrap();
         let start = Instant::now();
-        nodes.pulled(&nodes.b, &nodes.signed);
-        println!("B pulled {SIGNED} by tag from A in {:?}", start.elapsed());
+        nodes.pulled(&nodes.b, &image);
+        println!("B pulled {tagged} by tag from A in {:?}", start.elapsed());
         // Read before upstream is reachable again: then B's discovery may ask it for the image's artifacts (D121).
         assert_eq!(
-            nodes.upstream_pulls(&nodes.b, SIGNED),
+            nodes.upstream_pulls(&nodes.b, &tagged),
             pulls,
             "upstream answered B"
         );
@@ -220,9 +230,10 @@ fn a_tag_pulled_on_a_resolves_on_b_from_a_while_b_cannot_reach_upstream() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn with_resolve_tags_off_c_resolves_the_tag_a_holds_upstream() {
     let nodes = Nodes::new();
-    let reference = nodes.only_a_holds_signed();
+    let (image, tagged) = nodes.only_a_holds();
+    let reference = &image.reference;
     let (pulls, peer, miss) = (
-        nodes.upstream_pulls(&nodes.c, SIGNED),
+        nodes.upstream_pulls(&nodes.c, &tagged),
         nodes.metric(&nodes.c, PEER),
         nodes.metric(&nodes.c, MISS),
     );
@@ -231,8 +242,8 @@ fn with_resolve_tags_off_c_resolves_the_tag_a_holds_upstream() {
         // The reload is read at once, but no readiness tells when: the first pull may still ask peers.
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            nodes.pulled(&nodes.c, &nodes.signed);
-            if nodes.upstream_pulls(&nodes.c, SIGNED) > pulls {
+            nodes.pulled(&nodes.c, &image);
+            if nodes.upstream_pulls(&nodes.c, &tagged) > pulls {
                 break;
             }
             assert!(Instant::now() < deadline, "C never asked upstream");
@@ -253,18 +264,13 @@ fn with_resolve_tags_off_c_resolves_the_tag_a_holds_upstream() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_tag_no_node_holds_resolves_upstream() {
     let nodes = Nodes::new();
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let repository = format!("tags/{nanos}");
-    let image = nodes.upstream.push(&repository, 1 << 10).unwrap();
+    let (image, tagged) = nodes.push();
     let miss = nodes.metric(&nodes.b, MISS);
     nodes.pulled(&nodes.b, &image);
     until(
         LOGGED,
         || "B did not resolve the tag upstream".to_owned(),
-        || nodes.upstream_pulls(&nodes.b, &format!("{repository}:1")) > 0,
+        || nodes.upstream_pulls(&nodes.b, &tagged) > 0,
     );
     assert!(nodes.metric(&nodes.b, MISS) > miss, "B asked no peer");
     nodes.rmi(&image.reference);
