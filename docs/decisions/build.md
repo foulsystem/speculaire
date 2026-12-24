@@ -1563,7 +1563,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - About 2 s a job.
 - **Revisit when:** StepSecurity's agent breaks a runner image, or the audits show a job whose endpoints change from run to run, which only `audit` can serve.
 
-## D317: The coverage upload is a job of its own, and install-action has no fallback (amends D58, D72)
+## D317: The coverage upload is a job of its own, and install-action has no fallback (amends D58, D72; amended by D348)
 
 - **Decision:**
   - `coverage` holds `contents: read` only and uploads `target/cobertura.xml` as the artifact `cobertura` (1 day). `coverage-upload` needs it, runs no repository code (no checkout), downloads the artifact and holds the only `code-quality: write`. Its `fail-on-error: false` stays (D72's 404). `required.needs` gains it.
@@ -1755,3 +1755,14 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured (2026-12-23, containerd 2.4 leg on Docker Desktop arm64, unit install):** the fetch suite, 6 tests in about 90 s, wrote 81.6 KB of agent journal in `-o json` over 3 nodes at `info` and 105.1 KB with the debug targets (8.5 and 11.3 KB as text); 12 to 16 debug entries. The passing tags suite wrote none. A capture is about 12 KB, most of it the metrics.
 - **Cost:** a leg's journal grows by the debug entries of its peer fetches, about a quarter on the fetch suite. A pull outside these helpers, such as the relay, artifacts and announce suites', leaves no capture. The journal keeps, as before, only the entries since a suite last emptied the agent's logs (`restart_with_empty_logs`).
 - **Revisit when:** a failure's capture lacks what its cause needed, or the debug entries crowd the journal of a leg.
+
+
+## D348: cargo-fuzz is built from crates.io, pinned and locked, since install-action has no manifest for it (amends D317)
+
+- **Decision:** `fuzz.yml` installs cargo-fuzz with `cargo install --locked cargo-fuzz@$CARGO_FUZZ_VERSION`, its binary kept in a cache keyed by the version, as `deep.yml` does Kani's driver. install-action installs protoc alone there, with `fallback: none`. Every other install-action tool stays on its manifest.
+- **Because:**
+  - install-action has no manifest for cargo-fuzz (v2.91.6, nor its `main` on 2026-12-24); D317's `fallback: none` then fails every fuzz job before it builds (runs 51298611354 and 51559037614, issue #598). The fuzz jobs before D317 got it through the `cargo-binstall` fallback (run 51026395079), the route D317 closed.
+  - crates.io checks the crate's checksum, `--locked` builds its own `Cargo.lock`, and the version is the one Renovate moves; nothing falls back to a route the workflow does not name.
+  - `fuzz.yml` runs on schedule and dispatch only, so no pull request had run its install-action step with D317's input.
+- **Cost:** a cache miss builds cargo-fuzz for about a minute per target. Its dependencies are not vetted (D71): it is a tool of the job, as Kani's driver is.
+- **Revisit when:** install-action ships a manifest for cargo-fuzz.
