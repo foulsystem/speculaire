@@ -16,7 +16,7 @@ use bytes::Bytes;
 use speculaire_nri::create::{Container, Pod};
 use speculaire_oci::index::Index;
 use speculaire_oci::manifest::{self, Children};
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::Matcher;
 use speculaire_oci::reference::{Digest, DockerRef};
 use speculaire_oci::{chain, referrers};
 use speculaire_registry_config::containerd::config::{self as containerd_config, Snapshotters};
@@ -59,7 +59,7 @@ const CHAINS: usize = 4096;
 pub struct Annotation {
     containerd: Containerd,
     store: Store,
-    host: Host,
+    matcher: Matcher,
     /// The image and runtime services' snapshotters, read again at each `Configure`.
     snapshotters: ArcSwap<Snapshotters>,
     /// The chain ID of each target digest resolved so far.
@@ -69,13 +69,13 @@ pub struct Annotation {
 }
 
 impl Annotation {
-    /// The path of `containerd`, on a node of platform `host`.
+    /// The path of `containerd`, on the node of `matcher`.
     #[must_use]
-    pub fn new(containerd: Containerd, host: Host) -> Self {
+    pub fn new(containerd: Containerd, matcher: Matcher) -> Self {
         Self {
             containerd,
             store: Store::default(),
-            host,
+            matcher,
             snapshotters: ArcSwap::from_pointee(Snapshotters::default()),
             chains: Mutex::new(HashMap::new()),
             prepared: Prepared::default(),
@@ -207,7 +207,7 @@ impl Annotation {
             Children::Index { .. } => {
                 let index = Index::parse(&bytes)?;
                 let manifest = index
-                    .platform_manifest(&self.host)
+                    .platform_manifest(&self.matcher)
                     .ok_or(ChainError::NoPlatform)?;
                 match manifest::children(&self.read(manifest).await?)? {
                     Children::Image { config, .. } => config,

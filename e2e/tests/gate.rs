@@ -24,7 +24,7 @@ use e2e::{Cluster, Failure, IpFamily, Runtime, until};
 use speculaire_oci::chain::of_config;
 use speculaire_oci::index::Index;
 use speculaire_oci::manifest::{Children, children};
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::{Host, Matcher};
 use speculaire_oci::reference::Digest;
 use speculaire_runtime::containerd::Containerd;
 use speculaire_runtime::containerd::store::Store;
@@ -112,13 +112,14 @@ fn chain(cluster: &Cluster, node: &str, target: &Digest) -> Digest {
         os: "linux".to_owned(),
         ..Host::current()
     };
+    let matcher = Matcher::only(&host).expect("a Linux node");
     let read = |digest: &Digest| ctr(cluster, node, &["content", "get", &digest.to_string()]);
     let mut manifest = read(target);
     if let Children::Index { .. } = children(manifest.as_bytes()).unwrap() {
         let index = Index::parse(manifest.as_bytes()).unwrap();
         manifest = read(
             index
-                .platform_manifest(&host)
+                .platform_manifest(&matcher)
                 .expect("a manifest for the node"),
         );
     }

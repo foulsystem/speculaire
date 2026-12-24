@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::future::BoxFuture;
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::Matcher;
 use speculaire_runtime::images::{Image, RepoDigest, Update};
 use speculaire_runtime::registries::{
     Error as ConfigError, Reference, Registries, Reloaded, Source,
@@ -164,7 +164,7 @@ fn start_found(
         unlinked,
         Arc::clone(asked) as Arc<dyn Registries>,
         "127.0.0.1:7480".to_owned(),
-        Host::current(),
+        Matcher::current(),
         Limits::new(1024),
     ));
     let (script, receiver) = mpsc::channel(4);

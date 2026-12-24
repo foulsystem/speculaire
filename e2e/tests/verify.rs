@@ -18,7 +18,7 @@ use e2e::{Cluster, IpFamily, LOGGED, Runtime, poll, until};
 use serde_json::Value;
 use speculaire_artifacts::store::Artifact;
 use speculaire_artifacts::testing::{self, Layout};
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::{Host, Matcher};
 
 /// How long after its pull a fixture's record may take.
 const WITHIN: Duration = Duration::from_secs(30);
@@ -85,11 +85,12 @@ impl Case {
 }
 
 /// The nodes' platform: Linux on the host's architecture.
-fn node() -> Host {
-    Host {
+fn node() -> Matcher {
+    let host = Host {
         os: "linux".to_owned(),
         ..Host::current()
-    }
+    };
+    Matcher::only(&host).expect("a Linux node")
 }
 
 fn recorded(artifact: &Artifact) -> Recorded {

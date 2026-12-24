@@ -9,6 +9,7 @@ use serde_json::json;
 use speculaire_fake_runtime::{Answers, Fake, Snapshot};
 use speculaire_nri::api::{Container, PodSandbox};
 use speculaire_oci::hash;
+use speculaire_oci::platform::Host;
 use speculaire_oci::referrers::{INDEX, MANIFEST};
 use speculaire_registry_config::containerd::config::DEFAULT_SNAPSHOTTER;
 
@@ -86,12 +87,13 @@ fn amd64_manifest(image: &Image) -> Digest {
     Digest::parse(index["manifests"][1]["digest"].as_str().unwrap()).unwrap()
 }
 
-fn amd64() -> Host {
-    Host {
+fn matcher(arch: &str) -> Matcher {
+    let host = Host {
         os: "linux".to_owned(),
-        arch: "amd64".to_owned(),
+        arch: arch.to_owned(),
         variant: String::new(),
-    }
+    };
+    Matcher::only(&host).expect("a Linux node")
 }
 
 fn put(root: &Path, blobs: &[(Digest, Vec<u8>)]) {
@@ -125,7 +127,7 @@ fn node(image: &Image, snapshots: Vec<Snapshot>) -> (Fake, Annotation, tempfile:
     let fake = Fake::start(&socket, answers).unwrap();
     put(dir.path(), &image.blobs);
     let containerd = Containerd::new(Paths::under(dir.path()), &socket, None);
-    let mut annotation = Annotation::new(containerd, amd64());
+    let mut annotation = Annotation::new(containerd, matcher("amd64"));
     annotation.store = [("reg.test/app:1".to_owned(), image.target.clone())]
         .into_iter()
         .collect();
@@ -319,7 +321,7 @@ async fn an_image_without_a_manifest_for_the_node_has_no_chain_id() {
         &image,
         vec![snapshot(CONTAINER, &image.amd64.to_string(), false)],
     );
-    annotation.host.arch = "riscv64".to_owned();
+    annotation.matcher = matcher("riscv64");
     assert_eq!(
         identify(&annotation, &pod(""), &container(Some(NAME))).await,
         Identified::Unknown(NO_CHAIN)
@@ -505,7 +507,7 @@ async fn the_store_follows_containerd_s_images() {
     let _fake = Fake::start(&socket, answers).unwrap();
     put(dir.path(), &image.blobs);
     let containerd = Containerd::new(Paths::under(dir.path()), &socket, None);
-    let annotation = Annotation::new(containerd.clone(), amd64());
+    let annotation = Annotation::new(containerd.clone(), matcher("amd64"));
     let container = container(Some(NAME));
     let identified = tokio::select! {
         () = annotation.follow() => panic!("following ends only when the agent stops"),

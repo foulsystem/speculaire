@@ -17,7 +17,7 @@ use gungraun::prelude::*;
 use speculaire_fake_runtime::{Answers, Fake, Snapshot};
 use speculaire_nri::api::Container;
 use speculaire_nri::create::{self, Pod};
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::{Host, Matcher};
 use speculaire_oci::reference::Digest;
 use speculaire_oci::tagged::Tagged;
 use speculaire_runtime::containerd::Containerd;
@@ -224,8 +224,9 @@ fn identity() -> (
         arch: "amd64".to_owned(),
         variant: String::new(),
     };
+    let matcher = Matcher::only(&host).expect("a Linux node");
     let containerd = Containerd::new(Paths::under(&dir), &socket, None);
-    let annotation = Arc::new(Annotation::new(containerd, host));
+    let annotation = Arc::new(Annotation::new(containerd, matcher));
     let container: &'static Container = Box::leak(Box::new(Container {
         id: "container".to_owned(),
         annotations: [(

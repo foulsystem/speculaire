@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 use speculaire_agent::config;
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::{Host, Matcher};
 use speculaire_oci::reference::{DockerRef, Reference, Repository};
 use speculaire_oci::tagged::Tagged;
 use speculaire_registry_config::containerd::config::{self as containerd_config_file, Registry};
@@ -1055,7 +1055,8 @@ pub fn referrers(data: &[u8]) {
                 arch: arch.to_owned(),
                 variant: if arch == "arm" { "v7" } else { "" }.to_owned(),
             };
-            if let Some(manifest) = index.platform_manifest(&host) {
+            let matcher = Matcher::only(&host).expect("a Linux node");
+            if let Some(manifest) = index.platform_manifest(&matcher) {
                 digest(manifest);
                 index.attestations(manifest).for_each(digest);
             }

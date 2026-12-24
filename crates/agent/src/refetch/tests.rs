@@ -7,6 +7,7 @@ use axum::body::Bytes;
 use metrics_exporter_prometheus::PrometheusBuilder;
 use speculaire_fake_runtime::{Answers, Fake};
 use speculaire_mirror::fetch::{Holder, Lookup, Settings};
+use speculaire_oci::platform::Host;
 use speculaire_oci::tagged::Tagged;
 use speculaire_pki::node::Credentials;
 use speculaire_pki::testing::Cluster;
@@ -64,12 +65,13 @@ fn index(entries: &[(&str, u8)]) -> String {
     )
 }
 
-fn amd64() -> Host {
-    Host {
+fn amd64() -> Matcher {
+    let host = Host {
         os: "linux".to_owned(),
         arch: "amd64".to_owned(),
         variant: String::new(),
-    }
+    };
+    Matcher::only(&host).expect("a Linux node")
 }
 
 /// The blobs a node holds, by digest.

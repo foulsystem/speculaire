@@ -6,9 +6,6 @@
 //! Matching for a Windows node needs the library's OS version logic, which a Linux node never uses: [`Matcher::only`]
 //! has none. Candidates of any OS are matched.
 
-use std::collections::BTreeMap;
-use std::sync::LazyLock;
-
 /// The node's platform, and the OS of a platform that names none (`runtime.GOOS`, `runtime.GOARCH`, and the ARM
 /// variant of `cpuVariant`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,29 +101,6 @@ fn normalize_arch(arch: &str, variant: &str) -> (String, String) {
     (arch.to_owned(), variant)
 }
 
-/// `arm64variantToVersion`: the `(major, minor)` pairs an arm64 variant implies, newest first.
-static ARM64_VARIANTS: LazyLock<BTreeMap<String, Vec<(u32, u32)>>> = LazyLock::new(|| {
-    let mut map = BTreeMap::new();
-    map.insert("v8".to_owned(), vec![(8, 0)]);
-    for minor in 0..=9 {
-        map.insert(format!("v8.{minor}"), vec![(8, minor)]);
-    }
-    map.insert("v9".to_owned(), vec![(9, 0), (8, 5)]);
-    for (minor, floor) in [
-        (0, 5),
-        (1, 6),
-        (2, 7),
-        (3, 8),
-        (4, 9),
-        (5, 9),
-        (6, 9),
-        (7, 9),
-    ] {
-        map.insert(format!("v9.{minor}"), vec![(9, minor), (8, floor)]);
-    }
-    map
-});
-
 /// `platformVector`: the architecture and variant, and the ones its hardware also runs, best first.
 fn platform_vector(architecture: &str, variant: &str) -> Vec<(String, String)> {
     let level = |variant: &str| {
@@ -161,13 +135,20 @@ fn platform_vector(architecture: &str, variant: &str) -> Vec<(String, String)> {
             }
         }
         "arm64" => {
-            let variant = if variant.is_empty() { "v8" } else { variant };
             vector.clear();
-            let Some(versions) = ARM64_VARIANTS.get(variant) else {
-                return vector;
+            // `arm64variantToVersion`: the newest v9 minor, if any, and the newest v8 one that the variant implies.
+            let (v9, v8) = match variant.as_bytes() {
+                b"" | b"v8" => (None, 0),
+                b"v9" => (Some(0), 5),
+                [b'v', b'8', b'.', minor @ b'0'..=b'9'] => (None, minor - b'0'),
+                [b'v', b'9', b'.', minor @ b'0'..=b'7'] => {
+                    let minor = minor - b'0';
+                    (Some(minor), (minor + 5).min(9))
+                }
+                _ => return vector,
             };
-            for (major, top) in versions {
-                for minor in (0..=*top).rev() {
+            for (major, top) in [(9, v9), (8, Some(v8))] {
+                for minor in top.into_iter().flat_map(|top| (0..=top).rev()) {
                     let name = if minor == 0 {
                         format!("v{major}")
                     } else {
@@ -176,12 +157,7 @@ fn platform_vector(architecture: &str, variant: &str) -> Vec<(String, String)> {
                     vector.push(with("arm64", name));
                 }
             }
-            let arm = if variant.starts_with("v8") || variant.starts_with("v9") {
-                "v8"
-            } else {
-                variant
-            };
-            vector.extend(platform_vector("arm", arm));
+            vector.extend(platform_vector("arm", "v8"));
         }
         _ => {}
     }
@@ -213,6 +189,16 @@ impl Matcher {
             os: node.os,
             platforms,
         })
+    }
+
+    /// The matcher of the node this agent runs on.
+    ///
+    /// # Panics
+    ///
+    /// On Windows, which no agent runs on (D13).
+    #[must_use]
+    pub fn current() -> Self {
+        Self::only(&Host::current()).expect("the agent's node is no Windows node")
     }
 
     /// `Match`: whether the node runs `candidate`.

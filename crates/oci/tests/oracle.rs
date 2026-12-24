@@ -364,7 +364,8 @@ const DOCKER_MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+j
 /// The config digest of the image manifest [`Index::platform_manifest`] picks, as `images.Manifest` answers it.
 fn our_pick(case: &PickCase) -> Option<String> {
     let index = Index::parse(case.index.content.as_bytes()).ok()?;
-    let picked = index.platform_manifest(&case.platform.host())?.to_string();
+    let matcher = Matcher::only(&case.platform.host())?;
+    let picked = index.platform_manifest(&matcher)?.to_string();
     let blob = case.blobs.iter().find(|blob| blob.digest() == picked)?;
     match manifest::children(blob.content.as_bytes()).ok()? {
         Children::Image { config, .. } => Some(config.to_string()),

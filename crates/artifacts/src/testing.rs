@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::Value;
 use speculaire_oci::index::Index;
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::{Host, Matcher};
 use speculaire_oci::reference::Digest;
 use speculaire_oci::referrers::{self, Referrer};
 use tempfile::TempDir;
@@ -150,14 +150,19 @@ pub fn tuf_expiry() -> String {
         .to_owned()
 }
 
-/// The platform the fixtures were built for: discovery picks its manifest from an image index.
+/// The matcher of a Linux node of `arch`.
+///
+/// # Panics
+///
+/// Never: only a Windows node has no matcher.
 #[must_use]
-pub fn platform() -> Host {
-    Host {
+pub fn node(arch: &str) -> Matcher {
+    let host = Host {
         os: "linux".to_owned(),
-        arch: "amd64".to_owned(),
+        arch: arch.to_owned(),
         variant: String::new(),
-    }
+    };
+    Matcher::only(&host).expect("a Linux node")
 }
 
 /// A case's OCI layout: its blobs, and its tags with the manifests they name.
@@ -253,35 +258,35 @@ impl Layout {
             .collect()
     }
 
-    /// What discovery records of the root on the fixtures' [`platform`].
+    /// What discovery records of the root on an amd64 node, which the fixtures were built for.
     ///
     /// # Panics
     ///
     /// As [`Layout::artifacts_on`].
     #[must_use]
     pub fn artifacts(&self) -> Vec<Artifact> {
-        self.artifacts_on(&platform())
+        self.artifacts_on(&node("amd64"))
     }
 
-    /// Whether a node on `host` can pull the root: an image, or an image index holding a manifest for `host`.
+    /// Whether the node of `matcher` can pull the root: an image, or an image index holding a manifest for it.
     #[must_use]
-    pub fn runs_on(&self, host: &Host) -> bool {
+    pub fn runs_on(&self, matcher: &Matcher) -> bool {
         self.index()
-            .is_none_or(|index| index.platform_manifest(host).is_some())
+            .is_none_or(|index| index.platform_manifest(matcher).is_some())
     }
 
-    /// What discovery records of the root on `host`, in its order: the attestation manifests of an image index's
-    /// platform manifest, then for each target its Sigstore bundle referrers and its `.sig` (D121).
+    /// What discovery records of the root on the node of `matcher`, in its order: the attestation manifests of an image
+    /// index's platform manifest, then for each target its Sigstore bundle referrers and its `.sig` (D121).
     ///
     /// # Panics
     ///
     /// When a manifest the layout tags cannot be parsed.
     #[must_use]
-    pub fn artifacts_on(&self, host: &Host) -> Vec<Artifact> {
+    pub fn artifacts_on(&self, matcher: &Matcher) -> Vec<Artifact> {
         let mut targets = vec![self.root.clone()];
         let mut artifacts = Vec::new();
         if let Some(index) = self.index()
-            && let Some(platform) = index.platform_manifest(host)
+            && let Some(platform) = index.platform_manifest(matcher)
         {
             targets.push(platform.clone());
             for attestation in index.attestations(platform) {
@@ -373,13 +378,13 @@ impl Fixture {
         Self::capped(case, u64::MAX).await
     }
 
-    /// As [`Fixture::load`], as discovery records it on `host`.
+    /// As [`Fixture::load`], as discovery records it on the node of `matcher`.
     ///
     /// # Panics
     ///
     /// As [`Fixture::load`].
-    pub async fn on(case: &str, host: &Host) -> Self {
-        Self::kept(case, host, u64::MAX).await
+    pub async fn on(case: &str, matcher: &Matcher) -> Self {
+        Self::kept(case, matcher, u64::MAX).await
     }
 
     /// As [`Fixture::load`], with `sbom.max_size` at `max_size`: as discovery does, a blob larger stays named by its
@@ -389,11 +394,12 @@ impl Fixture {
     ///
     /// As [`Fixture::load`].
     pub async fn capped(case: &str, max_size: u64) -> Self {
-        Self::kept(case, &platform(), max_size).await
+        Self::kept(case, &node("amd64"), max_size).await
     }
 
-    /// The artifacts of `case` that discovery records on `host`, kept with each blob up to `max_size` bytes.
-    async fn kept(case: &str, host: &Host, max_size: u64) -> Self {
+    /// The artifacts of `case` that discovery records on the node of `matcher`, kept with each blob up to `max_size`
+    /// bytes.
+    async fn kept(case: &str, matcher: &Matcher, max_size: u64) -> Self {
         let layout = Layout::open(case);
         let dir = tempfile::tempdir().expect("a temporary directory");
         let store = Store::open(dir.path().join("store")).expect("a new store opens");
@@ -406,7 +412,7 @@ impl Fixture {
         if layout.index().is_some() {
             fixture.keep(&layout.root, &layout.blob(&layout.root)).await;
         }
-        for artifact in layout.artifacts_on(host) {
+        for artifact in layout.artifacts_on(matcher) {
             fixture.add(&layout, artifact, max_size).await;
         }
         fixture.record().await;

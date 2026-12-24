@@ -25,7 +25,7 @@ use speculaire_mirror::fetch::Fetcher;
 use speculaire_mirror::request::Kind as Wanted;
 use speculaire_oci::index::Index;
 use speculaire_oci::manifest::{self, Children};
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::Matcher;
 use speculaire_oci::reference::Digest;
 use speculaire_oci::referrers::{self, Descriptor, Referrer, SIMPLE_SIGNING};
 use speculaire_registry::{Client, Request, Response, link};
@@ -117,7 +117,7 @@ pub struct Discovery {
     client: Client,
     registries: Arc<dyn Registries>,
     mirror: String,
-    platform: Host,
+    matcher: Matcher,
     limits: Limits,
     pauses: Pauses,
     unanswered: Unanswered,
@@ -166,7 +166,7 @@ impl Discovery {
         peers: Fetcher,
         registries: Arc<dyn Registries>,
         mirror: String,
-        platform: Host,
+        matcher: Matcher,
         limits: Limits,
     ) -> Self {
         Self {
@@ -176,7 +176,7 @@ impl Discovery {
             client: Client::new(),
             registries,
             mirror,
-            platform,
+            matcher,
             limits,
             pauses: Pauses::default(),
             unanswered: Unanswered::default(),
@@ -203,7 +203,7 @@ impl Discovery {
         let mut bytes = self.manifest_here(root).await?;
         if let Ok(index) = Index::parse(&bytes) {
             bytes = self
-                .manifest_here(index.platform_manifest(&self.platform)?)
+                .manifest_here(index.platform_manifest(&self.matcher)?)
                 .await?;
         }
         match manifest::children(&bytes) {
@@ -332,7 +332,7 @@ impl Discovery {
     /// The manifest of the node's platform that `index` names, and that manifest's attestation manifests (D49).
     fn platform(&self, index: Option<&[u8]>) -> Option<(Digest, Vec<Digest>)> {
         let index = Index::parse(index?).ok()?;
-        let platform = index.platform_manifest(&self.platform)?;
+        let platform = index.platform_manifest(&self.matcher)?;
         let attestations = index.attestations(platform).cloned().collect();
         Some((platform.clone(), attestations))
     }

@@ -18,7 +18,7 @@ use speculaire_mirror::peer::Uploads;
 use speculaire_mirror::relay::Relay;
 use speculaire_mirror::tls::Tls;
 use speculaire_mirror::{Local, Serving};
-use speculaire_oci::platform::Host;
+use speculaire_oci::platform::Matcher;
 use speculaire_oci::reference::Digest;
 use speculaire_pki::node::Credentials;
 use speculaire_reflect::client::{self, Client, Holdings, LookupError, Lookups, Source};
@@ -795,7 +795,7 @@ pub(crate) fn discovery(
         fetcher,
         registries,
         config.mirror.address.get().get().to_string(),
-        Host::current(),
+        Matcher::current(),
         Limits::new(max_size),
     );
     (discovery, Signatures::new(max_size))
