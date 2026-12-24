@@ -637,8 +637,9 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - A tag whose registry sends no `Docker-Content-Digest`, or a top-level form other than the runtime's, is never served from peers; its layers still are.
   - Within D298's 5 minutes, or while upstream is down, a tag moved upstream resolves to the old digest's image when peers hold it, and to upstream for peers that hold the new one.
   - With `mirror.check_access = false`, or for a request without `ns` (D298's Scope), peers still choose what a tag names, and on CRI-O a peer's manifest can name sizes that deny honest peers (`docs/security.md`).
+  - On CRI-O, a peer that holds two images of one config may answer a tag with the other image's digest although it holds upstream's too: CRI-O keeps them as one and lists each repository with each digest (D65, `crates/runtime/src/images.rs` `Image::repo_digests`), and `Peer::tag` (`crates/mirror/src/peer.rs`) serves the first index among them. The mirror counts `other_digest` and the tag resolves upstream, so its pull fails while upstream does not answer (e2e nightly runs 51290459894, 51549709473). The mirror does not ask the peers for the digest the `HEAD` named instead (the user, 2026-12-24): the case needs two images of one config on a peer, and costs only the tag's manifest from upstream while it answers.
 - **Measured:** not benchmarked: the honest path reads one header of the `HEAD` D310 already sends and compares two digests.
-- **Revisit when:** a registry in use sends no `Docker-Content-Digest`, or the `HEAD`'s form differs from the runtime's.
+- **Revisit when:** a registry in use sends no `Docker-Content-Digest`, or the `HEAD`'s form differs from the runtime's; or CRI-O nodes holding images of a shared config fail pulls by tag during upstream outages.
 
 ## D337: The blob cache syncs a blob's data before its rename, off CRI-O's path, and not the directory after it (amends D67)
 
