@@ -334,7 +334,10 @@ impl Decider {
         };
         // NRI always sends the pod; a missing one is on the default runtime handler, as an empty one.
         let pod = request.pod.unwrap_or_default();
-        let until = (Instant::now() + settings.wait).min(deadline);
+        // A `gate.wait` past the clock's range (D138) leaves the deadline alone.
+        let until = Instant::now()
+            .checked_add(settings.wait)
+            .map_or(deadline, |until| until.min(deadline));
         let mut identified = None;
         let mut asked = false;
         loop {

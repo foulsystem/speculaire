@@ -691,6 +691,12 @@ async fn a_verdict_missing_at_gate_wait_or_at_the_deadline_is_pending() {
         started.elapsed()
     );
     assert_eq!(decision, Decision::Verdict(Lookup::PENDING));
+
+    // The longest `gate.wait` the config takes (D138) is past the clock's range: the deadline alone bounds it.
+    let longest = settings("mode = \"enforce\"\nwait = 9223372036854775807\n");
+    let soon = Instant::now() + Duration::from_millis(20);
+    let decision = decider.decide(&(&request).into(), &longest, soon).await;
+    assert_eq!(decision, Decision::Verdict(Lookup::PENDING));
 }
 
 #[tokio::test]
