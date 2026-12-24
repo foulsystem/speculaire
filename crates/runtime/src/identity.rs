@@ -20,6 +20,7 @@ use arc_swap::ArcSwap;
 use speculaire_nri::create::{Container, Pod};
 use speculaire_oci::reference::{Digest, Repository};
 use speculaire_oci::tagged::Tagged;
+use tokio::sync::Notify;
 
 use self::annotation::Annotation;
 use crate::images::{Image, List, RepoDigest, image_id};
@@ -248,6 +249,8 @@ pub enum NodeIdentity {
         nri: Nri,
         /// Whether the last `Configure` chose it.
         annotated: AtomicBool,
+        /// Told when a `Configure` chooses it: [`NodeIdentity::follow`] waits for the first.
+        chosen: Notify,
     },
     /// CRI-O's.
     ImageId(ImageId),
@@ -261,6 +264,7 @@ impl NodeIdentity {
             annotation: Box::new(annotation),
             nri: Nri::default(),
             annotated: AtomicBool::new(false),
+            chosen: Notify::new(),
         }
     }
 
@@ -277,6 +281,7 @@ impl NodeIdentity {
         if let Self::Containerd {
             annotation,
             annotated,
+            chosen,
             ..
         } = self
         {
@@ -284,6 +289,7 @@ impl NodeIdentity {
                 Release::parse(runtime_version).is_none_or(|version| version < IMAGE_FIELD);
             if annotate {
                 annotation.configure();
+                chosen.notify_one();
             }
             annotated.store(annotate, Ordering::Relaxed);
         }
@@ -358,10 +364,14 @@ impl NodeIdentity {
         }
     }
 
-    /// Follows what the path reads besides the image list, until the agent stops: containerd's image store, so that it
-    /// is current when a `Configure` chooses `annotation`. Never returns.
+    /// Follows what `annotation` reads besides the image list, containerd's image store and snapshots, from the first
+    /// `Configure` that chooses it until the agent stops: `nri` reads neither (D368). Never returns.
     pub async fn follow(&self) {
-        if let Self::Containerd { annotation, .. } = self {
+        if let Self::Containerd {
+            annotation, chosen, ..
+        } = self
+        {
+            chosen.notified().await;
             annotation.follow().await;
         }
         pending::<()>().await;

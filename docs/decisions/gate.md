@@ -261,7 +261,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Revisit when:** CRI-O fills `Container.image`, or containerd names the platform manifest in `Container.image.digest`.
 
 
-## D170: On containerd below NRI v0.12.2, the gate resolves the image name annotation in its image store and rejects a container whose snapshot is not on that image's layers (amends D15, D167, D169; amended by D171, D189, D242, D355)
+## D170: On containerd below NRI v0.12.2, the gate resolves the image name annotation in its image store and rejects a container whose snapshot is not on that image's layers (amends D15, D167, D169; amended by D171, D189, D242, D355, D368)
 
 - **Decision:**
   - **Choice:** on containerd, each `Configure` picks the path by NRI version, announced or inferred (D166): `nri` from v0.12.2, `annotation` below and when the version does not parse. CRI-O stays `image_id`. `NodeIdentity::configure(&NriVersion)` gives the path; the gate sets its `speculaire_identity_path` series to 1 and the one it replaces to 0. On `annotation` it logs a warning naming the identity gap at each registration. `Node::identity()` builds the `NodeIdentity`, which keeps the image store (D167) from the gate's start on containerd, whatever the path.
@@ -554,3 +554,10 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Because:** since D242 the runtime's own version picks the identity path, so the label was the inference's only reader. On the supported runtimes the inference gave nothing or a wrong version: containerd 2.3 and later announce theirs, CRI-O 1.35 and 1.36 name themselves without the `v` the inference needs, and NRI's table stops at containerd 2.2.1.
 - **Cost:** a containerd built without its module versions is labelled `(devel)` or `0.0.0-unknown`, as it announces itself.
 - **Revisit when:** a choice of the agent depends on the NRI version of a runtime that announces none.
+
+## D368: The agent follows containerd's image store and snapshots from the first `Configure` that picks `annotation` (amends D170)
+
+- **Decision:** `NodeIdentity::follow` waits for the first `Configure` that picks `annotation`, then follows the image store (D167) and the snapshot events (D189) until the agent stops, whatever path a later `Configure` picks (the user, 2026-12-24). It replaces D170's "from the gate's start on containerd, whatever the path".
+- **Because:** only `annotation` reads them. On containerd 2.4, the main target (D15), the agent held two event subscriptions, listed the image store every 60 s and copied its map at each image event for nothing.
+- **Cost:** on containerd 2.3 the copy is empty at the first `Configure`: a container created before the first `List` ends costs one `Get` (D355) and one `Stat`.
+- **Revisit when:** containerd 2.3 reaches end of life, with D170.
