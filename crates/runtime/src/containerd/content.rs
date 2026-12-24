@@ -72,7 +72,13 @@ impl Containerd {
         let message = |action: WriteAction, offset: i64, data: Vec<u8>| WriteContentRequest {
             action: action.into(),
             r#ref: r#ref.clone(),
-            expected: digest.to_string(),
+            // containerd looks the blob up at each message that names it (v2.4.2
+            // `plugins/services/content/contentserver/contentserver.go:347-363`): the first finds one it holds.
+            expected: if offset == 0 || action == WriteAction::Commit {
+                digest.to_string()
+            } else {
+                String::new()
+            },
             offset,
             data,
             ..WriteContentRequest::default()
@@ -81,12 +87,11 @@ impl Containerd {
         // does.
         let feed = async move {
             let mut offset = 0_i64;
-            let mut data = Vec::new();
-            while let Some(chunk) = chunks.next().await.transpose()? {
-                data.extend_from_slice(&chunk);
-                while data.len() >= WRITE {
-                    let rest = data.split_off(WRITE);
-                    let sent = std::mem::replace(&mut data, rest);
+            let mut data = Vec::with_capacity(WRITE);
+            while let Some(mut chunk) = chunks.next().await.transpose()? {
+                while data.len() + chunk.len() >= WRITE {
+                    data.extend_from_slice(&chunk.split_to(WRITE - data.len()));
+                    let sent = std::mem::replace(&mut data, Vec::with_capacity(WRITE));
                     if requests
                         .send(message(WriteAction::Write, offset, sent))
                         .await
@@ -96,12 +101,13 @@ impl Containerd {
                     }
                     offset = offset.saturating_add(WRITE_I64);
                 }
+                data.extend_from_slice(&chunk);
             }
             // An error means containerd ended the write, which `answers` tells.
             let _ = requests
                 .send(message(WriteAction::Commit, offset, data))
                 .await;
-            Ok(())
+            Ok::<_, Error>(())
         };
         let answers = async {
             let mut answers = ContentClient::new(channel.clone())
@@ -111,19 +117,25 @@ impl Containerd {
             while answers.message().await?.is_some() {}
             Ok::<_, Status>(())
         };
-        match tokio::join!(answers, feed) {
-            (_, Err(err)) => {
-                // containerd keeps an uncommitted write for a day (v2.4.2 `core/metadata/content.go:458`), and does
-                // not abort it when the stream ends (`plugins/services/content/contentserver/contentserver.go:437`).
-                // An abort that fails leaves it to that expiry.
-                let mut abort = Request::new(AbortRequest { r#ref });
-                with_namespace(&mut abort);
-                let _ = ContentClient::new(channel).abort(abort).await;
-                Err(err)
-            }
-            (Err(status), Ok(())) if status.code() == Code::AlreadyExists => Ok(()),
-            (Err(status), Ok(())) => Err(Error::Grpc(status)),
-            (Ok(()), Ok(())) => Ok(()),
+        let (outcome, chunks_read) = tokio::join!(answers, feed);
+        let left = match &outcome {
+            Ok(()) => chunks_read.is_err(),
+            // containerd aborts the write of a blob it holds. Unavailable may mean that another writer holds the
+            // reference: the write is that writer's.
+            Err(status) => !matches!(status.code(), Code::AlreadyExists | Code::Unavailable),
+        };
+        if left {
+            // containerd keeps an uncommitted write for a day (v2.4.2 `core/metadata/content.go:458`), and aborts it
+            // neither when the stream ends (`plugins/services/content/contentserver/contentserver.go:437`) nor when the
+            // commit fails (`plugins/content/local/writer.go:134-136`). An abort that fails leaves it to that expiry.
+            let mut abort = Request::new(AbortRequest { r#ref });
+            with_namespace(&mut abort);
+            let _ = ContentClient::new(channel).abort(abort).await;
+        }
+        chunks_read?;
+        match outcome {
+            Err(status) if status.code() != Code::AlreadyExists => Err(Error::Grpc(status)),
+            _ => Ok(()),
         }
     }
 }

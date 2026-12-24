@@ -529,10 +529,11 @@ async fn a_blob_is_written_in_messages_of_a_mebibyte_and_committed_under_its_dig
     let content = containerd(dir.path(), &socket);
     let bytes = pattern(2_500_000);
     let digest = digest_of(&bytes);
-    let chunks = Blob::from_bytes(bytes.clone())
-        .stream(0, 2_500_000)
-        .await
-        .unwrap();
+    // The second chunk fills the message that the first began, then the next one.
+    let chunks: Chunks = Box::pin(futures_util::stream::iter([
+        Ok(bytes.slice(..700_000)),
+        Ok(bytes.slice(700_000..)),
+    ]));
     content.write(&digest, chunks).await.unwrap();
     let written = service.written.lock().unwrap().pop().unwrap();
     assert_eq!(
@@ -545,8 +546,14 @@ async fn a_blob_is_written_in_messages_of_a_mebibyte_and_committed_under_its_dig
     );
     for message in &written {
         assert_eq!(message.r#ref, format!("speculaire-{digest}"));
-        assert_eq!(message.expected, digest.to_string());
     }
+    // containerd looks the blob up at each message that names it.
+    let expected: Vec<&str> = written
+        .iter()
+        .map(|message| message.expected.as_str())
+        .collect();
+    let digest = digest.to_string();
+    assert_eq!(expected, [digest.as_str(), "", digest.as_str()]);
     let data: Vec<u8> = written
         .into_iter()
         .flat_map(|message| message.data)
@@ -555,7 +562,7 @@ async fn a_blob_is_written_in_messages_of_a_mebibyte_and_committed_under_its_dig
 }
 
 #[tokio::test]
-async fn a_blob_containerd_holds_is_left_and_a_failed_read_commits_nothing_and_is_aborted() {
+async fn a_blob_containerd_holds_is_left_and_a_failed_read_or_a_refused_write_is_aborted() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("containerd.sock");
     let held = pattern(10);
@@ -599,6 +606,16 @@ async fn a_blob_containerd_holds_is_left_and_a_failed_read_commits_nothing_and_i
         matches!(&err, Error::Grpc(status) if status.code() == Code::ResourceExhausted),
         "{err}"
     );
+    let aborted = format!("speculaire-{other}");
+    assert_eq!(*service.aborted.lock().unwrap(), [aborted.clone(), aborted]);
+
+    // Another writer holds the reference: its write stays.
+    service
+        .fail
+        .store(i32::from(Code::Unavailable), Ordering::SeqCst);
+    let chunks = Blob::from_bytes(pattern(5)).stream(0, 5).await.unwrap();
+    content.write(&other, chunks).await.unwrap_err();
+    assert_eq!(service.aborted.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
