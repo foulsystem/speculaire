@@ -27,10 +27,11 @@ pub const SYNCHRONIZE_WAIT: Duration = Duration::from_secs(5);
 /// How often the gate reads again an identity [`is_early`], within [`SYNCHRONIZE_WAIT`].
 const REREAD: Duration = Duration::from_millis(100);
 
-/// A container `Synchronize` listed, and its pod.
+/// A container `Synchronize` listed, and its pod, shared with the pod's others. Kept as long as the NRI connection,
+/// both go without their labels, which nothing reads.
 #[derive(Debug)]
 pub struct Running {
-    pod: PodSandbox,
+    pod: Arc<PodSandbox>,
     container: Container,
 }
 
@@ -39,8 +40,13 @@ impl Running {
     /// runtime handler, as an empty one.
     #[must_use]
     pub fn listed(pods: Vec<PodSandbox>, containers: Vec<Container>) -> Vec<Self> {
-        let pods: HashMap<String, PodSandbox> =
-            pods.into_iter().map(|pod| (pod.id.clone(), pod)).collect();
+        let pods: HashMap<String, Arc<PodSandbox>> = pods
+            .into_iter()
+            .map(|pod| {
+                let labels = HashMap::new();
+                (pod.id.clone(), Arc::new(PodSandbox { labels, ..pod }))
+            })
+            .collect();
         containers
             .into_iter()
             .map(|container| Self {
@@ -48,7 +54,10 @@ impl Running {
                     .get(&container.pod_sandbox_id)
                     .cloned()
                     .unwrap_or_default(),
-                container,
+                container: Container {
+                    labels: HashMap::new(),
+                    ..container
+                },
             })
             .collect()
     }
@@ -102,7 +111,7 @@ impl Decider {
                 if seen.identified.as_ref().is_none_or(is_early) {
                     let identified = self
                         .identity
-                        .identify(&(&running.pod).into(), &(&running.container).into())
+                        .identify(&(&*running.pod).into(), &(&running.container).into())
                         .await;
                     if identified.identity().is_some() {
                         self.verifier.ask(&identified, Asking::Synchronize);
@@ -170,4 +179,34 @@ fn is_early(identified: &Identified<'_>) -> bool {
         identified,
         Identified::Unlisted | Identified::Unknown(NOT_STORED)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_containers_of_a_pod_share_it_and_neither_keeps_its_labels() {
+        let labels = HashMap::from([("app".to_owned(), "web".to_owned())]);
+        let pod = PodSandbox {
+            id: "p".to_owned(),
+            name: "web-0".to_owned(),
+            labels: labels.clone(),
+            ..PodSandbox::default()
+        };
+        let container = Container {
+            pod_sandbox_id: "p".to_owned(),
+            name: "app".to_owned(),
+            labels,
+            ..Container::default()
+        };
+        let running = Running::listed(vec![pod], vec![container.clone(), container]);
+        let [first, second] = running.as_slice() else {
+            panic!("two containers were listed: {running:?}");
+        };
+        assert!(Arc::ptr_eq(&first.pod, &second.pod));
+        assert_eq!(first.pod.name, "web-0");
+        assert_eq!(first.container.name, "app");
+        assert!(first.pod.labels.is_empty() && first.container.labels.is_empty());
+    }
 }
