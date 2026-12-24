@@ -194,16 +194,14 @@ fn refreshed(held: &mut Held, fetched: Held) -> bool {
     }
 }
 
-/// Logs the trust root and sets its expiry metric: `0` when there is none.
+/// Logs the trust root and sets its expiry metric: `0` when there is none, `+Inf` when its keys have no end.
 fn report(held: &Held, source: &str) {
     match held {
         Ok(root) => {
             let expiry = root.expiry();
             info!(source, hash = %root.hash(), expiry = ?expiry, "trust root read");
-            if let Some(expiry) = expiry {
-                metrics::gauge!(telemetry::TRUST_ROOT_EXPIRY)
-                    .set(expiry.as_duration().as_secs_f64());
-            }
+            metrics::gauge!(telemetry::TRUST_ROOT_EXPIRY)
+                .set(expiry.map_or(f64::INFINITY, |expiry| expiry.as_duration().as_secs_f64()));
         }
         Err(reason) => {
             warn!(source, %reason, "no trust root");
@@ -323,6 +321,29 @@ mod tests {
         assert!(!refreshed(&mut held, Ok(root())), "the same hash");
         assert!(!refreshed(&mut held, Err(Absent::new("unreachable"))));
         assert!(held.is_ok(), "the root held stays");
+    }
+
+    /// D143: a root whose keys have no end replaces the date of the root before it.
+    #[test]
+    fn a_root_without_an_end_expires_at_infinity() {
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let handle = recorder.handle();
+        let ends = TrustRoot::load(&Path::new(FIXTURES).join("trusted_root.json"))
+            .expect("the recorded root");
+        let endless = TrustRoot::parse(
+            br#"{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1"}"#,
+        )
+        .expect("a root without keys");
+        assert!(ends.expiry().is_some() && endless.expiry().is_none());
+        metrics::with_local_recorder(&recorder, || {
+            report(&Ok(Arc::new(ends)), "pinned");
+            report(&Ok(Arc::new(endless)), "pinned");
+        });
+        let rendered = handle.render();
+        assert!(
+            rendered.contains("speculaire_trust_root_expiry_timestamp_seconds inf"),
+            "{rendered}"
+        );
     }
 
     #[test]
