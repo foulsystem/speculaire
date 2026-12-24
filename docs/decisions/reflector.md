@@ -304,7 +304,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 
 - **Decision:**
   - **Fetch:** once a prewarm pull goes through (D188), the agent fetches, peers first (D102), each layer of the pulled platform manifest it does not hold as a blob, before its next prewarm pull. It then announces every layer, so its round ends without waiting for `prewarm.seed_timeout` (D185).
-    - **containerd:** from peers through the mirror's fetcher, else from the sources of the registry config with the node's own mirror left out, as the reflector resolves (D185): the mirror has no upstream (D85). The agent writes the blob through containerd's content service, which checks its digest; the manifest's `gc.ref` labels, set by the pull, keep it.
+    - **containerd:** from peers through the mirror's fetcher, else, when no peer holds the layer or peers break off midway, from the sources of the registry config with the node's own mirror left out, as the reflector resolves (D185): the mirror has no upstream (D85). The agent writes the blob through containerd's content service, which checks its digest; the manifest's `gc.ref` labels, set by the pull, keep it.
     - **CRI-O:** a blob `GET` to the relay, which asks peers before upstream and keeps the blob in the *blob cache* (D67).
     - The pulled manifest is the reference's digest, else the repository digest the runtime lists for the tag.
   - **Metric:** `speculaire_prewarm_refetched_total` counts the layers fetched so (D34).

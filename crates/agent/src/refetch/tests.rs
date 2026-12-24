@@ -1,12 +1,25 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
 
 use axum::body::Bytes;
+use metrics_exporter_prometheus::PrometheusBuilder;
+use speculaire_fake_runtime::{Answers, Fake};
+use speculaire_mirror::fetch::{Holder, Lookup, Settings};
 use speculaire_oci::tagged::Tagged;
+use speculaire_pki::node::Credentials;
+use speculaire_pki::testing::Cluster;
 use speculaire_runtime::content::Blob;
 use speculaire_runtime::images::RepoDigest;
+use speculaire_runtime::paths::Paths;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+use tokio_rustls::TlsAcceptor;
 
 use super::*;
+use crate::prewarm::tests::{Fixed, Registry};
 
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const INDEX: &str = "application/vnd.oci.image.index.v1+json";
@@ -199,13 +212,72 @@ async fn each_layer_is_fetched_and_only_those_fetched_count() {
 /// which no peer holds, is fetched from upstream, written to the content store, and counted.
 #[tokio::test]
 async fn on_containerd_a_layer_held_without_a_blob_is_fetched_upstream_into_the_content_store() {
-    use metrics_exporter_prometheus::PrometheusBuilder;
-    use speculaire_fake_runtime::{Answers, Fake};
-    use speculaire_mirror::fetch::Settings;
-    use speculaire_runtime::paths::Paths;
+    assert_fetched_upstream(fetcher()).await;
+}
 
-    use crate::prewarm::tests::{Fixed, Registry};
+/// D195: a layer whose only peer breaks off is fetched from upstream.
+#[tokio::test]
+async fn on_containerd_a_layer_its_peer_breaks_off_is_fetched_upstream() {
+    let dir = tempfile::tempdir().unwrap();
+    let cluster = Cluster::new("kubernetes");
+    let credentials = |node: &str| {
+        let (certificate, ca) = (dir.path().join(node), dir.path().join("ca.crt"));
+        std::fs::write(&certificate, cluster.kubelet(node)).unwrap();
+        std::fs::write(&ca, cluster.ca()).unwrap();
+        let credentials = Arc::new(Credentials::default());
+        credentials.load_identity(&certificate).unwrap();
+        credentials.load_authority(&ca).unwrap();
+        credentials
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let holder = Holder {
+        node: "peer".to_owned(),
+        address: listener.local_addr().unwrap(),
+        zone: None,
+    };
+    let acceptor = TlsAcceptor::from(Arc::new(credentials("peer").server()));
+    let peer = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut stream = acceptor.accept(stream).await.unwrap();
+        let _ = stream.read(&mut [0; 4096]).await.unwrap();
+        let half = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nthe ";
+        stream.write_all(half).await.unwrap();
+        stream.shutdown().await.unwrap();
+    });
+    let fetcher = fetcher();
+    fetcher.link(
+        Arc::new(Holders(vec![holder])),
+        credentials("node"),
+        watch::channel(None).1,
+    );
+    assert_fetched_upstream(fetcher).await;
+    peer.await.expect("the peer was asked");
+}
 
+/// The same holders for every digest.
+struct Holders(Vec<Holder>);
+
+impl Lookup for Holders {
+    fn holders<'a>(
+        &'a self,
+        _: &'a Digest,
+    ) -> Pin<Box<dyn Future<Output = Vec<Holder>> + Send + 'a>> {
+        Box::pin(std::future::ready(self.0.clone()))
+    }
+}
+
+/// A fetcher that asks no peer until linked.
+fn fetcher() -> Fetcher {
+    Fetcher::new(Settings {
+        stall_timeout: Duration::from_secs(1),
+        deny_ttl: Duration::from_secs(1),
+        resolve_tags: false,
+    })
+}
+
+/// Asserts that the one layer a containerd node holds no blob of, which `fetcher` does not bring whole, is fetched
+/// from upstream, written once, and counted.
+async fn assert_fetched_upstream(fetcher: Fetcher) {
     let node = tempfile::tempdir().unwrap();
     let socket = node.path().join("containerd.sock");
     let manifest = image(&[1, 2]);
@@ -230,11 +302,6 @@ async fn on_containerd_a_layer_held_without_a_blob_is_fetched_upstream_into_the_
     std::fs::write(blobs.join(digest(1).encoded()), b"held").unwrap();
     let registry = Registry::default();
     registry.blob(&digest(2), "the layer");
-    let fetcher = Fetcher::new(Settings {
-        stall_timeout: std::time::Duration::from_secs(1),
-        deny_ttl: std::time::Duration::from_secs(1),
-        resolve_tags: false,
-    });
     let refetch = Refetch::store(
         Containerd::new(Paths::under(node.path()), &socket, None),
         fetcher,

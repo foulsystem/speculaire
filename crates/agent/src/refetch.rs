@@ -160,7 +160,12 @@ impl Refetch {
                 // containerd commits the blob only once its digest matches; a peer's wrong bytes fail the write (D244).
                 if let Some(download) = store.fetcher.download(Kind::Blob, layer, None).await {
                     let chunks = Box::pin(download.checked::<content::Error>());
-                    return Ok(store.containerd.write(layer, chunks).await?);
+                    match store.containerd.write(layer, chunks).await {
+                        Err(content::Error::Io(err)) => {
+                            debug!(%layer, error = %err, "peers did not bring a layer whole: asking upstream");
+                        }
+                        written => return Ok(written?),
+                    }
                 }
                 let response = store.upstream.blob(name, layer).await?;
                 let body = response.ok_or(Unfetched::Nowhere)?.body;
