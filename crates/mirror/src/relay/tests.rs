@@ -1506,15 +1506,15 @@ fn the_known_digests_are_forgotten_at_once_when_a_new_one_would_pass_the_cap() {
     let known = Known::new();
     let digest = |i: usize| Digest::parse(&format!("sha256:{i:064x}")).unwrap();
     for i in 0..KNOWN_LIMIT {
-        known.insert(&digest(i), None, "app/web");
+        known.learn("app/web", &digest(i), &[]);
     }
     let len = || known.names.lock().unwrap().len();
     assert_eq!(len(), KNOWN_LIMIT);
     // A digest known already, under another name, takes no room.
-    known.insert(&digest(0), Some(7), "app/db");
+    known.learn("app/db", &digest(0), &[]);
     assert_eq!(len(), KNOWN_LIMIT);
     assert!(known.has(&digest(0), "app/db"));
-    known.insert(&digest(KNOWN_LIMIT), None, "app/web");
+    known.learn("app/web", &digest(KNOWN_LIMIT), &[]);
     assert_eq!(len(), 1);
     assert!(!known.has(&digest(0), "app/web"));
     assert!(known.has(&digest(KNOWN_LIMIT), "app/web"));
