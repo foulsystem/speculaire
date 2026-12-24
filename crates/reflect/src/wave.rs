@@ -135,7 +135,15 @@ impl Waves {
             )
             .collect();
         for gone in old {
-            self.streams.withdraw(gone.image.reference());
+            let image = gone.image.reference();
+            // Another spelling of it may stay.
+            if self
+                .entries
+                .iter()
+                .all(|entry| entry.image.reference() != image)
+            {
+                self.streams.withdraw(image);
+            }
         }
         if plan.images != self.plan.images {
             self.streams
@@ -157,12 +165,17 @@ impl Waves {
                 asks.push((entry.image.clone(), entry.resolution.clone()));
             }
         }
-        // The streams are read only while a wave runs.
-        if !self
-            .entries
-            .iter()
-            .any(|entry| matches!(entry.wave, Wave::Started { .. }))
-        {
+        // The streams are read only while the wave of a resolved image runs.
+        if !self.entries.iter().any(|entry| {
+            matches!(
+                entry,
+                Entry {
+                    resolution: Some(_),
+                    wave: Wave::Started { .. },
+                    ..
+                }
+            )
+        }) {
             return asks;
         }
         let zones = self.streams.zones();
@@ -889,6 +902,25 @@ mod tests {
         let late = member.agents["late"].outbox.take();
         let images: Vec<String> = late.images.iter().map(ToString::to_string).collect();
         assert_eq!(images, ["registry.example/db:1"]);
+    }
+
+    #[test]
+    fn an_entry_removed_leaves_the_image_to_another_spelling_of_it() {
+        let mut member = Member::new(nodes(1));
+        let start = Instant::now();
+        let app = resolution(1, &[2]);
+        let both = plan(&["busybox", "docker.io/library/busybox:latest"], 1);
+        let mut waves = member.waves(both, start);
+        let now = start + SETTLE;
+        step(&mut waves, now, &app);
+        // The one agent announces it: each wave is done.
+        member.announce("node-0", layers(&app));
+        waves.step(now + TICK);
+        waves.set(plan(&["busybox"], 1), now);
+        member.connect("late");
+        let late = member.agents["late"].outbox.take();
+        let images: Vec<String> = late.images.iter().map(ToString::to_string).collect();
+        assert_eq!(images, ["docker.io/library/busybox:latest"]);
     }
 
     #[test]
