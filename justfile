@@ -37,7 +37,7 @@ kubernetes_newest := "1.37"
 # renovate: datasource=github-releases depName=kubernetes-sigs/kind
 kind_version := "0.33.0"
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
-kubectl_version := "1.38.0"
+kubectl_version := "1.37.4"
 # The helm that installs the chart in DaemonSet mode (D208) and Spegel for the bench (D106).
 # renovate: datasource=github-releases depName=helm/helm
 helm_version := "4.3.3"
