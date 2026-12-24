@@ -36,6 +36,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true
+speculaire-log-capture.workspace = true
 # The integration tests' `testing::ClosedPort`.
 speculaire-registry = { path = ".", features = ["testing"] }
 tracing-subscriber.workspace = true

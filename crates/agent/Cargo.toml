@@ -65,6 +65,7 @@ opentelemetry_sdk = { workspace = true, features = ["testing"] }
 rustls.workspace = true
 speculaire-artifacts = { workspace = true, features = ["testing"] }
 speculaire-fake-runtime.workspace = true
+speculaire-log-capture.workspace = true
 speculaire-nri = { workspace = true, features = ["testing"] }
 speculaire-oracle-harness.workspace = true
 speculaire-pki = { workspace = true, features = ["testing"] }

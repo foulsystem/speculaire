@@ -6,7 +6,6 @@
 #![expect(clippy::panic, reason = "a test file: its helpers report by panicking")]
 
 use std::future::{self, Future};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -17,6 +16,7 @@ use speculaire_agent::gate::Gate;
 use speculaire_agent::gate::decision::Verifier;
 use speculaire_agent::status::Status;
 use speculaire_agent::{config, telemetry};
+use speculaire_log_capture::Capture;
 use speculaire_mirror::listed::Listed;
 use speculaire_oci::reference::Digest;
 use speculaire_oracle_harness::Oracle;
@@ -39,34 +39,10 @@ const AGAIN: Duration = Duration::from_secs(2);
 static SERIAL: Mutex<()> = Mutex::new(());
 
 /// What the gate logs, for every test of the process.
-static LOGS: OnceLock<Logs> = OnceLock::new();
+static LOGS: OnceLock<Capture> = OnceLock::new();
 
 /// The process's recorder.
 static METRICS: OnceLock<PrometheusHandle> = OnceLock::new();
-
-#[derive(Clone, Default)]
-struct Logs(Arc<Mutex<Vec<u8>>>);
-
-impl Logs {
-    fn text(&self) -> String {
-        let bytes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        String::from_utf8_lossy(&bytes).into_owned()
-    }
-}
-
-impl Write for Logs {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 /// A runtime whose image list never comes: the gate registers without it.
 struct Unlisted;
@@ -99,7 +75,7 @@ struct Agent {
     gate: Option<Gate>,
     status: Arc<Status>,
     metrics: PrometheusHandle,
-    logs: Logs,
+    logs: Capture,
     _serial: MutexGuard<'static, ()>,
 }
 
@@ -115,11 +91,10 @@ impl Agent {
         let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
         let logs = LOGS
             .get_or_init(|| {
-                let logs = Logs::default();
-                let writer = logs.clone();
+                let logs = Capture::default();
                 tracing_subscriber::fmt()
                     .with_ansi(false)
-                    .with_writer(move || writer.clone())
+                    .with_writer(logs.clone())
                     .init();
                 logs
             })

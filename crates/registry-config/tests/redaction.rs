@@ -3,10 +3,9 @@
 //! A test binary of its own: tracing caches whether a callsite is enabled, so a test that installs a subscriber must run
 //! in a process where no other test has already hit the callsites without one.
 
-use std::io::Write;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
+use speculaire_log_capture::Capture;
 use speculaire_registry_config::containerd::config;
 use speculaire_registry_config::crio::auth;
 
@@ -33,28 +32,12 @@ fn chain(error: &dyn std::error::Error) -> String {
     text
 }
 
-/// A writer that keeps what the subscriber prints.
-#[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Capture {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("a lock").extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[test]
 fn trace_logging_a_config_prints_no_secret() {
     let capture = Capture::default();
-    let sink = capture.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
-        .with_writer(move || sink.clone())
+        .with_writer(capture.clone())
         .finish();
     let registry = tracing::subscriber::with_default(subscriber, || {
         registry_of(
@@ -69,7 +52,7 @@ Authorization = ["Bearer hunter2-header"]
 "#,
         )
     });
-    let printed = String::from_utf8(capture.0.lock().expect("a lock").clone()).expect("text");
+    let printed = capture.text();
     assert!(
         printed.contains("a.io"),
         "the registry is traced: {printed}"
