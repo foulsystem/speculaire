@@ -664,12 +664,8 @@ async fn race(
                 };
                 asked.retain(|other| other.rank != attempt.ranked.rank);
                 match (answer, size) {
-                    (Ok((body, said)), Size::Any) => {
-                        shared.answered(start.elapsed());
-                        break Some((attempt, body, said));
-                    }
+                    (Ok((body, said)), Size::Any) => break Some((attempt, body, said)),
                     (Ok((body, said)), Size::Said(size) | Size::Described(size)) if said == size => {
-                        shared.answered(start.elapsed());
                         break Some((attempt, body, said));
                     }
                     (Ok(_), Size::Said(_)) => {
@@ -697,6 +693,10 @@ async fn race(
             }
         }
     };
+    if let Some((attempt, ..)) = &won {
+        // The peer's own time: a hedge started later than the race.
+        shared.answered(attempt.started.elapsed());
+    }
     requeue(waiting, asked);
     won
 }
