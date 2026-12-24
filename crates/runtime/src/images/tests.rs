@@ -308,6 +308,55 @@ async fn an_unreachable_runtime_is_asked_again() {
     follower.abort();
 }
 
+/// Hints that fail or stop while the list can be read, as with no inotify instance left, wait longer each time and warn
+/// once.
+#[tokio::test]
+async fn hints_that_keep_failing_after_a_list_wait_longer_each_time_and_warn_once() {
+    let capture = crate::fixture::Capture::default();
+    let _guard = capture.install();
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("runtime.sock");
+    let _fake = Fake::start(&socket, Answers::crio("1.37.0")).unwrap();
+    let losses = [
+        ("image list cannot be followed", Some("no inotify instance")),
+        ("image hints stopped", None),
+    ];
+    let followers = losses.map(|(message, error)| {
+        let socket = socket.clone();
+        let (sender, updates) = mpsc::channel(16);
+        let follower = tokio::spawn(async move {
+            follow(
+                &socket,
+                &sender,
+                Duration::from_secs(3600),
+                "fake",
+                &Stopping::default(),
+                |_hint| async move {
+                    // The list is read meanwhile.
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                    error.map_or(Lost::Ended, |error| Lost::Unreachable(error.to_owned()))
+                },
+            )
+            .await;
+        });
+        (message, follower, updates)
+    });
+    // Read at 0, 1.7 and 4.4 s; the next read is at 9.1 s.
+    tokio::time::sleep(Duration::from_millis(4800)).await;
+    for (message, follower, mut updates) in followers {
+        follower.abort();
+        let mut listings = 0;
+        while updates.try_recv().is_ok() {
+            listings += 1;
+        }
+        assert!(
+            (2..=3).contains(&listings),
+            "{message}: {listings} listings"
+        );
+        assert_eq!(capture.count(tracing::Level::WARN, message), 1, "{message}");
+    }
+}
+
 /// A runtime out of reach warns once, its retries log at debug, and a loss after a list warns again.
 #[tokio::test]
 async fn an_unreachable_runtime_warns_once_until_it_is_listed_again() {

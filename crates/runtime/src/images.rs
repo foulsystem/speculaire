@@ -23,7 +23,8 @@ use crate::node::Stopping;
 /// How often the image list is read again, whatever the hints said (D121).
 pub const RELIST: Duration = Duration::from_secs(60);
 
-/// How long to wait before following again, after the runtime went away.
+/// How long to wait before following again, after the runtime went away. The wait doubles while the hints are lost soon
+/// after the list was read.
 const RETRY: Duration = Duration::from_secs(1);
 
 /// A repository digest the runtime lists for an image: the repository, and the digest it was pulled by.
@@ -192,7 +193,9 @@ pub(crate) async fn follow<W, F>(
 {
     // A runtime out of reach warns at the first loss after a list was read, and the retries log at debug.
     let mut listed = true;
+    let mut wait = RETRY;
     loop {
+        let started = tokio::time::Instant::now();
         let (hint, hints) = mpsc::channel(1);
         let lost = tokio::select! {
             () = updates.closed() => return,
@@ -202,20 +205,35 @@ pub(crate) async fn follow<W, F>(
         if stopping.is_set() {
             return;
         }
+        // The list can be read and its hints cannot be followed, as with no inotify instance left: each try costs a
+        // whole listing.
+        let hintless = listed && started.elapsed() < SETTLE * 2;
+        if !hintless {
+            wait = RETRY;
+        }
+        let first = wait == RETRY;
         match lost {
             Lost::Closed => return,
-            Lost::Unreachable(error) if listed => {
+            Lost::Unreachable(error) if listed && first => {
                 warn!(%error, "{runtime}'s image list cannot be followed: reading it again");
             }
             Lost::Unreachable(error) => {
                 debug!(%error, "{runtime}'s image list cannot be followed: reading it again");
             }
-            Lost::Ended => warn!("{runtime}'s image hints stopped: reading its image list again"),
+            Lost::Ended if first => {
+                warn!("{runtime}'s image hints stopped: reading its image list again");
+            }
+            Lost::Ended => {
+                debug!("{runtime}'s image hints stopped: reading its image list again");
+            }
         }
         listed = false;
         tokio::select! {
             () = updates.closed() => return,
-            () = tokio::time::sleep(RETRY) => {}
+            () = tokio::time::sleep(wait) => {}
+        }
+        if hintless {
+            wait = (wait * 2).min(every);
         }
     }
 }
