@@ -31,51 +31,26 @@ pub struct Statement<'a> {
     predicate: Option<&'a RawValue>,
 }
 
-/// Why a payload is no in-toto statement.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
-    /// The bundle signs a message digest, not a DSSE envelope.
-    #[error("the bundle holds no DSSE envelope")]
-    NotDsse,
-    /// The envelope's payload type is another than in-toto's.
-    #[error("the DSSE payload type is {0}, not {PAYLOAD_TYPE}")]
-    PayloadType(String),
-    /// The payload is not a statement's JSON.
-    #[error("not an in-toto statement: {0}")]
-    Json(String),
-    /// The statement's `_type` is no version read.
-    #[error("in-toto statement type {0} is not read")]
-    Kind(String),
-}
-
 impl<'a> Statement<'a> {
-    /// The statement `bundle` signs. It is the signer's claim only once the bundle verifies.
-    ///
-    /// # Errors
-    ///
-    /// When `bundle` holds no DSSE envelope of an in-toto statement, or its payload does not parse as one.
-    pub fn of(bundle: &'a Bundle) -> Result<Self, Error> {
-        let SignatureContent::DsseEnvelope(envelope) = &bundle.content else {
-            return Err(Error::NotDsse);
-        };
-        if envelope.payload_type != PAYLOAD_TYPE {
-            return Err(Error::PayloadType(envelope.payload_type.clone()));
+    /// The statement `bundle` signs, the signer's claim only once the bundle verifies; `None` when it holds no DSSE
+    /// envelope of an in-toto statement.
+    #[must_use]
+    pub fn of(bundle: &'a Bundle) -> Option<Self> {
+        match &bundle.content {
+            SignatureContent::DsseEnvelope(envelope) if envelope.payload_type == PAYLOAD_TYPE => {
+                Self::parse(envelope.payload.as_bytes())
+            }
+            _ => None,
         }
-        Self::parse(envelope.payload.as_bytes())
     }
 
-    /// Parses `payload`, a DSSE envelope's payload, as an in-toto statement.
-    ///
-    /// # Errors
-    ///
-    /// When it is not a statement's JSON, or its `_type` is no version read.
-    pub fn parse(payload: &'a [u8]) -> Result<Self, Error> {
-        let statement: Self =
-            serde_json::from_slice(payload).map_err(|e| Error::Json(e.to_string()))?;
-        if !TYPES.contains(&statement.kind.as_ref()) {
-            return Err(Error::Kind(statement.kind.into_owned()));
-        }
-        Ok(statement)
+    /// The in-toto statement `payload`, a DSSE envelope's, is; `None` when it is not one's JSON, or its `_type` is no
+    /// version read.
+    #[must_use]
+    pub fn parse(payload: &'a [u8]) -> Option<Self> {
+        serde_json::from_slice(payload)
+            .ok()
+            .filter(|statement: &Self| TYPES.contains(&statement.kind.as_ref()))
     }
 
     /// What the statement attests, such as `https://slsa.dev/provenance/v1`.
@@ -125,10 +100,7 @@ mod tests {
         );
         let bundle = Bundle::from_json(&json.to_string()).expect("a message signature bundle");
 
-        assert_eq!(
-            Statement::of(&bundle).expect_err("no envelope"),
-            Error::NotDsse
-        );
+        assert!(Statement::of(&bundle).is_none());
     }
 
     #[test]
@@ -136,12 +108,7 @@ mod tests {
         let text = BUNDLE.replace(PAYLOAD_TYPE, "text/plain");
         let bundle = Bundle::from_json(&text).expect("the edited bundle parses");
 
-        assert_eq!(
-            Statement::of(&bundle)
-                .expect_err("another payload type")
-                .to_string(),
-            "the DSSE payload type is text/plain, not application/vnd.in-toto+json"
-        );
+        assert!(Statement::of(&bundle).is_none());
     }
 
     #[test]
@@ -165,15 +132,11 @@ mod tests {
 
     #[test]
     fn another_type_or_no_predicate_type_is_no_statement() {
-        assert_eq!(
-            Statement::parse(br#"{"_type":"https://in-toto.io/Statement/v2","predicateType":"t"}"#)
-                .expect_err("an unknown version")
-                .to_string(),
-            "in-toto statement type https://in-toto.io/Statement/v2 is not read"
-        );
-        assert!(matches!(
-            Statement::parse(br#"{"_type":"https://in-toto.io/Statement/v1"}"#),
-            Err(Error::Json(_))
-        ));
+        for payload in [
+            r#"{"_type":"https://in-toto.io/Statement/v2","predicateType":"t"}"#,
+            r#"{"_type":"https://in-toto.io/Statement/v1"}"#,
+        ] {
+            assert!(Statement::parse(payload.as_bytes()).is_none(), "{payload}");
+        }
     }
 }

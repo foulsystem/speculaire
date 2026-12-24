@@ -444,7 +444,7 @@ pub(crate) fn closer(closest: Failure, failure: Failure) -> Failure {
 
 /// The predicate type of the in-toto statement `bundle` signs, unless it signs none or is a cosign signature (D149).
 fn attests(bundle: &Bundle) -> Option<String> {
-    let statement = Statement::of(bundle).ok()?;
+    let statement = Statement::of(bundle)?;
     (statement.predicate_type() != COSIGN_SIGNATURE).then(|| statement.predicate_type().to_owned())
 }
 

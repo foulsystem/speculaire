@@ -350,12 +350,6 @@ impl MatchHash {
         }
         Self(to_array(&context.finish()))
     }
-
-    /// The hash's bytes.
-    #[must_use]
-    pub fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
-    }
 }
 
 impl fmt::Display for MatchHash {
@@ -851,7 +845,7 @@ mod tests {
         );
         assert_ne!(forward, hash(&org));
         assert_eq!(forward.to_string().len(), 64);
-        assert_eq!(MatchHash::of([]).as_bytes(), &sha256(b""));
+        assert_eq!(MatchHash::of([]).0, sha256(b""));
     }
 
     #[test]

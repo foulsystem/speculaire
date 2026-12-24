@@ -369,7 +369,7 @@ async fn attestation(
         .and_then(|text| Bundle::from_json(text).ok());
     let predicate = bundle
         .as_ref()
-        .and_then(|bundle| Statement::of(bundle).ok())
+        .and_then(Statement::of)
         .and_then(|statement| statement.predicate());
     Ok(match predicate {
         Some(predicate) => format.packages(predicate),
@@ -381,7 +381,7 @@ async fn attestation(
 
 /// The packages of the SBOM the in-toto statement `bytes` holds, [`Failure::Missing`] when it holds none.
 fn statement(bytes: &[u8]) -> Result<NonZeroUsize, Failure> {
-    let Ok(statement) = Statement::parse(bytes) else {
+    let Some(statement) = Statement::parse(bytes) else {
         return Err(Failure::Missing);
     };
     let Some(format) = Format::of(statement.predicate_type()) else {
