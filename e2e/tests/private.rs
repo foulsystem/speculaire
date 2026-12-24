@@ -144,7 +144,9 @@ impl Tenants {
             image,
             "--image-pull-policy=IfNotPresent",
             "--restart=Never",
-            &format!(r#"--overrides={{"spec":{{"nodeName":"{node}"{secrets}}}}}"#),
+            &format!(
+                r#"--overrides={{"spec":{{"nodeName":"{node}","terminationGracePeriodSeconds":0{secrets}}}}}"#
+            ),
             "--command",
             "--",
             "sleep",

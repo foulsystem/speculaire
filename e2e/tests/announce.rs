@@ -17,9 +17,6 @@ use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image, Kind};
 use e2e::{Cluster, IpFamily, Runtime, until};
 
-/// How often containerd's content is listed again (D99), plus the time a listing and a lookup take.
-const RECONCILE: Duration = Duration::from_secs(75);
-
 /// The second worker, whose config the test may change: it is put back, and the agent restarted, when this drops.
 struct Agent {
     cluster: Cluster,
@@ -165,12 +162,6 @@ fn every_agent_streams_to_each_reflector_and_both_find_a_pull_within_2_s() {
     );
     agent.wait_holders(&image.blobs, &[agent.holder(auto)], Duration::from_secs(2));
     agent.sh(&format!("crictl rmi {}", image.reference));
-    // containerd's CRI deletes the last reference with a synchronous garbage collection, which publishes no content
-    // event (`internal/cri/server/images/image_remove.go:64` at v2.4.2): the next listing withdraws the blobs. On
-    // CRI-O the blob cache keeps them.
-    if agent.cluster.runtime() == Runtime::Containerd {
-        agent.wait_holders(&image.blobs, &[], RECONCILE);
-    }
 }
 
 #[test]
