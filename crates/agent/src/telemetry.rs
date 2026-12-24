@@ -37,8 +37,8 @@ pub const IDENTITY_EXPIRY: &str = "speculaire_identity_expiry_timestamp_seconds"
 pub const ZONE_KNOWN: &str = "speculaire_zone_known";
 /// `speculaire_zone_reads_total`: reads of the node's zone label from its `Node`, by what they answered (D223).
 pub const ZONE_READS: &str = "speculaire_zone_reads_total";
-/// `speculaire_trust_root_expiry_timestamp_seconds`: when the trust root in use stops verifying, `0` while none is held
-/// (D143).
+/// `speculaire_trust_root_expiry_timestamp_seconds`: when the trust root in use stops verifying, `0` while none is held,
+/// `+Inf` when its keys have no end (D143).
 pub const TRUST_ROOT_EXPIRY: &str = "speculaire_trust_root_expiry_timestamp_seconds";
 
 /// `speculaire_runtime_alive_tasks`: tasks alive in the agent's async runtime.
@@ -190,7 +190,7 @@ fn describe() {
     );
     describe_gauge!(
         TRUST_ROOT_EXPIRY,
-        "When the trust root in use stops verifying, in seconds since the epoch; 0 while none is held"
+        "When the trust root in use stops verifying, in seconds since the epoch; 0 while none is held, +Inf when its keys have no end"
     );
     describe_gauge!(
         RUNTIME_ALIVE_TASKS,
