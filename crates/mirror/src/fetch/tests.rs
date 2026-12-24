@@ -695,46 +695,26 @@ async fn nothing_is_fetched_before_the_fetcher_is_linked_or_from_no_holder() {
 }
 
 /// What a test's subscriber writes.
-#[derive(Clone, Default)]
-pub(crate) struct Capture(Arc<Mutex<Vec<u8>>>);
-
-/// A dispatcher registered for the rest of the process, so that tracing-core never again counts one alone. With one
-/// alone, a thread registering a callsite takes its interest from its own default; another test's thread, with none,
-/// caches `never` there, even over what an install rebuilt meanwhile, and the capturing thread records nothing there
-/// (tracing-core 0.1.36 `src/callsite.rs:319`, `:546`, `:556`, `:565`).
-static OTHER: std::sync::LazyLock<tracing::Dispatch> = std::sync::LazyLock::new(|| {
-    tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
-});
+#[derive(Default)]
+pub(crate) struct Capture(speculaire_log_capture::Capture);
 
 impl Capture {
     /// Makes a subscriber that writes every event and span close at DEBUG and above here this thread's default, until
     /// the guard drops.
     pub(crate) fn install(&self) -> tracing::subscriber::DefaultGuard {
-        std::sync::LazyLock::force(&OTHER);
-        let sink = self.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::DEBUG)
-            .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
-            .with_ansi(false)
-            .with_writer(move || sink.clone())
-            .finish();
-        tracing::subscriber::set_default(subscriber)
+        speculaire_log_capture::install(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::DEBUG)
+                .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
+                .with_ansi(false)
+                .with_writer(self.0.clone())
+                .finish(),
+        )
     }
 
     /// What was written.
     pub(crate) fn printed(&self) -> String {
-        String::from_utf8(lock(&self.0).clone()).expect("the formatter writes UTF-8")
-    }
-}
-
-impl std::io::Write for Capture {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        lock(&self.0).extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+        self.0.text()
     }
 }
 

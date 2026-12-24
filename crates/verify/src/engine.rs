@@ -1117,27 +1117,9 @@ fn decide(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use speculaire_log_capture::Capture;
 
     use super::*;
-
-    /// What a test's subscriber writes.
-    #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Capture {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .expect("no test panics holding the capture")
-                .extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
 
     #[test]
     fn a_changed_verdict_is_one_audit_event_with_every_field_operations_md_names() {
@@ -1171,31 +1153,24 @@ mod tests {
         let signers = ["a: someone (issuer https://issuer.test)".to_owned()];
         let verdicts = Verdicts::default();
         let capture = Capture::default();
-        let sink = capture.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .json()
-            .with_writer(move || sink.clone())
-            .finish();
-        tracing::subscriber::with_default(subscriber, || {
-            // A second dispatcher: with one alone, a callsite another test's thread hits first caches `never`
-            // (tracing-core 0.1.36 `src/callsite.rs:319`, `:546`, `:565`).
-            let _other = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-            for _ in 0..2 {
-                decide(
-                    &verdicts,
-                    key,
-                    &matched,
-                    &Verdict::Allow,
-                    &signers,
-                    ("test", Instant::now()),
-                );
-            }
-        });
-        let written = capture
-            .0
-            .lock()
-            .expect("no test panics holding the capture");
-        let events: Vec<serde_json::Value> = String::from_utf8_lossy(&written)
+        let _installed = speculaire_log_capture::install(
+            tracing_subscriber::fmt()
+                .json()
+                .with_writer(capture.clone())
+                .finish(),
+        );
+        for _ in 0..2 {
+            decide(
+                &verdicts,
+                key,
+                &matched,
+                &Verdict::Allow,
+                &signers,
+                ("test", Instant::now()),
+            );
+        }
+        let events: Vec<serde_json::Value> = capture
+            .text()
             .lines()
             .map(|line| serde_json::from_str(line).expect("a JSON event"))
             .filter(|event: &serde_json::Value| event["target"] == AUDIT_TARGET)

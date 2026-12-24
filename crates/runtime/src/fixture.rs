@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use speculaire_fake_runtime::{Answers, Fake};
@@ -316,54 +315,27 @@ fn systemctl(dir: &Path) -> PathBuf {
 }
 
 /// What a test's subscriber writes.
-#[derive(Clone, Default)]
-pub(crate) struct Capture(Arc<Mutex<Vec<u8>>>);
-
-/// A dispatcher registered for the rest of the process, so that tracing-core never again counts one alone. With one
-/// alone, a thread registering a callsite takes its interest from its own default; another test's thread, with none,
-/// caches `never` there, even over what an install rebuilt meanwhile, and the capturing thread records nothing there
-/// (tracing-core 0.1.36 `src/callsite.rs:319`, `:546`, `:556`, `:565`).
-static OTHER: std::sync::LazyLock<tracing::Dispatch> = std::sync::LazyLock::new(|| {
-    tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
-});
+#[derive(Default)]
+pub(crate) struct Capture(speculaire_log_capture::Capture);
 
 impl Capture {
     /// Makes a subscriber that writes every event at DEBUG and above here this thread's default, until the guard drops.
     pub(crate) fn install(&self) -> tracing::subscriber::DefaultGuard {
-        std::sync::LazyLock::force(&OTHER);
-        let sink = self.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::DEBUG)
-            .with_ansi(false)
-            .with_writer(move || sink.clone())
-            .finish();
-        tracing::subscriber::set_default(subscriber)
+        speculaire_log_capture::install(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::DEBUG)
+                .with_ansi(false)
+                .with_writer(self.0.clone())
+                .finish(),
+        )
     }
 
     /// The lines written at `level` that hold `text`.
     pub(crate) fn count(&self, level: tracing::Level, text: &str) -> usize {
-        let printed = self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        String::from_utf8_lossy(&printed)
+        self.0
+            .text()
             .lines()
             .filter(|line| line.contains(&format!(" {} ", level.as_str())) && line.contains(text))
             .count()
-    }
-}
-
-impl std::io::Write for Capture {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
     }
 }

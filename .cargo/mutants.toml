@@ -86,13 +86,14 @@ exclude_re = [
   'hook\.rs:\d+:\d+: (replace (sleep|wait_daemonset) -> anyhow::Result<\(\)> with Ok\(\(\)\)|replace Api::in_cluster -> anyhow::Result<Self> with )',
 ]
 # `e2e/` runs only against a kind cluster (`just e2e`), so no mutant of it is run; `crates/fake-runtime/`,
-# `crates/nri/src/testing.rs`, `crates/pki/src/testing.rs` and `crates/reflect/src/bench.rs` are test and benchmark
-# support (D87, D95, D104, D168).
+# `crates/log-capture/`, `crates/nri/src/testing.rs`, `crates/pki/src/testing.rs` and `crates/reflect/src/bench.rs` are
+# test and benchmark support (D87, D95, D104, D168).
 # `apps/loadgen/` is `speculaire_load::run` behind flags, run by the `load` workflow (D104). `fuzz/` is a workspace of
 # its own, which cargo-mutants never lists.
 exclude_globs = [
   "e2e/**",
   "crates/fake-runtime/**",
+  "crates/log-capture/**",
   "crates/nri/src/testing.rs",
   "crates/pki/src/testing.rs",
   "crates/reflect/src/bench.rs",

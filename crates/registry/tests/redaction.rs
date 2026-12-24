@@ -1,13 +1,7 @@
 //! No credential and no token reaches a log, at the most verbose level (D37). This is a binary of its own because
 //! `tracing` caches whether a call site is enabled, and only the first subscriber a binary sees decides it.
-#![expect(
-    clippy::unwrap_used,
-    reason = "the helpers of a test fail it by panicking"
-)]
 
 use std::convert::Infallible;
-use std::io;
-use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use http::{Method, StatusCode};
@@ -15,40 +9,18 @@ use http_body_util::Full;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use secrecy::SecretString;
+use speculaire_log_capture::Capture;
 use speculaire_registry::{Client, Request};
 use speculaire_runtime::registries::{Credentials, Endpoint};
 use tokio::net::TcpListener;
-use tracing_subscriber::fmt::MakeWriter;
-
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Captured {
-    type Writer = Self;
-
-    fn make_writer(&'a self) -> Self {
-        self.clone()
-    }
-}
 
 #[tokio::test]
 async fn a_bearer_flow_logs_neither_the_password_nor_the_token() {
-    let captured = Captured::default();
+    let capture = Capture::default();
     let _guard = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
             .with_max_level(tracing::Level::TRACE)
-            .with_writer(captured.clone())
+            .with_writer(capture.clone())
             .finish(),
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -107,7 +79,7 @@ async fn a_bearer_flow_logs_neither_the_password_nor_the_token() {
         .await
         .unwrap();
     assert_eq!(response.status, StatusCode::OK);
-    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let log = capture.text();
     assert!(
         log.contains("upstream request"),
         "the flow logged nothing: {log:?}"

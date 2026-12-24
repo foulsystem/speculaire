@@ -36,6 +36,7 @@ gungraun.workspace = true
 fastrand.workspace = true
 metrics-exporter-prometheus.workspace = true
 speculaire-artifacts = { workspace = true, features = ["testing"] }
+speculaire-log-capture.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
 

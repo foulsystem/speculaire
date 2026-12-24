@@ -42,6 +42,7 @@ tracing-opentelemetry.workspace = true
 
 [dev-dependencies]
 gungraun.workspace = true
+speculaire-log-capture.workspace = true
 speculaire-pki = { workspace = true, features = ["testing"] }
 speculaire-registry = { workspace = true, features = ["testing"] }
 hyper = { workspace = true, features = ["client", "http2"] }

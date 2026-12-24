@@ -33,6 +33,7 @@ tracing.workspace = true
 futures-util.workspace = true
 hyper-util.workspace = true
 metrics-exporter-prometheus.workspace = true
+speculaire-log-capture.workspace = true
 speculaire-pki = { workspace = true, features = ["testing"] }
 speculaire-registry = { workspace = true, features = ["testing"] }
 tempfile.workspace = true

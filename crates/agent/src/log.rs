@@ -186,12 +186,12 @@ fn audit_filter<S>(enabled: Arc<AtomicBool>) -> impl tracing_subscriber::layer::
 
 #[cfg(test)]
 mod tests {
-    use std::io;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
 
     use opentelemetry::{Key, Value};
     use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
+    use speculaire_log_capture::Capture;
     use tracing::{debug_span, info};
     use tracing_subscriber::filter::{FilterExt as _, filter_fn};
     use tracing_subscriber::fmt::format::FmtSpan;
@@ -201,30 +201,13 @@ mod tests {
     use super::{AUDIT_TARGET, Logs, audit_filter, resource, timings_filter, traces};
     use crate::config;
 
-    /// A writer that keeps what the subscriber writes.
-    struct Sink(Arc<Mutex<Vec<u8>>>);
-
-    impl io::Write for Sink {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
     #[test]
     fn the_audit_layer_passes_audit_events_while_enabled() {
         let enabled = Arc::new(AtomicBool::new(false));
-        let written = Arc::new(Mutex::new(Vec::new()));
+        let capture = Capture::default();
         let subscriber = Registry::default().with(
             fmt::layer()
-                .with_writer({
-                    let written = Arc::clone(&written);
-                    move || Sink(Arc::clone(&written))
-                })
+                .with_writer(capture.clone())
                 .with_filter(audit_filter(Arc::clone(&enabled))),
         );
         tracing::subscriber::with_default(subscriber, || {
@@ -233,7 +216,7 @@ mod tests {
             info!(target: AUDIT_TARGET, "audit while on");
             info!(target: "speculaire::other", "diagnostic while on");
         });
-        let written = String::from_utf8(written.lock().unwrap().clone()).unwrap();
+        let written = capture.text();
         assert!(written.contains("audit while on"), "{written}");
         assert!(!written.contains("audit while off"), "{written}");
         assert!(!written.contains("diagnostic"), "{written}");
@@ -308,19 +291,15 @@ mod tests {
     #[test]
     fn audit_turned_on_by_a_reload_reaches_a_callsite_seen_while_off() {
         let (logs, filter, spans) = logs();
-        let written = Arc::new(Mutex::new(Vec::new()));
-        let writer = {
-            let written = Arc::clone(&written);
-            move || Sink(Arc::clone(&written))
-        };
+        let capture = Capture::default();
         // As `install` layers them: both filters refuse an audit event while audit is off.
         let subscriber = Registry::default().with(vec![
             fmt::layer()
-                .with_writer(writer.clone())
+                .with_writer(capture.clone())
                 .with_filter(filter.and(filter_fn(|meta| meta.target() != AUDIT_TARGET)))
                 .boxed(),
             fmt::layer()
-                .with_writer(writer)
+                .with_writer(capture.clone())
                 .with_filter(audit_filter(Arc::clone(&logs.audit)))
                 .boxed(),
             Identity::new().with_filter(spans).boxed(),
@@ -331,7 +310,7 @@ mod tests {
                 info!(target: AUDIT_TARGET, enabled, "one callsite");
             }
         });
-        let written = String::from_utf8(written.lock().unwrap().clone()).unwrap();
+        let written = capture.text();
         assert!(written.contains("enabled=true"), "{written}");
         assert!(!written.contains("enabled=false"), "{written}");
     }
@@ -339,14 +318,11 @@ mod tests {
     #[test]
     fn timings_turned_on_by_a_reload_log_the_close_of_each_span_the_filter_passes_and_no_event() {
         let (logs, filter, spans) = logs();
-        let written = Arc::new(Mutex::new(Vec::new()));
+        let capture = Capture::default();
         let subscriber = Registry::default().with(vec![
             Identity::new().with_filter(filter).boxed(),
             fmt::layer()
-                .with_writer({
-                    let written = Arc::clone(&written);
-                    move || Sink(Arc::clone(&written))
-                })
+                .with_writer(capture.clone())
                 .with_span_events(FmtSpan::CLOSE)
                 .with_filter(spans.and(timings_filter(Arc::clone(&logs.timings))))
                 .boxed(),
@@ -380,7 +356,7 @@ mod tests {
                 info!(target: "speculaire::other", "an event inside");
             }
         });
-        let written = String::from_utf8(written.lock().unwrap().clone()).unwrap();
+        let written = capture.text();
         let closes: Vec<_> = written
             .lines()
             .filter(|line| line.contains("close time.busy="))

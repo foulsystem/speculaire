@@ -20,6 +20,7 @@ toml_parser.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+speculaire-log-capture.workspace = true
 speculaire-oracle-harness.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true

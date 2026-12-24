@@ -17,6 +17,7 @@ speculaire-agent = { path = "crates/agent" }
 speculaire-artifacts = { path = "crates/artifacts" }
 speculaire-fake-runtime = { path = "crates/fake-runtime" }
 speculaire-load = { path = "crates/load" }
+speculaire-log-capture = { path = "crates/log-capture" }
 speculaire-mirror = { path = "crates/mirror" }
 speculaire-nri = { path = "crates/nri" }
 speculaire-oci = { path = "crates/oci" }

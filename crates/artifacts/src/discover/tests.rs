@@ -729,46 +729,25 @@ async fn an_artifact_a_4xx_refuses_is_left_out_and_the_rest_recorded() {
 }
 
 /// What a test's subscriber writes.
-#[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Capture {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// A dispatcher registered for the rest of the process, so that tracing-core never again counts one alone. With one
-/// alone, a thread registering a callsite takes its interest from its own default; another test's thread, with none,
-/// caches `never` there, even over what an install rebuilt meanwhile, and the capturing thread records nothing there
-/// (tracing-core 0.1.36 `src/callsite.rs:319`, `:546`, `:556`, `:565`).
-static OTHER: std::sync::LazyLock<tracing::Dispatch> = std::sync::LazyLock::new(|| {
-    tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
-});
+#[derive(Default)]
+struct Capture(speculaire_log_capture::Capture);
 
 impl Capture {
     /// Records this thread's events until the guard drops.
     fn install(&self) -> tracing::subscriber::DefaultGuard {
-        std::sync::LazyLock::force(&OTHER);
-        let sink = self.clone();
-        tracing::subscriber::set_default(
+        speculaire_log_capture::install(
             tracing_subscriber::fmt()
                 .with_max_level(tracing::Level::DEBUG)
                 .with_ansi(false)
-                .with_writer(move || sink.clone())
+                .with_writer(self.0.clone())
                 .finish(),
         )
     }
 
     /// The lines that say a host does not answer.
     fn unanswered(&self) -> Vec<String> {
-        let printed = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
-        printed
+        self.0
+            .text()
             .lines()
             .filter(|line| line.contains("upstream does not answer for artifacts"))
             .map(str::to_owned)
