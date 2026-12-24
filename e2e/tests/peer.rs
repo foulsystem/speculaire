@@ -9,22 +9,17 @@
 )]
 
 use std::net::SocketAddr;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use e2e::node::PEER_PORT;
 use e2e::reflector::KUBELET;
-use e2e::upstream::{Digest, Image, Kind};
+use e2e::upstream::{Digest, Image, Kind, fresh};
 use e2e::{Cluster, Output};
 
 /// A new image of the upstream with a layer of 1 MiB, pulled on `holder`.
 fn pulled(cluster: &Cluster, holder: &str) -> Image {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
     let image = cluster
         .upstream(Kind::Plain)
-        .push(&format!("peer/{nanos}"), 1 << 20)
+        .push(&fresh("peer"), 1 << 20)
         .unwrap();
     cluster
         .exec(holder, &["crictl", "pull", &image.reference])

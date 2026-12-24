@@ -11,12 +11,10 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
 use e2e::logs::tail;
-use e2e::node::rmi;
+use e2e::node::{STORE, rmi};
 use e2e::registry::Proxy;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, Upstream};
 use e2e::{Cluster, IpFamily, LOGGED, Runtime, poll, until};
-
-const STORE: &str = "/var/lib/speculaire/artifacts";
 
 /// The proxy in front of the plain upstream, which the worker's runtime config names.
 const HOST: &str = "limited.e2e.test";
@@ -145,24 +143,9 @@ impl Worker {
 
     /// Names [`HOST`] in the runtime's config, on plain HTTP, and puts the mirror in front of it.
     fn name_host(&mut self) {
-        let (dir, path, text) = match self.cluster.runtime() {
-            Runtime::Containerd => (
-                format!("/etc/containerd/certs.d/{HOST}"),
-                format!("/etc/containerd/certs.d/{HOST}/hosts.toml"),
-                format!(
-                    "server = \"http://{HOST}\"\n\n[host.\"http://{HOST}\"]\n  capabilities = [\"pull\", \"resolve\"]\n"
-                ),
-            ),
-            Runtime::Crio => (
-                "/etc/containers/registries.conf.d".to_owned(),
-                "/etc/containers/registries.conf.d/50-e2e-limited.conf".to_owned(),
-                format!(
-                    "[[registry]]\nprefix = \"{HOST}\"\nlocation = \"{HOST}\"\ninsecure = true\n"
-                ),
-            ),
-        };
+        let (path, text) = self.cluster.plain_http(HOST);
         self.sh(&format!(
-            "mkdir -p {dir} && cat > {path} <<'EOF'\n{text}EOF\n"
+            "mkdir -p $(dirname {path}) && cat > {path} <<'EOF'\n{text}EOF\n"
         ));
         self.undo.push(format!(
             "rm -f {path}; rmdir /etc/containerd/certs.d/{HOST} 2>/dev/null; speculaire configure"

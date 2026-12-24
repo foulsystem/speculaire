@@ -38,18 +38,13 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use e2e::daemonset::{NAMESPACE, OPT_OUT};
 use e2e::logs::{Level, tail};
-use e2e::node::CONFIG;
+use e2e::node::{CONFIG, MIRROR, MIRROR_DIR};
 use e2e::upstream::Kind;
 use e2e::{Cluster, Runtime, poll};
 use serde_json::Value;
 
-/// The namespace `just e2e-up` installs the chart in.
-const NAMESPACE: &str = "speculaire";
-/// The node label on which the chart's `DaemonSet`s drop the node's pod.
-const OPT_OUT: &str = "speculaire.spnngl.github.io/disabled";
-const MIRROR: &str = "https://127.0.0.1:7480";
-const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
 /// What the agent logs when `shutdown.drain_timeout` cuts transfers (D39 step 4).
 const CUT: &str = "transfers still in flight at shutdown.drain_timeout are cut";
 
@@ -60,10 +55,6 @@ fn chart() -> Option<Cluster> {
         e2e::skip!("the agent runs as a unit, not from the chart");
     }
     Some(cluster)
-}
-
-fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
-    cluster.exec(node, &["sh", "-c", script]).unwrap()
 }
 
 fn pid(cluster: &Cluster, node: &str) -> u32 {
@@ -229,7 +220,9 @@ fn the_agent_runs_as_root_with_no_capability_nor_privilege_gain() {
     let mut wrong = Vec::new();
     for node in cluster.nodes().unwrap() {
         let pid = pid(&cluster, &node.name);
-        let status = sh(&cluster, &node.name, &format!("cat /proc/{pid}/status"));
+        let status = cluster
+            .sh(&node.name, &format!("cat /proc/{pid}/status"))
+            .unwrap();
         for (name, value) in expected {
             let found = status
                 .lines()
@@ -274,7 +267,9 @@ fn the_agent_sees_its_root_and_every_read_only_mount_read_only() {
         }
         let pid = pid(&cluster, &node);
         // Each line: ID, parent, device, root, mount point, mount options, ... (proc(5)).
-        let info = sh(&cluster, &node, &format!("cat /proc/{pid}/mountinfo"));
+        let info = cluster
+            .sh(&node, &format!("cat /proc/{pid}/mountinfo"))
+            .unwrap();
         let found: Vec<(&str, bool)> = info
             .lines()
             .filter_map(|line| {
@@ -305,7 +300,7 @@ fn the_agent_sees_its_root_and_every_read_only_mount_read_only() {
         let out = cluster.exec_output(&node, &["touch", &touch]).unwrap();
         if out.success || !out.stderr.contains("Read-only file system") {
             wrong.push(format!("{node}: touch {touch}: {out:?}"));
-            sh(&cluster, &node, &format!("rm -f {touch}"));
+            cluster.sh(&node, &format!("rm -f {touch}")).unwrap();
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -322,7 +317,11 @@ fn the_agent_reads_the_nodes_resolv_conf() {
     for node in cluster.nodes().unwrap() {
         let node = node.name;
         let pid = pid(&cluster, &node);
-        let file = |path: &str| sh(&cluster, &node, &format!("stat -L -c '%d %i' {path}"));
+        let file = |path: &str| {
+            cluster
+                .sh(&node, &format!("stat -L -c '%d %i' {path}"))
+                .unwrap()
+        };
         assert_eq!(
             file(&format!("/proc/{pid}/root/etc/resolv.conf")),
             file("/etc/resolv.conf"),
@@ -366,7 +365,9 @@ fn the_agent_raises_its_soft_open_file_limit_to_the_hard_one() {
 
 /// The soft and hard open-file limits of the node's process `pid`.
 fn open_files(cluster: &Cluster, node: &str, pid: &str) -> [String; 2] {
-    let limits = sh(cluster, node, &format!("cat /proc/{pid}/limits"));
+    let limits = cluster
+        .sh(node, &format!("cat /proc/{pid}/limits"))
+        .unwrap();
     let line = limits
         .lines()
         .find_map(|l| l.strip_prefix("Max open files"))
@@ -389,11 +390,12 @@ impl<'a> LowSoftLimit<'a> {
     const SOFT: &'static str = "1024";
 
     fn set(cluster: &'a Cluster, node: &'a str, runtime: &'a str) -> Self {
-        let soft = sh(
-            cluster,
-            node,
-            &format!("prlimit --pid $(pidof {runtime}) --nofile --output SOFT --noheadings"),
-        );
+        let soft = cluster
+            .sh(
+                node,
+                &format!("prlimit --pid $(pidof {runtime}) --nofile --output SOFT --noheadings"),
+            )
+            .unwrap();
         let lowered = Self {
             cluster,
             node,
@@ -405,11 +407,12 @@ impl<'a> LowSoftLimit<'a> {
     }
 
     fn apply(&self, soft: &str) {
-        sh(
-            self.cluster,
-            self.node,
-            &format!("prlimit --pid $(pidof {}) --nofile={soft}:", self.runtime),
-        );
+        self.cluster
+            .sh(
+                self.node,
+                &format!("prlimit --pid $(pidof {}) --nofile={soft}:", self.runtime),
+            )
+            .unwrap();
     }
 }
 
@@ -441,7 +444,7 @@ fn a_hung_agent_is_restarted_within_40_s() {
 
     let hung = pid(&cluster, &node);
     let began = Instant::now();
-    sh(&cluster, &node, &format!("kill -STOP {hung}"));
+    cluster.sh(&node, &format!("kill -STOP {hung}")).unwrap();
     let unhung = replaced(&cluster, &node, hung);
     let restarted = began.elapsed();
     eprintln!("{node}: the hung agent ran again after {restarted:?}");
@@ -485,13 +488,15 @@ fn a_stopped_pod_drains_and_keeps_its_run_directory() {
     let pod = pod(&cluster, &node);
     assert_eq!(pod["spec"]["terminationGracePeriodSeconds"], 20);
     let mode = || {
-        sh(&cluster, &node, "stat -c %a /run/speculaire")
+        cluster
+            .sh(&node, "stat -c %a /run/speculaire")
+            .unwrap()
             .trim()
             .to_owned()
     };
     assert_eq!(mode(), "700");
     let marker = "/run/speculaire/e2e-marker";
-    sh(&cluster, &node, &format!("echo kept > {marker}"));
+    cluster.sh(&node, &format!("echo kept > {marker}")).unwrap();
 
     // At 1 MiB/s, a 32 MiB layer outlasts `shutdown.drain_timeout`. Pulled first, the node holds the layer, which the
     // mirror then serves on either runtime; containerd names the registry in `ns`, CRI-O first in the path (D66).
@@ -507,15 +512,16 @@ fn a_stopped_pod_drains_and_keeps_its_run_directory() {
     let curl = format!("curl -s --cacert {MIRROR_DIR}/ca.crt --cert {MIRROR_DIR}/client.pem");
     let held = "/tmp/speculaire-e2e-pod-drain";
     let reference = &image.reference;
-    sh(
-        &cluster,
-        &node,
-        &format!(
-            "crictl pull {reference} >/dev/null && rm -f {held}
+    cluster
+        .sh(
+            &node,
+            &format!(
+                "crictl pull {reference} >/dev/null && rm -f {held}
              nohup {curl} --limit-rate 1M -o {held} '{MIRROR}{path}' >/dev/null 2>&1 &
              for _ in $(seq 100); do [ -s {held} ] && exit 0; sleep 0.1; done; exit 1"
-        ),
-    );
+            ),
+        )
+        .unwrap();
     // The mirror's and `/readyz`'s answers while the agent stops.
     let answers = format!(
         "echo $({curl} -o /dev/null -w '%{{http_code}}' {MIRROR}/v2/) \
@@ -526,7 +532,7 @@ fn a_stopped_pod_drains_and_keeps_its_run_directory() {
         let stop = scope.spawn(|| cluster.stop_agent(&node));
         let mut seen = BTreeSet::new();
         while !stop.is_finished() {
-            seen.insert(sh(&cluster, &node, &answers).trim().to_owned());
+            seen.insert(cluster.sh(&node, &answers).unwrap().trim().to_owned());
         }
         (stop.join().unwrap(), seen)
     });
@@ -538,14 +544,15 @@ fn a_stopped_pod_drains_and_keeps_its_run_directory() {
         .unwrap()
         .iter()
         .any(|e| e.message == CUT);
-    let kept = sh(&cluster, &node, &format!("cat {marker}"));
+    let kept = cluster.sh(&node, &format!("cat {marker}")).unwrap();
     cluster.reset_agent(&node).unwrap();
-    let restarted = (mode(), sh(&cluster, &node, &format!("cat {marker}")));
-    sh(
-        &cluster,
-        &node,
-        &format!("rm -f {marker} {held}; crictl rmi {reference} >/dev/null"),
-    );
+    let restarted = (mode(), cluster.sh(&node, &format!("cat {marker}")).unwrap());
+    cluster
+        .sh(
+            &node,
+            &format!("rm -f {marker} {held}; crictl rmi {reference} >/dev/null"),
+        )
+        .unwrap();
 
     exited.unwrap();
     assert!(seen.contains("404 503"), "while stopping: {seen:?}");
@@ -598,7 +605,7 @@ fn a_hangup_reloads_the_agent_in_place_and_a_changed_config_by_poll() {
             pid(&cluster, node_name),
             restarts(&pod(&cluster, node_name)),
         );
-        sh(&cluster, node_name, "pkill -HUP -x speculaire");
+        cluster.sh(node_name, "pkill -HUP -x speculaire").unwrap();
         assert_eq!(
             readyz(from, &node.address),
             "200",
@@ -651,14 +658,15 @@ fn a_failing_configure_holds_the_pod_in_init_error_with_its_message() {
     cluster.stop_agent(&node).unwrap();
     // Sockets that nothing listens on stand for the runtime: detection names both.
     let config = cluster.config_edit(&node).unwrap();
-    sh(
-        &cluster,
-        &node,
-        &format!(
-            "printf '[runtime]\\ncontainerd_socket = \"/nonexistent/containerd.sock\"\\n\
+    cluster
+        .sh(
+            &node,
+            &format!(
+                "printf '[runtime]\\ncontainerd_socket = \"/nonexistent/containerd.sock\"\\n\
              crio_socket = \"/nonexistent/crio.sock\"\\n' >{CONFIG}"
-        ),
-    );
+            ),
+        )
+        .unwrap();
     cluster
         .kubectl(&["label", "node", &node, &format!("{OPT_OUT}-")])
         .unwrap();

@@ -16,9 +16,9 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use e2e::logs::{Entry, Level, tail};
-use e2e::node::{ConfigEdit, DropIn, POLICY, STATE};
+use e2e::node::{ConfigEdit, DropIn, MIRROR, MIRROR_DIR, POLICY, STATE};
 use e2e::prewarm::SEEDS;
-use e2e::upstream::{FIXTURES, Kind, RUNNABLE, SIGNED, UNSIGNED, runnable_policy};
+use e2e::upstream::{FIXTURES, Kind, RUNNABLE, SIGNED, UNSIGNED, fresh, runnable_policy};
 use e2e::validator::{self, MISSING};
 use e2e::{Cluster, Failure, IpFamily, Runtime, until};
 use speculaire_oci::chain::of_config;
@@ -202,8 +202,6 @@ async fn the_image_store_and_the_chain_ids_match_containerds() {
 }
 
 const NRI_SOCKET: &str = "/var/run/nri/nri.sock";
-const MIRROR: &str = "https://127.0.0.1:7480";
-const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
 /// Where a test points `nri.socket`, to hold the agent before its registration: beside NRI's, which the chart's pods
 /// mount (D208).
 const HELD: &str = "/var/run/nri/speculaire-e2e/nri.sock";
@@ -397,32 +395,9 @@ fn wait_rejected(worker: &Worker, image: &str) {
 
 /// Runs `pod`, a container of `image` on the worker, and waits until it is ready.
 fn run(worker: &Worker, pod: &str, image: &str) {
-    let overrides = format!(r#"{{"spec":{{"nodeName":"{}"}}}}"#, worker.node);
-    worker
-        .cluster
-        .kubectl(&[
-            "run",
-            pod,
-            "--image",
-            image,
-            "--image-pull-policy=IfNotPresent",
-            "--restart=Never",
-            &format!("--overrides={overrides}"),
-            "--command",
-            "--",
-            "sleep",
-            "3600",
-        ])
-        .unwrap();
-    worker
-        .cluster
-        .kubectl(&[
-            "wait",
-            "--for=condition=Ready",
-            &format!("pod/{pod}"),
-            "--timeout=120s",
-        ])
-        .unwrap();
+    let Worker { cluster, node } = worker;
+    cluster.run_pod(node, "default", pod, image, &[]).unwrap();
+    cluster.pod_ready("default", pod).unwrap();
 }
 
 /// Deletes the pod, the policy file and the image, and restarts the agent, even when the test fails.
@@ -523,15 +498,6 @@ fn audited(worker: &Worker, event: &str, (key, value): (&str, &str)) -> Vec<Entr
         assert!(missing.is_empty(), "{missing:?} not in {entry:?}");
     }
     events
-}
-
-/// A name no earlier run gave a policy, so that its verdicts are new to the agent's cache (D31).
-fn fresh(prefix: &str) -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    format!("{prefix}-{nanos}")
 }
 
 /// Turns the audit log on and every other log off in the agent's config and restarts the agent, until dropped.
@@ -734,26 +700,9 @@ fn create(worker: &Worker, namespace: &str, pod: &str, image: &str) {
 
 /// Creates `pod` in `namespace` on the worker, labelled [`ENFORCE`], one container of `image`.
 fn start(worker: &Worker, namespace: &str, pod: &str, image: &str) {
-    let overrides = format!(r#"{{"spec":{{"nodeName":"{}"}}}}"#, worker.node);
     worker
         .cluster
-        .kubectl(&[
-            "run",
-            pod,
-            "-n",
-            namespace,
-            "--labels",
-            ENFORCE,
-            "--image",
-            image,
-            "--image-pull-policy=IfNotPresent",
-            "--restart=Never",
-            &format!("--overrides={overrides}"),
-            "--command",
-            "--",
-            "sleep",
-            "3600",
-        ])
+        .run_pod(&worker.node, namespace, pod, image, &["--labels", ENFORCE])
         .unwrap();
 }
 
@@ -770,12 +719,7 @@ fn ready(worker: &Worker, namespace: &str, pod: &str) -> Vec<String> {
         all.extend_from_slice(args);
         worker.cluster.kubectl(&all).unwrap()
     };
-    kubectl(&[
-        "wait",
-        "--for=condition=Ready",
-        &format!("pod/{pod}"),
-        "--timeout=120s",
-    ]);
+    worker.cluster.pod_ready(namespace, pod).unwrap();
     // By UID: an earlier run's pod of the same name has its own events.
     let uid = kubectl(&["get", "pod", pod, "-o", "jsonpath={.metadata.uid}"]);
     let events = kubectl(&[

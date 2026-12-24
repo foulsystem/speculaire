@@ -4,10 +4,9 @@
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::balancer::PORT;
-use crate::upstream::Digest;
+use crate::upstream::{Digest, fresh};
 use crate::{Cluster, Failure, Output, Runtime};
 
 impl Cluster {
@@ -50,18 +49,14 @@ impl Cluster {
             "metrics",
             self.metrics(node).map(|metrics| metrics.0),
         );
-        part(&mut text, "lookups", Ok(self.lookups(node, keys)));
+        part(&mut text, "lookups", Ok(self.lookup_lines(node, keys)));
         let Some(dir) = &self.journals else {
             eprintln!("{text}");
             return;
         };
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
         let path = dir
             .join("captures")
-            .join(format!("{node}-{name}-{nanos}.txt"));
+            .join(fresh(&format!("{node}-{name}")) + ".txt");
         match save(&path, &text) {
             Ok(()) => eprintln!(
                 "e2e: the failed pull on {node} is captured in {}",
@@ -72,7 +67,7 @@ impl Cluster {
     }
 
     /// One line per reflector and key: the holders the reflector returns to `node`, or why it did not answer.
-    fn lookups(&self, node: &str, keys: &[Digest]) -> String {
+    fn lookup_lines(&self, node: &str, keys: &[Digest]) -> String {
         let mut lines = String::new();
         for reflector in self.reflectors() {
             let address = match self.family_address(&reflector) {

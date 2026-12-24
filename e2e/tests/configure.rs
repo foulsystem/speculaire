@@ -9,18 +9,14 @@
 
 use std::time::Duration;
 
+use e2e::node::MIRROR_DIR;
 use e2e::upstream::Kind;
 use e2e::{Cluster, Runtime, until};
 
-const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
 const CONTAINERD_SOCKET: &str = "/run/containerd/containerd.sock";
 const CRIO_SOCKET: &str = "/var/run/crio/crio.sock";
 /// An image no other suite pulls, so that a pull really pulls.
 const IMAGE: &str = "docker.io/library/busybox:1.36.1";
-
-fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
-    cluster.exec(node, &["sh", "-c", script]).unwrap()
-}
 
 /// The directories `configure` writes in, for the node's runtime.
 fn directories(cluster: &Cluster) -> String {
@@ -34,14 +30,15 @@ fn directories(cluster: &Cluster) -> String {
 
 /// Every file `configure` writes, with its mode and SHA-256.
 fn state(cluster: &Cluster, node: &str) -> String {
-    sh(
-        cluster,
-        node,
-        &format!(
-            "find {} -type f | sort | while read -r f; do echo \"$(stat -c '%a %n' \"$f\") $(sha256sum < \"$f\")\"; done",
-            directories(cluster)
-        ),
-    )
+    cluster
+        .sh(
+            node,
+            &format!(
+                "find {} -type f | sort | while read -r f; do echo \"$(stat -c '%a %n' \"$f\") $(sha256sum < \"$f\")\"; done",
+                directories(cluster)
+            ),
+        )
+        .unwrap()
 }
 
 /// How long the runtime takes at most to come back after a change.
@@ -83,7 +80,9 @@ fn configure_ran_before_the_agent_and_a_second_run_changes_nothing() {
         }
         // A key ends at 0600, whoever else could read the directory (D55).
         for key in ["server.key", "client.pem"] {
-            let mode = sh(&cluster, &node, &format!("stat -c %a {MIRROR_DIR}/{key}"));
+            let mode = cluster
+                .sh(&node, &format!("stat -c %a {MIRROR_DIR}/{key}"))
+                .unwrap();
             assert_eq!(mode.trim(), "600", "{node}: {key}");
         }
         let out = cluster.exec(&node, &["speculaire", "configure"]).unwrap();
@@ -100,11 +99,12 @@ fn crio_applied_the_new_registry_configuration() {
         e2e::skip!("not CRI-O");
     }
     for node in cluster.nodes().unwrap() {
-        let logged = sh(
-            &cluster,
-            &node.name,
-            "journalctl -u crio --no-pager | grep -c 'Applied new registry configuration' || true",
-        );
+        let logged = cluster
+            .sh(
+                &node.name,
+                "journalctl -u crio --no-pager | grep -c 'Applied new registry configuration' || true",
+            )
+            .unwrap();
         assert!(
             logged.trim() != "0",
             "{}: CRI-O never reloaded its registries",
@@ -140,9 +140,9 @@ fn check_config_passes_and_names_the_file_that_lacks_the_entry() {
             "rm -f /etc/containers/registries.conf.d/999-admin.conf".to_owned(),
         ),
     };
-    sh(&cluster, &node, &damage);
+    cluster.sh(&node, &damage).unwrap();
     let bad = check();
-    sh(&cluster, &node, &repair);
+    cluster.sh(&node, &repair).unwrap();
     assert!(!bad.success, "{bad:?}");
     assert!(bad.stderr.contains(file), "{}", bad.stderr);
     if cluster.runtime() == Runtime::Containerd {
@@ -157,7 +157,7 @@ fn check_config_passes_and_names_the_file_that_lacks_the_entry() {
 
     if cluster.runtime() == Runtime::Crio {
         // Without the drop-in at all.
-        sh(&cluster, &node, &format!("rm {file}"));
+        cluster.sh(&node, &format!("rm {file}")).unwrap();
         let bad = check();
         cluster.exec(&node, &["speculaire", "configure"]).unwrap();
         assert!(!bad.success && bad.stderr.contains(file), "{bad:?}");
@@ -185,13 +185,13 @@ fn unconfigure_refuses_while_the_plugin_is_required() {
             "nri_validator_required_plugins",
         ),
     };
-    sh(&cluster, &node, require);
+    cluster.sh(&node, require).unwrap();
     cluster.wait_runtime(&node).unwrap();
     let refused = cluster
         .exec_output(&node, &["speculaire", "unconfigure"])
         .unwrap();
     let during = state(&cluster, &node);
-    sh(&cluster, &node, unrequire);
+    cluster.sh(&node, unrequire).unwrap();
     cluster.wait_runtime(&node).unwrap();
     assert!(
         !refused.success && refused.stderr.contains(key),
@@ -209,20 +209,22 @@ fn check_config_refuses_the_default_gate_wait_against_crios_500ms_request_timeou
     }
     let node = cluster.second_worker();
     // CRI-O reads its NRI settings at start only.
-    sh(
-        &cluster,
-        &node,
-        "printf '[crio.nri]\\nnri_plugin_request_timeout = \"500ms\"\\n' > /etc/crio/crio.conf.d/90-timeout.conf && systemctl restart crio",
-    );
+    cluster
+        .sh(
+            &node,
+            "printf '[crio.nri]\\nnri_plugin_request_timeout = \"500ms\"\\n' > /etc/crio/crio.conf.d/90-timeout.conf && systemctl restart crio",
+        )
+        .unwrap();
     cluster.wait_runtime(&node).unwrap();
     let check = cluster
         .exec_output(&node, &["speculaire", "check-config"])
         .unwrap();
-    sh(
-        &cluster,
-        &node,
-        "rm /etc/crio/crio.conf.d/90-timeout.conf && systemctl restart crio",
-    );
+    cluster
+        .sh(
+            &node,
+            "rm /etc/crio/crio.conf.d/90-timeout.conf && systemctl restart crio",
+        )
+        .unwrap();
     cluster.wait_runtime(&node).unwrap();
     assert!(
         !check.success
@@ -235,14 +237,15 @@ fn check_config_refuses_the_default_gate_wait_against_crios_500ms_request_timeou
 
 /// How many times CRI-O applied a new registry config since the node booted.
 fn registry_reloads(cluster: &Cluster, node: &str) -> usize {
-    sh(
-        cluster,
-        node,
-        "journalctl -u crio --no-pager | grep -c 'Applied new registry configuration' || true",
-    )
-    .trim()
-    .parse()
-    .unwrap()
+    cluster
+        .sh(
+            node,
+            "journalctl -u crio --no-pager | grep -c 'Applied new registry configuration' || true",
+        )
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
 }
 
 /// The manifest requests that reached the node's mirror, whatever it answered.
@@ -282,11 +285,9 @@ fn crio_watching_registries_conf_d_needs_no_systemctl() {
     let dropin = "/etc/containers/registries.conf.d/99-speculaire.conf";
     // CRI-O reads its own config at start only.
     let restart = |script: &str, auto_reload: bool| {
-        sh(
-            &cluster,
-            &node,
-            &format!("{script} && systemctl restart crio"),
-        );
+        cluster
+            .sh(&node, &format!("{script} && systemctl restart crio"))
+            .unwrap();
         let want = format!("auto_reload_registries = {auto_reload}");
         until(
             BACK,
@@ -319,24 +320,24 @@ fn crio_watching_registries_conf_d_needs_no_systemctl() {
     let check = without_path(&cluster, &node, "check-config");
     // So that `configure` writes the drop-in, and only CRI-O's watcher can make CRI-O read it.
     let before = registry_reloads(&cluster, &node);
-    sh(&cluster, &node, &format!("rm {dropin}"));
+    cluster.sh(&node, &format!("rm {dropin}")).unwrap();
     reloaded_after(before);
     let before = registry_reloads(&cluster, &node);
     let configure = without_path(&cluster, &node, "configure");
     if configure.success {
         reloaded_after(before);
     }
-    sh(
-        &cluster,
-        &node,
-        &format!("crictl rmi {IMAGE} >/dev/null 2>&1; true"),
-    );
+    cluster
+        .sh(&node, &format!("crictl rmi {IMAGE} >/dev/null 2>&1; true"))
+        .unwrap();
     let requests = manifest_requests(&cluster, &node);
     let pull = cluster
         .exec_output(&node, &["crictl", "pull", IMAGE])
         .unwrap();
     let through_mirror = manifest_requests(&cluster, &node) - requests;
-    sh(&cluster, &node, &format!("crictl rmi {IMAGE}; true"));
+    cluster
+        .sh(&node, &format!("crictl rmi {IMAGE}; true"))
+        .unwrap();
     restart("rm /etc/crio/crio.conf.d/90-auto-reload.conf", false);
     let refused = without_path(&cluster, &node, "configure");
     cluster.exec(&node, &["speculaire", "configure"]).unwrap();
@@ -392,29 +393,30 @@ fn unconfigure_removes_only_its_own_and_pulls_still_work() {
             "rm -f /etc/containers/registries.conf.d/50-admin.conf",
         ),
     };
-    sh(&cluster, &node, admin_seed);
+    cluster.sh(&node, admin_seed).unwrap();
     cluster.exec(&node, &["speculaire", "configure"]).unwrap();
-    let configured = sh(&cluster, &node, &format!("cat {admin_file}"));
+    let configured = cluster.sh(&node, &format!("cat {admin_file}")).unwrap();
     if cluster.runtime() == Runtime::Containerd {
         assert!(configured.contains("speculaire configure"), "{configured}");
     }
-    sh(&cluster, &node, edit);
+    cluster.sh(&node, edit).unwrap();
     let out = cluster.exec(&node, &["speculaire", "unconfigure"]).unwrap();
-    let kept = sh(&cluster, &node, &format!("cat {admin_file}"));
-    let left = sh(
-        &cluster,
-        &node,
-        &format!("find {} -type f 2>/dev/null | sort", directories(&cluster)),
-    );
-    let mirror_dir = sh(&cluster, &node, &format!("ls {MIRROR_DIR} 2>&1 || true"));
+    let kept = cluster.sh(&node, &format!("cat {admin_file}")).unwrap();
+    let left = cluster
+        .sh(
+            &node,
+            &format!("find {} -type f 2>/dev/null | sort", directories(&cluster)),
+        )
+        .unwrap();
+    let mirror_dir = cluster
+        .sh(&node, &format!("ls {MIRROR_DIR} 2>&1 || true"))
+        .unwrap();
     let pull = cluster
         .exec_output(&node, &["crictl", "pull", IMAGE])
         .unwrap();
-    sh(
-        &cluster,
-        &node,
-        &format!("crictl rmi {IMAGE}; {admin_restore}; true"),
-    );
+    cluster
+        .sh(&node, &format!("crictl rmi {IMAGE}; {admin_restore}; true"))
+        .unwrap();
     cluster.exec(&node, &["speculaire", "configure"]).unwrap();
     assert!(out.contains("removed"), "{out}");
     assert!(
@@ -458,11 +460,13 @@ fn with_neither_runtime_socket_or_both_all_three_commands_refuse_naming_both() {
 
     // Neither: the runtime's socket is moved aside for the moment the commands take.
     let aside = format!("{socket}.aside");
-    sh(&cluster, &node, &format!("mv {socket} {aside}"));
+    cluster.sh(&node, &format!("mv {socket} {aside}")).unwrap();
     let neither = std::panic::catch_unwind(|| refusals(&cluster, &node));
-    sh(&cluster, &node, &format!("mv {aside} {socket}"));
+    cluster.sh(&node, &format!("mv {aside} {socket}")).unwrap();
     // Both: a socket where the other runtime's would be.
-    sh(&cluster, &node, &format!("mkdir -p $(dirname {other})"));
+    cluster
+        .sh(&node, &format!("mkdir -p $(dirname {other})"))
+        .unwrap();
     cluster
         .exec_output(
             &node,
@@ -483,12 +487,13 @@ fn with_neither_runtime_socket_or_both_all_three_commands_refuse_naming_both() {
         },
     );
     let both = std::panic::catch_unwind(|| refusals(&cluster, &node));
-    sh(
-        &cluster,
-        &node,
-        // `-f`: a process name is cut to 15 bytes; `[s]` keeps the pattern from matching this shell.
-        &format!("pkill -f '[s]ystemd-socket-activate'; rm -f {other}; true"),
-    );
+    cluster
+        .sh(
+            &node,
+            // `-f`: a process name is cut to 15 bytes; `[s]` keeps the pattern from matching this shell.
+            &format!("pkill -f '[s]ystemd-socket-activate'; rm -f {other}; true"),
+        )
+        .unwrap();
 
     for stderr in neither.unwrap().into_iter().chain(both.unwrap()) {
         assert!(

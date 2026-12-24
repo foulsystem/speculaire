@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use e2e::logs::Entry;
 use e2e::prewarm::{Prewarm, SEEDS};
-use e2e::upstream::{Digest, Kind, Upstream};
+use e2e::upstream::{Digest, Kind, Upstream, fresh};
 use e2e::{Cluster, IpFamily, LOGGED, Runtime, poll, until};
 
 /// How long after the write every node holds the image, the reflectors polling their config every second (§ M7,
@@ -66,14 +66,11 @@ fn repository(
     nodes: &[String],
     fit: impl Fn(&BTreeSet<String>) -> bool,
 ) -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let name = fresh(&format!("e2e/prewarm-{case}"));
     // With 3 nodes and 2 seeds, each fit holds for a third of the names at least: 1000 tries all miss with odds
     // below (2/3)^1000.
     (0..1000)
-        .map(|n| format!("e2e/prewarm-{case}-{nanos}-{n}"))
+        .map(|n| format!("{name}-{n}"))
         .find(|repository| {
             fit(&seeds(
                 &format!("{}/{repository}:1", upstream.address()),
@@ -85,11 +82,7 @@ fn repository(
 
 /// The counter `series` of the node's agent, 0 before it counts.
 fn counter(cluster: &Cluster, node: &str, series: &str) -> u64 {
-    let value = cluster
-        .metrics(node)
-        .unwrap()
-        .get(series)
-        .unwrap_or_default();
+    let value = cluster.metric(node, series).unwrap();
     value.to_string().parse().unwrap()
 }
 
@@ -446,30 +439,10 @@ impl Leftovers<'_> {
         let _ = self
             .cluster
             .kubectl(&["delete", "pod", self.pod, "--ignore-not-found", "--wait"]);
-        let overrides = format!(r#"{{"spec":{{"nodeName":"{node}"}}}}"#);
         self.cluster
-            .kubectl(&[
-                "run",
-                self.pod,
-                "--image",
-                self.image,
-                "--image-pull-policy=IfNotPresent",
-                "--restart=Never",
-                &format!("--overrides={overrides}"),
-                "--command",
-                "--",
-                "sleep",
-                "3600",
-            ])
+            .run_pod(node, "default", self.pod, self.image, &[])
             .unwrap();
-        self.cluster
-            .kubectl(&[
-                "wait",
-                "--for=condition=Ready",
-                &format!("pod/{}", self.pod),
-                "--timeout=120s",
-            ])
-            .unwrap();
+        self.cluster.pod_ready("default", self.pod).unwrap();
     }
 }
 

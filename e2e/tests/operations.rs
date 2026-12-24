@@ -100,16 +100,7 @@ impl Node {
 
     /// Waits until `pod` is ready.
     fn ready(&self, namespace: &str, pod: &str) {
-        self.cluster
-            .kubectl(&[
-                "wait",
-                "-n",
-                namespace,
-                "--for=condition=Ready",
-                &format!("pod/{pod}"),
-                "--timeout=90s",
-            ])
-            .unwrap();
+        self.cluster.pod_ready(namespace, pod).unwrap();
     }
 
     /// The IDs of the node's running containers.

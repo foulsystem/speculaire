@@ -20,6 +20,12 @@ use crate::{Cluster, Failure, Install, Runtime, try_poll};
 
 /// The agent's config, where the package installs it.
 pub const CONFIG: &str = "/etc/speculaire/config.toml";
+/// The loopback mirror (D14), and the directory of its CA and its client certificate.
+pub const MIRROR: &str = "https://127.0.0.1:7480";
+/// See [`MIRROR`].
+pub const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
+/// The artifact store of the default config.
+pub const STORE: &str = "/var/lib/speculaire/artifacts";
 /// The peer API's port when `peer.address` is `"auto"` (D36).
 pub const PEER_PORT: u16 = 7481;
 /// The verification policy the agent reads by default (D8).
@@ -77,6 +83,25 @@ impl Cluster {
             Runtime::Crio => "/var/lib/speculaire/blobs/blobs/sha256",
         };
         format!("{blobs}/{}", digest.hex())
+    }
+
+    /// The file that names the plain-HTTP registry `host` in the runtime's own config, and its text.
+    #[must_use]
+    pub fn plain_http(&self, host: &str) -> (String, String) {
+        match self.runtime {
+            Runtime::Containerd => (
+                format!("/etc/containerd/certs.d/{host}/hosts.toml"),
+                format!(
+                    "server = \"http://{host}\"\n\n[host.\"http://{host}\"]\n  capabilities = [\"pull\", \"resolve\"]\n"
+                ),
+            ),
+            Runtime::Crio => (
+                format!("/etc/containers/registries.conf.d/50-e2e-{host}.conf"),
+                format!(
+                    "[[registry]]\nprefix = \"{host}\"\nlocation = \"{host}\"\ninsecure = true\n"
+                ),
+            ),
+        }
     }
 
     /// Runs `script` with `sh -c` on the node, and returns its standard output.
@@ -718,6 +743,15 @@ impl Cluster {
             .map(Metrics)
     }
 
+    /// The value of `series` in the node's metrics, 0 when its agent has not written it.
+    ///
+    /// # Errors
+    ///
+    /// When the agent does not answer.
+    pub fn metric(&self, node: &str, series: &str) -> Result<f64, Failure> {
+        Ok(self.metrics(node)?.get(series).unwrap_or(0.0))
+    }
+
     /// The node's metrics as its agent serves them now in the protobuf exposition, the only one with native histograms
     /// (D34); `None` when the agent does not answer.
     ///
@@ -973,6 +1007,7 @@ impl Drop for DropIn<'_> {
 pub struct ConfigEdit {
     cluster: Cluster,
     node: String,
+    suffix: &'static str,
 }
 
 impl Cluster {
@@ -982,21 +1017,44 @@ impl Cluster {
     ///
     /// When the config cannot be copied.
     pub fn config_edit(&self, node: &str) -> Result<ConfigEdit, Failure> {
-        // A killed run may have left its copy: that one is the config to put back.
-        self.sh(
-            node,
-            &format!(
-                "{{ test ! -f {CONFIG}.e2e || mv {CONFIG}.e2e {CONFIG}; }} && cp {CONFIG} {CONFIG}.e2e"
-            ),
-        )?;
-        Ok(ConfigEdit {
+        self.config_edit_as(node, "e2e")
+    }
+
+    /// [`Self::config_edit`] with the copy at [`CONFIG`]`.<suffix>`: two guards of one node need a suffix each, and the
+    /// later drops first.
+    ///
+    /// # Errors
+    ///
+    /// When the config cannot be copied.
+    pub fn config_edit_as(&self, node: &str, suffix: &'static str) -> Result<ConfigEdit, Failure> {
+        let edit = ConfigEdit {
             cluster: self.clone(),
             node: node.to_owned(),
-        })
+            suffix,
+        };
+        // A killed run may have left its copy: that one is the config to put back.
+        edit.restore()?;
+        self.sh(node, &format!("cp {CONFIG} {CONFIG}.{suffix}"))?;
+        Ok(edit)
     }
 }
 
 impl ConfigEdit {
+    /// Puts the config back now, for a guard that then reloads the agent; the drop finds nothing left to do.
+    ///
+    /// # Errors
+    ///
+    /// When the copy cannot be moved.
+    pub fn restore(&self) -> Result<(), Failure> {
+        let saved = format!("{CONFIG}.{}", self.suffix);
+        self.cluster
+            .sh(
+                &self.node,
+                &format!("test ! -f {saved} || mv {saved} {CONFIG}"),
+            )
+            .map(drop)
+    }
+
     /// Applies each `sed` script to the config.
     ///
     /// # Errors
@@ -1019,10 +1077,7 @@ impl ConfigEdit {
 
 impl Drop for ConfigEdit {
     fn drop(&mut self) {
-        let restored = self
-            .cluster
-            .sh(&self.node, &format!("mv {CONFIG}.e2e {CONFIG}"));
-        crate::cleanup(&self.node, [restored.map(drop)]);
+        crate::cleanup(&self.node, [self.restore()]);
     }
 }
 

@@ -3,12 +3,10 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use e2e::balancer::PORT;
-use e2e::node::PEER_PORT;
 use e2e::reflector::Holder;
-use e2e::upstream::{Digest, Image, Kind};
+use e2e::upstream::{Digest, Image, Kind, fresh};
 use e2e::{Cluster, Output, until};
 
 /// The cluster and its three nodes.
@@ -17,6 +15,7 @@ pub(crate) struct Nodes {
     pub(crate) a: String,
     pub(crate) b: String,
     pub(crate) c: String,
+    reflectors: [SocketAddr; 2],
 }
 
 impl Nodes {
@@ -32,7 +31,14 @@ impl Nodes {
         for node in [&a, &b, &c] {
             cluster.wait_connected(node).unwrap();
         }
-        Self { cluster, a, b, c }
+        let reflectors = cluster.reflector_addresses().unwrap();
+        Self {
+            cluster,
+            a,
+            b,
+            c,
+            reflectors,
+        }
     }
 
     pub(crate) fn sh(&self, node: &str, script: &str) -> String {
@@ -41,13 +47,9 @@ impl Nodes {
 
     /// A new image of the upstream with a layer of `size` bytes: no node holds its blobs.
     pub(crate) fn image(&self, size: u64) -> Image {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
         self.cluster
             .upstream(Kind::Plain)
-            .push(&format!("peers/{nanos}"), size)
+            .push(&fresh("peers"), size)
             .unwrap()
     }
 
@@ -73,25 +75,16 @@ impl Nodes {
         }
     }
 
-    /// `node` as a holder with its peer API on `"auto"`: its IP on the reflectors' family, [`PEER_PORT`].
+    /// [`Cluster::holder`] of `node`.
     pub(crate) fn holder(&self, node: &str) -> Holder {
-        let address = SocketAddr::new(self.cluster.family_address(node).unwrap(), PEER_PORT);
-        Holder {
-            node: node.to_owned(),
-            address: address.to_string(),
-        }
+        self.cluster.holder(node).unwrap()
     }
 
     /// The holders of `digest` that each reflector returns to `asker`, sorted: never `asker` itself.
-    pub(crate) fn lookups(&self, asker: &str, digest: &Digest) -> Vec<Vec<Holder>> {
+    pub(crate) fn lookups(&self, asker: &str, digest: &Digest) -> [Vec<Holder>; 2] {
         self.cluster
-            .reflectors()
-            .iter()
-            .map(|r| {
-                let address = SocketAddr::new(self.cluster.family_address(r).unwrap(), PORT);
-                self.cluster.lookup(asker, address, digest).unwrap()
-            })
-            .collect()
+            .lookups(asker, &self.reflectors, digest)
+            .unwrap()
     }
 
     /// Waits up to 10 s until every reflector returns `expected` to `asker` for each blob of `image`; returns how long
@@ -119,11 +112,7 @@ impl Nodes {
 
     /// The value of `series` on `node`'s agent, 0 when it has not written it.
     pub(crate) fn metric(&self, node: &str, series: &str) -> f64 {
-        self.cluster
-            .metrics(node)
-            .unwrap()
-            .get(series)
-            .unwrap_or(0.0)
+        self.cluster.metric(node, series).unwrap()
     }
 
     /// The upstream's `GET`s of each blob of `image`.

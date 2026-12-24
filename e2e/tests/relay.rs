@@ -13,7 +13,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use e2e::logs::{Level, tail};
-use e2e::node::ConfigEdit;
+use e2e::node::{ConfigEdit, MIRROR, MIRROR_DIR};
 use e2e::registry::{
     self, Access, Certificates, LARGE_IMAGE, PASSWORD, Proxy, Registry, TokenServer, USER,
 };
@@ -23,8 +23,6 @@ use e2e::{Cluster, IpFamily, LOGGED, Output, Runtime, TEST_IMAGE, until};
 /// What a runtime accepts of a manifest.
 const ACCEPT: &str = "-H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'";
 const CACHE: &str = "/var/lib/speculaire/blobs";
-const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
-const MIRROR: &str = "https://127.0.0.1:7480";
 
 /// The worker the test drives, and what to undo on it when the test ends, however it ends.
 struct Worker {
@@ -133,13 +131,10 @@ impl Worker {
         self.wait_ready();
     }
 
-    /// Names a registry in the worker's own config: it is pulled from without TLS verification, at `address`.
-    fn registry_conf(&mut self, tag: &str, address: &str, tls: bool) {
-        let insecure = if tls { "" } else { "insecure = true\n" };
-        self.file(
-            &format!("/etc/containers/registries.conf.d/50-e2e-{tag}.conf"),
-            &format!("[[registry]]\nprefix = \"{address}\"\nlocation = \"{address}\"\n{insecure}"),
-        );
+    /// Names the plain-HTTP registry at `address` in the worker's own config, with the mirror in front of it.
+    fn plain_http(&mut self, address: &str) {
+        let (path, text) = self.cluster.plain_http(address);
+        self.file(&path, &text);
         self.configure();
     }
 
@@ -165,11 +160,7 @@ impl Worker {
     }
 
     fn series(&self, name: &str) -> f64 {
-        self.cluster
-            .metrics(&self.name)
-            .unwrap()
-            .get(name)
-            .unwrap_or(0.0)
+        self.cluster.metric(&self.name, name).unwrap()
     }
 
     fn upstream_bytes(&self) -> f64 {
@@ -280,7 +271,7 @@ fn on_crio_a_pull_by_tag_goes_through_the_mirror_and_a_second_one_is_served_from
     };
     let upstream = seeded("open.e2e.test", TEST_IMAGE);
     let image = format!("{}/app/web:1", upstream.address());
-    worker.registry_conf("open", &upstream.address(), false);
+    worker.plain_http(&upstream.address());
     assert_eq!(worker.cached(), Vec::<String>::new());
 
     let (served, bytes) = (worker.manifests("served"), worker.upstream_bytes());
@@ -341,35 +332,18 @@ fn on_crio_a_kubelet_pod_by_tag_goes_through_the_mirror() {
     };
     let upstream = seeded("open.e2e.test", TEST_IMAGE);
     let image = format!("{}/app/web:1", upstream.address());
-    worker.registry_conf("open", &upstream.address(), false);
+    worker.plain_http(&upstream.address());
     worker
         .undo
         .push(format!("crictl rmi {image} >/dev/null 2>&1"));
     let bytes = worker.upstream_bytes();
     let pod = "speculaire-e2e-relay";
-    let overrides = format!(r#"{{"spec":{{"nodeName":"{}"}}}}"#, worker.name);
+    let always = ["--image-pull-policy=Always"];
     worker
         .cluster
-        .kubectl(&[
-            "run",
-            pod,
-            "--image",
-            &image,
-            "--image-pull-policy=Always",
-            "--restart=Never",
-            &format!("--overrides={overrides}"),
-            "--command",
-            "--",
-            "sleep",
-            "3600",
-        ])
+        .run_pod(&worker.name, "default", pod, &image, &always)
         .unwrap();
-    let ready = worker.cluster.kubectl(&[
-        "wait",
-        "--for=condition=Ready",
-        &format!("pod/{pod}"),
-        "--timeout=120s",
-    ]);
+    let ready = worker.cluster.pod_ready("default", pod);
     let _ = worker
         .cluster
         .kubectl(&["delete", "pod", pod, "--now", "--timeout=60s"]);
@@ -396,7 +370,7 @@ fn on_crio_an_image_that_needs_a_pull_secret_is_pulled_from_upstream_with_it() {
     )
     .unwrap();
     let image = format!("{}/app/web:1", basic.address());
-    worker.registry_conf("basic", &basic.address(), false);
+    worker.plain_http(&basic.address());
 
     let (fall_through, bytes) = (worker.manifests("fall_through"), worker.upstream_bytes());
     // The pod's pull secret reaches CRI-O in the pull; the mirror never sees it and the node has no login of its own.
@@ -453,7 +427,11 @@ impl Private {
             &format!("/etc/containers/certs.d/{address}/ca.crt"),
         );
         let _ = std::fs::remove_dir_all(&scratch);
-        worker.registry_conf("private", &address, true);
+        worker.file(
+            "/etc/containers/registries.conf.d/50-e2e-private.conf",
+            &format!("[[registry]]\nprefix = \"{address}\"\nlocation = \"{address}\"\n"),
+        );
+        worker.configure();
         Self {
             image: format!("{address}/app/web:1"),
             address,
@@ -575,7 +553,7 @@ fn on_crio_lowering_the_bound_of_the_blob_cache_evicts_at_the_next_fill_without_
     };
     let small = seeded("open.e2e.test", TEST_IMAGE);
     small.copy_in(LARGE_IMAGE, "app/large:1").unwrap();
-    worker.registry_conf("open", &small.address(), false);
+    worker.plain_http(&small.address());
     let first = format!("{}/app/web:1", small.address());
     assert_pulled(&worker.pull(&first, None));
     let older = worker.cached();
@@ -637,7 +615,7 @@ fn on_crio_a_corrupt_upstream_leaves_nothing_in_the_cache_and_the_client_never_g
     // A proxy that flips the 100th byte of every blob.
     let proxy = Proxy::start("proxy.e2e.test", &upstream.address(), Some(100), None).unwrap();
     let image = format!("{}/app/web:1", proxy.address());
-    worker.registry_conf("proxy", &proxy.address(), false);
+    worker.plain_http(&proxy.address());
 
     let pull = worker.pull(&image, None);
     assert!(
@@ -692,7 +670,7 @@ fn on_crio_upstreams_429_to_a_relayed_manifest_reaches_crio_and_the_pull_succeed
     let upstream = seeded("open.e2e.test", TEST_IMAGE);
     let proxy = Proxy::start("limit.e2e.test", &upstream.address(), None, None).unwrap();
     let image = format!("{}/app/web:1", proxy.address());
-    worker.registry_conf("limit", &proxy.address(), false);
+    worker.plain_http(&proxy.address());
     let since = worker.cluster.clock(&worker.name).unwrap();
     let refused = worker.manifests("refused");
     let window = Duration::from_secs(5);
@@ -764,7 +742,7 @@ fn on_crio_above_the_bound_the_least_recently_served_blobs_go_first() {
     };
     let small = seeded("open.e2e.test", TEST_IMAGE);
     small.copy_in(LARGE_IMAGE, "app/large:1").unwrap();
-    worker.registry_conf("open", &small.address(), false);
+    worker.plain_http(&small.address());
     worker.agent_config(&["s/^#max_size = .*/max_size = \"12MiB\"/"]);
     let first = format!("{}/app/web:1", small.address());
     assert_pulled(&worker.pull(&first, None));
@@ -808,7 +786,7 @@ fn on_crio_killing_the_agent_mid_pull_fails_that_pull_and_the_next_one_succeeds(
     upstream.copy_in(LARGE_IMAGE, "app/large:1").unwrap();
     // 5 MB/s a blob: the pull takes seconds.
     let proxy = Proxy::start("slow.e2e.test", &upstream.address(), None, Some(5_000_000)).unwrap();
-    worker.registry_conf("slow", &proxy.address(), false);
+    worker.plain_http(&proxy.address());
     let image = format!("{}/app/large:1", proxy.address());
     worker
         .undo
@@ -846,7 +824,7 @@ fn on_crio_the_relay_costs_at_most_18_ms_of_cpu_per_mb() {
     };
     let upstream = Registry::start("open.e2e.test", &Access::Open, None).unwrap();
     upstream.copy_in(LARGE_IMAGE, "app/large:1").unwrap();
-    worker.registry_conf("open", &upstream.address(), false);
+    worker.plain_http(&upstream.address());
     let image = format!("{}/app/large:1", upstream.address());
 
     let ticks = |worker: &Worker| -> f64 {
@@ -888,14 +866,10 @@ fn on_containerd_the_mirror_sends_no_upstream_request() {
     };
     let upstream = seeded("open.e2e.test", TEST_IMAGE);
     let address = upstream.address();
-    worker.file(
-        &format!("/etc/containerd/certs.d/{address}/hosts.toml"),
-        &format!("server = \"http://{address}\"\n\n[host.\"http://{address}\"]\n  capabilities = [\"pull\", \"resolve\"]\n"),
-    );
+    worker.plain_http(&address);
     worker
         .undo
         .push(format!("rmdir /etc/containerd/certs.d/{address}"));
-    worker.configure();
     // containerd fetches no blob it holds: wait until it collected what an earlier pull of the image left.
     worker.forget();
     let (_, index) = TEST_IMAGE.rsplit_once('@').unwrap();

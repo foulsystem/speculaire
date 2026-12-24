@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
-use e2e::node::CONFIG;
+use e2e::node::{CONFIG, ConfigEdit};
 use e2e::upstream::Kind;
 use e2e::{IpFamily, LOGGED, poll, until};
 use peers::Nodes;
@@ -35,8 +35,6 @@ const UPLOADED: &str = "speculaire_peer_upload_bytes_total";
 const SEEDED: &str = r#"speculaire_reflector_prewarm_sent_total{stage="seed"}"#;
 /// `config.poll_interval` of the e2e config: the agent applies a reload at once, and its poll at the latest.
 const POLL: Duration = Duration::from_secs(10);
-/// Where the test keeps each agent's config while it edits it.
-const SAVED: &str = "/etc/speculaire/config.toml.zones";
 /// The size of each image's one layer.
 const SIZE: u32 = 1 << 20;
 /// How long after the write every node holds a prewarmed image (D188).
@@ -46,6 +44,8 @@ const PREWARMED: Duration = Duration::from_secs(30);
 /// each agent read its node again, so that it ends with no zone.
 struct Zones {
     nodes: Nodes,
+    /// The saved config of A, B and C.
+    configs: [ConfigEdit; 3],
 }
 
 impl Zones {
@@ -65,17 +65,10 @@ impl Zones {
             ])
             .unwrap();
         assert_eq!(labels.trim(), "", "a test before left a zone label");
-        let zones = Self { nodes };
-        for node in zones.all() {
-            // A killed run may have left its copy: that one is the config to put back.
-            zones.nodes.sh(
-                node,
-                &format!(
-                    "{{ test ! -f {SAVED} || mv {SAVED} {CONFIG}; }} && cp -p {CONFIG} {SAVED}"
-                ),
-            );
-        }
-        Some(zones)
+        // Not `config_edit`: a prewarm saves the reflectors' configs at the same time.
+        let configs = [&nodes.a, &nodes.b, &nodes.c]
+            .map(|node| nodes.cluster.config_edit_as(node, "zones").unwrap());
+        Some(Self { nodes, configs })
     }
 
     fn all(&self) -> [&String; 3] {
@@ -203,8 +196,8 @@ impl Drop for Zones {
             let _ = cluster.reload_agent(node);
         }
         std::thread::sleep(Duration::from_secs(1));
-        for node in [a, b, c] {
-            let _ = cluster.exec(node, &["sh", "-c", &format!("mv {SAVED} {CONFIG}")]);
+        for (node, config) in [a, b, c].into_iter().zip(&self.configs) {
+            let _ = config.restore();
             let _ = cluster.reload_agent(node);
         }
         let deadline = Instant::now() + POLL;

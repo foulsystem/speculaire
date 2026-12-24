@@ -9,12 +9,11 @@
 )]
 
 use std::net::{IpAddr, SocketAddr};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use e2e::balancer::PORT;
 use e2e::node::{ConfigEdit, PEER_PORT};
 use e2e::reflector::Holder;
-use e2e::upstream::{Digest, Image, Kind};
+use e2e::upstream::{Digest, Image, Kind, fresh};
 use e2e::{Cluster, IpFamily, Runtime, until};
 
 /// The second worker, whose config the test may change: it is put back, and the agent restarted, when this drops.
@@ -22,7 +21,7 @@ struct Agent {
     cluster: Cluster,
     name: String,
     observer: String,
-    reflectors: Vec<SocketAddr>,
+    reflectors: [SocketAddr; 2],
     config: Option<ConfigEdit>,
 }
 
@@ -30,11 +29,7 @@ impl Agent {
     fn new() -> Self {
         let cluster = Cluster::from_env();
         let name = cluster.second_worker();
-        let reflectors = cluster
-            .reflectors()
-            .iter()
-            .map(|reflector| SocketAddr::new(cluster.family_address(reflector).unwrap(), PORT))
-            .collect();
+        let reflectors = cluster.reflector_addresses().unwrap();
         let [observer, _] = cluster.reflectors();
         let agent = Self {
             cluster,
@@ -73,13 +68,9 @@ impl Agent {
 
     /// A new image of the upstream with a layer of `size` bytes: no node holds its blobs.
     fn image(&self, size: u64) -> Image {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
         self.cluster
             .upstream(Kind::Plain)
-            .push(&format!("announce/{nanos}"), size)
+            .push(&fresh("announce"), size)
             .unwrap()
     }
 
@@ -88,15 +79,10 @@ impl Agent {
     }
 
     /// The holders each reflector returns for `digest`.
-    fn lookups(&self, digest: &Digest) -> Vec<Vec<Holder>> {
-        self.reflectors
-            .iter()
-            .map(|reflector| {
-                self.cluster
-                    .lookup(&self.observer, *reflector, digest)
-                    .unwrap()
-            })
-            .collect()
+    fn lookups(&self, digest: &Digest) -> [Vec<Holder>; 2] {
+        self.cluster
+            .lookups(&self.observer, &self.reflectors, digest)
+            .unwrap()
     }
 
     /// Waits until every reflector returns `expected` for each of `digests`, and fails past `within`.

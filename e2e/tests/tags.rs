@@ -13,12 +13,11 @@
 )]
 
 use std::net::SocketAddr;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use e2e::balancer::PORT;
-use e2e::node::{ConfigEdit, PEER_PORT, addresses};
+use e2e::node::{ConfigEdit, addresses};
 use e2e::reflector::Holder;
-use e2e::upstream::{Digest, Image, Kind, Upstream};
+use e2e::upstream::{Digest, Image, Kind, Upstream, fresh};
 use e2e::{Cluster, LOGGED, until};
 
 const PEER: &str = r#"speculaire_tag_lookups_total{result="peer"}"#;
@@ -31,6 +30,7 @@ struct Nodes {
     a: String,
     b: String,
     c: String,
+    reflectors: [SocketAddr; 2],
 }
 
 impl Nodes {
@@ -42,12 +42,14 @@ impl Nodes {
             cluster.control_plane(),
         );
         let upstream = cluster.upstream(Kind::Plain);
+        let reflectors = cluster.reflector_addresses().unwrap();
         Self {
             cluster,
             upstream,
             a,
             b,
             c,
+            reflectors,
         }
     }
 
@@ -77,11 +79,7 @@ impl Nodes {
 
     /// The value of `series` on `node`'s agent, 0 when it has not written it.
     fn metric(&self, node: &str, series: &str) -> f64 {
-        self.cluster
-            .metrics(node)
-            .unwrap()
-            .get(series)
-            .unwrap_or(0.0)
+        self.cluster.metric(node, series).unwrap()
     }
 
     /// How many requests of `node` upstream has answered for the manifest `<repository>:<tag>` by its tag, or for a
@@ -114,23 +112,12 @@ impl Nodes {
         let key = self.key(reference);
         let expected: Vec<Holder> = expected
             .iter()
-            .map(|node| Holder {
-                node: (*node).to_owned(),
-                address: SocketAddr::new(self.cluster.family_address(node).unwrap(), PEER_PORT)
-                    .to_string(),
-            })
+            .map(|node| self.cluster.holder(node).unwrap())
             .collect();
-        let reflectors: Vec<SocketAddr> = self
-            .cluster
-            .reflectors()
-            .iter()
-            .map(|r| SocketAddr::new(self.cluster.family_address(r).unwrap(), PORT))
-            .collect();
-        let lookups = || -> Vec<Vec<Holder>> {
-            reflectors
-                .iter()
-                .map(|r| self.cluster.lookup(&self.b, *r, &key).unwrap())
-                .collect()
+        let lookups = || {
+            self.cluster
+                .lookups(&self.b, &self.reflectors, &key)
+                .unwrap()
         };
         until(
             Duration::from_secs(90),
@@ -141,11 +128,7 @@ impl Nodes {
 
     /// Pushes a new image, which no node holds, and returns it with its `<repository>:<tag>` upstream.
     fn push(&self) -> (Image, String) {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let repository = format!("tags/{nanos}");
+        let repository = fresh("tags");
         let image = self.upstream.push(&repository, 1 << 10).unwrap();
         (image, format!("{repository}:1"))
     }
