@@ -40,12 +40,13 @@ enum Act {
 }
 
 /// The page's command blocks, in order: each block's first line starts with the text, and the test does the act.
-const STEPS: [(&str, Act); 15] = [
+const STEPS: [(&str, Act); 16] = [
     ("kind create cluster", Act::Skip),
     ("for node in $(kind get nodes", Act::Skip),
     ("curl -fsSLO", Act::Values),
     ("reflector=$(kubectl get node", Act::Run),
     ("agent() {", Act::Check(ready)),
+    ("for node in speculaire-worker", Act::Run),
     ("kubectl run first", Act::Run),
     (
         "status speculaire-worker2 /metrics",

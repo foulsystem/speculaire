@@ -59,6 +59,17 @@ status() { kubectl get --raw "/api/v1/namespaces/kube-system/pods/$(agent "$1"):
 status speculaire-worker /readyz
 ```
 
+A ready agent may not stream to the reflector yet: one that started before the reflector waits up to 10 s between its attempts (D275), and its pulls go to upstream until then. Wait until each worker's agent streams, `speculaire_reflector_connected` at `1`:
+
+```sh
+for node in speculaire-worker speculaire-worker2; do
+  for attempt in $(seq 45); do
+    status "$node" /metrics | grep '^speculaire_reflector_connected{.*} 1$' >/dev/null && break
+    sleep 2
+  done
+done
+```
+
 ## 4. Pull from a peer
 
 Run a pod on the first worker, then the same image on the second. The second worker's agent asks the reflector who holds the image, and fetches it from the first:
