@@ -1,6 +1,7 @@
 //! The peer API over real mutual TLS with node identities, against content in memory and the blob cache.
 
 use std::collections::HashMap;
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 

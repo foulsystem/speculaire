@@ -26,7 +26,7 @@ use futures_util::stream::FuturesUnordered;
 use futures_util::{Stream, StreamExt as _};
 use http::header::{CONTENT_LENGTH, CONTENT_RANGE, RANGE};
 use http::{HeaderMap, Request, StatusCode};
-use http_body_util::{BodyExt as _, Empty};
+use http_body_util::{BodyExt as _, Empty, Limited};
 use hyper::body::Incoming;
 use opentelemetry::trace::TraceContextExt as _;
 use speculaire_oci::hash::Hash;
@@ -758,6 +758,26 @@ async fn ask(
         .map_err(|err| failed(holder, &err))?;
     let size = read_head(response.status(), response.headers(), offset)?;
     Ok((response.into_body(), size))
+}
+
+/// What `holder` serves at `path`, whole; `None` when it gives nothing, more than a manifest may be, or another length
+/// than it says.
+async fn small(client: &links::Client, holder: &Holder, path: &str) -> Option<Bytes> {
+    let (body, size) = ask(client, holder, path, 0).await.ok()?;
+    let Some(limit) = usize::try_from(size)
+        .ok()
+        .filter(|_| size <= manifest::MAX_SIZE)
+    else {
+        debug!(node = %holder.node, path, size, "a peer's answer is larger than a manifest");
+        return None;
+    };
+    match Limited::new(body, limit).collect().await {
+        Ok(collected) => Some(collected.to_bytes()).filter(|bytes| bytes.len() == limit),
+        Err(err) => {
+            debug!(node = %holder.node, path, error = %err, "a peer's answer broke off or is too large");
+            None
+        }
+    }
 }
 
 fn failed(holder: &Holder, err: &(dyn std::error::Error + 'static)) -> Fetched {

@@ -88,20 +88,21 @@ impl Drop for Open {
     }
 }
 
-/// A response's body that keeps its request [`Open`] until hyper drops it, at its end or as the client goes.
-struct Held {
-    body: Body,
-    _open: Open,
+/// A body that keeps `guard` until hyper drops it: at its end, or as the client goes.
+pub(crate) struct Guarded<B, G> {
+    pub(crate) body: B,
+    #[expect(dead_code, reason = "held for its drop")]
+    pub(crate) guard: G,
 }
 
-impl hyper::body::Body for Held {
-    type Data = Bytes;
-    type Error = io::Error;
+impl<B: hyper::body::Body + Unpin, G: Unpin> hyper::body::Body for Guarded<B, G> {
+    type Data = B::Data;
+    type Error = B::Error;
 
     fn poll_frame(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+    ) -> Poll<Option<Result<Frame<B::Data>, B::Error>>> {
         Pin::new(&mut self.get_mut().body).poll_frame(cx)
     }
 
@@ -162,7 +163,7 @@ impl<P: Pulls> Api for Mirror<P> {
         async move {
             handle(self, request)
                 .await
-                .map(|body| Body::new(Held { body, _open: open }))
+                .map(|body| Body::new(Guarded { body, guard: open }))
         }
     }
 }
