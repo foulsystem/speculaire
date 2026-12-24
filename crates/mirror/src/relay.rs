@@ -398,8 +398,13 @@ impl Relay {
         if !self.known.has(digest, pull.name) {
             return Answer::Missing;
         }
-        if self.cache.contains(digest) {
-            return from_content(&*self.cache, Kind::Blob, digest, pull.head, pull.range).await;
+        // A blob the cache lost or cannot read is fetched again: CRI-O has no other source for it (D66).
+        match from_content(&*self.cache, Kind::Blob, digest, pull.head, pull.range).await {
+            Answer::Missing => {}
+            Answer::Failed(err) => {
+                warn!(error = %err, %digest, "the blob cache cannot read a blob: it is fetched again");
+            }
+            answer => return answer,
         }
         // A whole blob comes from a peer that holds it before upstream (D67), when a manifest gave its size, which the
         // peer must say (D306); a head or a range does not.
