@@ -166,7 +166,7 @@ impl From<Request> for proto::AgentMessage {
                 proto::Delta::of(delta.seq, &delta.added, &delta.removed),
             ),
             Request::Lookup(lookup) => agent_message::Message::Lookup(proto::LookupRequest {
-                digest: lookup.digest.to_string(),
+                digest: lookup.digest.text(),
                 id: lookup.id,
             }),
             Request::Members => agent_message::Message::Members(proto::MembersRequest {}),
@@ -226,7 +226,7 @@ impl proto::LookupResponse {
 }
 
 fn texts(digests: &[Key]) -> Vec<String> {
-    digests.iter().map(ToString::to_string).collect()
+    digests.iter().map(Key::text).collect()
 }
 
 /// A digest an agent sent: `<algorithm>:<encoded>`, with an algorithm the OCI image spec registers.
