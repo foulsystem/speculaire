@@ -21,6 +21,7 @@ use prost::Message as _;
 use speculaire_oci::reference::Digest;
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
+use tracing::debug;
 
 use super::events::{BACKLOG, Lost, forward};
 use super::{Containerd, NAMESPACE, with_namespace};
@@ -104,6 +105,17 @@ impl Containerd {
         self.keep_every(store, RECONCILE).await;
     }
 
+    /// The target of the image named `name`, asked of containerd itself: for a name a [`Store`] lacks, whose image may be
+    /// newer than its copy. `None` too when containerd does not answer.
+    pub(crate) async fn image(&self, name: &str) -> Option<Digest> {
+        get(self.channel().await?, name.to_owned())
+            .await
+            .unwrap_or_else(|status| {
+                debug!(name, %status, "containerd's image store does not answer");
+                None
+            })
+    }
+
     /// [`Containerd::keep`], listing every `every`.
     async fn keep_every(&self, store: &Store, every: Duration) {
         self.follow("images", std::future::pending(), || {
@@ -180,19 +192,28 @@ async fn apply(channel: Channel, images: &mut Images, event: Event) -> Result<()
         }
         Event::Changed(name) => name,
     };
-    let mut request = Request::new(GetImageRequest { name: name.clone() });
-    with_namespace(&mut request);
-    let found = match ImagesClient::new(channel).get(request).await {
-        Ok(response) => response.into_inner().image.and_then(target),
+    match get(channel, name.clone()).await? {
+        Some(digest) => images.insert(name.into(), digest),
         // Deleted since: its delete event follows.
-        Err(status) if status.code() == Code::NotFound => None,
-        Err(status) => return Err(status),
-    };
-    match found {
-        Some((name, digest)) => images.insert(name, digest),
         None => images.remove(name.as_str()),
     };
     Ok(())
+}
+
+/// The target of the image of [`NAMESPACE`] named `name`: `None` when there is no such image, or its digest does not
+/// parse.
+async fn get(channel: Channel, name: String) -> Result<Option<Digest>, Status> {
+    let mut request = Request::new(GetImageRequest { name });
+    with_namespace(&mut request);
+    match ImagesClient::new(channel).get(request).await {
+        Ok(response) => Ok(response
+            .into_inner()
+            .image
+            .and_then(target)
+            .map(|(_, digest)| digest)),
+        Err(status) if status.code() == Code::NotFound => Ok(None),
+        Err(status) => Err(status),
+    }
 }
 
 /// The name and target digest of `image`, if the digest parses.
