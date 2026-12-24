@@ -16,7 +16,6 @@ use speculaire_mirror::fetch::{self, Fetcher, Holder};
 use speculaire_mirror::listed::Listed;
 use speculaire_mirror::peer::Uploads;
 use speculaire_mirror::relay::Relay;
-use speculaire_mirror::space::Space;
 use speculaire_mirror::tls::Tls;
 use speculaire_mirror::{Local, Serving};
 use speculaire_oci::platform::Host;
@@ -488,10 +487,7 @@ impl Mirror {
     /// `mirror.check_access` the next manifest (D310).
     fn apply(&self, config: &Config) {
         if let Some(relay) = &self.relay {
-            relay
-                .cache()
-                .space()
-                .set_max(config.blob_cache.max_size.get());
+            relay.cache().set_max(config.blob_cache.max_size.get());
         }
         self.uploads.set_limit(config.peer.max_uploads.get());
         self.fetcher.set(fetch_settings(config));
@@ -623,8 +619,7 @@ async fn start_mirror(
             )
         }
         Fallback::Relay => {
-            let space = Space::new(config.blob_cache.max_size.get());
-            let cache = Cache::open(blobs, space)
+            let cache = Cache::open(blobs, config.blob_cache.max_size.get())
                 .with_context(|| format!("opening the blob cache {}", blobs.display()))?;
             let relay = Arc::new(Relay::new(
                 cache,
@@ -1267,7 +1262,7 @@ mod tests {
                 String::new(),
             ));
             let relay = Arc::new(Relay::new(
-                Cache::open(dir.path(), Space::new(1 << 30)).unwrap(),
+                Cache::open(dir.path(), 1 << 30).unwrap(),
                 fetcher.clone(),
                 Arc::new(ContainerdRegistries::new(
                     &speculaire_runtime::paths::Paths::under(dir.path()),
@@ -1297,10 +1292,7 @@ mod tests {
             let config = Config::default();
             assert_ne!(config.blob_cache.max_size.get(), 1 << 30);
             mirror.apply(&config);
-            assert_eq!(
-                relay.cache().space().max(),
-                config.blob_cache.max_size.get()
-            );
+            assert_eq!(relay.cache().max(), config.blob_cache.max_size.get());
             assert_eq!(mirror.uploads.limit(), config.peer.max_uploads.get().get());
             assert_eq!(mirror.fetcher.settings(), fetch_settings(&config));
             // No registry config names a source: a check closes every manifest.
