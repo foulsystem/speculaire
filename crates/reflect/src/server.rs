@@ -496,6 +496,8 @@ fn answer(
                 None
             }
             Ok(Some(Reply::Resync)) => Some(reflector_message::Message::Resync(proto::Resync {})),
+            // `Reflector::stop` emptied the index: no later connection took over.
+            Err(Rejection::Superseded) if api.stop.is_cancelled() => return Err(stopping()),
             Err(Rejection::Superseded) => {
                 return Err(refused(
                     proto::Reason::Superseded,
@@ -570,6 +572,52 @@ fn reject(node: &str, reason: Reason, why: &dyn std::fmt::Display) -> proto::Ref
         Reason::Malformed => proto::Reason::Malformed,
     };
     refused(code, &format!("connection of node {node:?} refused: {why}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::{Announcement, Hello, Snapshot};
+
+    /// `stop` empties the index: an announcement read after that finds its entry gone, as if superseded (D132).
+    #[test]
+    fn an_announcement_a_stopping_reflector_reads_is_refused_as_stopping() {
+        let api = Api {
+            index: Arc::default(),
+            streams: Arc::default(),
+            settings: Arc::new(Settings::new(Vec::new())),
+            members: proto::MembersResponse::default(),
+            series: ServerSeries::new(),
+            stop: CancellationToken::new(),
+            held: mpsc::channel(1).0,
+        };
+        let mut session = Session::new(
+            Arc::clone(&api.index),
+            Arc::clone(&api.settings),
+            Arc::clone(&api.streams),
+            Arc::from("a"),
+        );
+        let mut announce = |announcement| {
+            let message = Request::Announcement(announcement).into();
+            answer(&api, &mut session, message, Instant::now())
+        };
+        let hello = Announcement::Hello(Hello {
+            version: PROTOCOL_VERSION,
+            node: "a".to_owned(),
+            peer: SocketAddr::from(([10, 0, 0, 1], 7481)),
+            zone: None,
+        });
+        assert_eq!(announce(hello), Ok(None));
+
+        api.stop.cancel();
+        api.index.close();
+        let snapshot = Announcement::Snapshot(Snapshot {
+            digests: Vec::new(),
+            last: true,
+            seq: 0,
+        });
+        assert_eq!(announce(snapshot), Err(stopping()));
+    }
 }
 
 /// The loop of a connection and its outbox under Shuttle's schedules (D183): `just shuttle`.
