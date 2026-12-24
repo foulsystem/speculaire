@@ -22,7 +22,6 @@ use crate::api::{
 use crate::create;
 use crate::mux::{Connection, Connections, Mux, MuxError};
 use crate::ttrpc::{self, Call, CallError, Request, RequestError, Status, code};
-use crate::version::{self, InferError};
 
 /// The name the plugin registers under, which `required_plugins` names (D9).
 pub const NAME: &str = "speculaire";
@@ -53,27 +52,10 @@ pub struct Configuration {
     pub runtime_name: String,
     /// The runtime's version.
     pub runtime_version: String,
-    /// The NRI version the runtime links.
-    pub nri_version: NriVersion,
+    /// The NRI version the runtime announced: empty on CRI-O 1.35 and 1.36 (D64).
+    pub nri_version: String,
     /// How long the runtime waits for each answer.
     pub request_timeout: Duration,
-}
-
-/// The NRI version a runtime links (D15, D64).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NriVersion {
-    /// As the runtime announced it.
-    Announced(String),
-    /// Inferred from the runtime's name and version, as NRI does, since the runtime announced none.
-    Inferred(&'static str),
-    /// Neither announced nor inferred: what the runtime announced (empty, [`version::UNKNOWN`] or
-    /// [`version::DEVEL`]), and why inference failed.
-    Unknown {
-        /// What the runtime announced.
-        announced: String,
-        /// Why inference failed.
-        error: InferError,
-    },
 }
 
 /// A handler's answer to a CreateContainer request.
@@ -431,8 +413,7 @@ fn reply(answer: Answer) -> Reply {
     }
 }
 
-/// Configure's request read: the runtime's NRI version inferred when unannounced, as NRI's stub does
-/// (`pkg/stub/stub.go:671-680`).
+/// Configure's request read.
 fn configuration(request: ConfigureRequest) -> Configuration {
     let ConfigureRequest {
         runtime_name,
@@ -441,18 +422,6 @@ fn configuration(request: ConfigureRequest) -> Configuration {
         nri_version,
         ..
     } = request;
-    let nri_version = match nri_version.as_str() {
-        "" | version::UNKNOWN | version::DEVEL => {
-            match version::infer(&runtime_name, &runtime_version) {
-                Ok(inferred) => NriVersion::Inferred(inferred),
-                Err(error) => NriVersion::Unknown {
-                    announced: nri_version,
-                    error,
-                },
-            }
-        }
-        _ => NriVersion::Announced(nri_version),
-    };
     Configuration {
         runtime_name,
         runtime_version,
@@ -667,7 +636,7 @@ mod tests {
             [Configuration {
                 runtime_name: "cri-o".to_owned(),
                 runtime_version: "v1.35.10".to_owned(),
-                nri_version: NriVersion::Inferred("v0.11.0"),
+                nri_version: String::new(),
                 request_timeout: Duration::from_millis(1500),
             }]
         );
@@ -714,41 +683,9 @@ mod tests {
     }
 
     #[test]
-    fn configure_infers_the_nri_version_only_when_unannounced() {
-        let read = |name: &str, version: &str, nri: &str| {
-            configuration(ConfigureRequest {
-                runtime_name: name.to_owned(),
-                runtime_version: version.to_owned(),
-                request_timeout: 2000,
-                nri_version: nri.to_owned(),
-                ..ConfigureRequest::default()
-            })
-        };
-        let announced = read("containerd", "v2.4.2", "v0.12.3");
-        assert_eq!(
-            announced.nri_version,
-            NriVersion::Announced("v0.12.3".to_owned())
-        );
-        assert_eq!(announced.request_timeout, Duration::from_secs(2));
-        // A runtime that announces no request timeout waits NRI's default, not none.
-        let unannounced = configuration(ConfigureRequest {
-            request_timeout: 0,
-            ..ConfigureRequest::default()
-        });
+    fn a_runtime_that_announces_no_request_timeout_waits_nris_default() {
+        let unannounced = configuration(ConfigureRequest::default());
         assert_eq!(unannounced.request_timeout, REQUEST_TIMEOUT);
-        for nri in ["", version::UNKNOWN, version::DEVEL] {
-            assert_eq!(
-                read("containerd", "v2.4.2", nri).nri_version,
-                NriVersion::Inferred("v0.11.0")
-            );
-            assert_eq!(
-                read("docker", "v1", nri).nri_version,
-                NriVersion::Unknown {
-                    announced: nri.to_owned(),
-                    error: InferError::UnknownRuntime("docker".to_owned())
-                }
-            );
-        }
     }
 
     #[tokio::test]

@@ -1,6 +1,5 @@
-//! The NRI subcommands of `speculaire-oracle` against NRI's own code (D29, D70): `nri-version` against the
-//! inference table of `pkg/api`, and `nri-runtime` against NRI's own `pkg/stub` plugin and a client that reads the raw
-//! mode's frames. Without `SPECULAIRE_ORACLE` the tests skip, as in `just check`; `just oracle` sets it.
+//! The NRI subcommand of `speculaire-oracle` against NRI's own code (D29, D70): `nri-runtime` against NRI's own
+//! `pkg/stub` plugin and a client that reads the raw mode's frames. Without `SPECULAIRE_ORACLE` the tests skip, as in `just check`; `just oracle` sets it.
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
@@ -9,9 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use speculaire_oracle_harness::Oracle;
-use speculaire_oracle_harness::nri::{
-    Container, Create, Image, Pod, Start, State, Stub, Verdict, VersionAnswer, VersionCase,
-};
+use speculaire_oracle_harness::nri::{Container, Create, Image, Pod, Start, State, Stub, Verdict};
 
 /// The longest payload of NRI's mux (`pkg/net/multiplex/mux.go:142` at v0.12.3).
 const MAX_PAYLOAD: usize = 10 + (4 << 20);
@@ -52,31 +49,6 @@ fn create() -> Create {
         ..Container::default()
     };
     Create { pod, container }
-}
-
-#[test]
-fn nri_infers_the_version_each_runtime_links() {
-    let Some(oracle) = Oracle::from_env_or_skip() else {
-        return;
-    };
-    let case = |runtime: &str, version: &str| VersionCase {
-        runtime: runtime.to_owned(),
-        version: version.to_owned(),
-    };
-    let cases = [
-        case("containerd", "v2.3.7"),
-        case("containerd", "v2.4.2"),
-        case("cri-o", "v1.35.10"),
-        case("docker", "v29.0.0"),
-    ];
-    let answers: Vec<VersionAnswer> = oracle.ask("nri-version", &cases).unwrap();
-    let v0_11 = VersionAnswer::NriVersion("v0.11.0".to_owned());
-    assert_eq!(answers[..3], [v0_11.clone(), v0_11.clone(), v0_11]);
-    assert!(
-        matches!(&answers[3], VersionAnswer::Error(e) if e.contains("docker")),
-        "{:?}",
-        answers[3]
-    );
 }
 
 #[test]

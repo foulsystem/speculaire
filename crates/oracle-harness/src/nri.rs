@@ -1,6 +1,6 @@
-//! The NRI subcommands (D29): `nri-version` answers NRI's inference of a runtime's NRI version, and `nri-runtime` is
-//! a session with an NRI runtime on `pkg/adaptation`, which drives plugins as containerd and CRI-O do, or with its raw
-//! mode, which writes the two frames `pkg/adaptation` never sends: one over `maxPayloadSize`, and a stall.
+//! The NRI subcommand (D29): `nri-runtime` is a session with an NRI runtime on `pkg/adaptation`, which drives plugins
+//! as containerd and CRI-O do, or with its raw mode, which writes the two frames `pkg/adaptation` never sends: one over
+//! `maxPayloadSize`, and a stall.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -13,25 +13,6 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{Error, Oracle, answer};
-
-/// One `nri-version` case: a runtime as `Configure` names it, and its version.
-#[derive(Debug, Clone, Serialize)]
-pub struct VersionCase {
-    /// `containerd` or `cri-o`.
-    pub runtime: String,
-    /// As `v2.4.2`.
-    pub version: String,
-}
-
-/// NRI's answer to a [`VersionCase`] (`pkg/api/version.go:35` at v0.12.3).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum VersionAnswer {
-    /// The NRI version the runtime links, as `v0.11.0`.
-    NriVersion(String),
-    /// Why NRI cannot tell.
-    Error(String),
-}
 
 /// How a runtime starts: what it announces in `Configure`, and its limits.
 #[derive(Debug, Clone, Serialize)]
