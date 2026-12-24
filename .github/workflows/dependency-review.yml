@@ -1,4 +1,4 @@
-# The dependencies a pull request adds or changes, checked against the GitHub Advisory Database (D314). No path
+# The dependencies a pull request adds or changes, checked against the GitHub Advisory Database (D315). No path
 # filter: the ruleset requires its check on every pull request.
 name: dependency-review
 
