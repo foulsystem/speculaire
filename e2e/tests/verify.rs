@@ -12,15 +12,13 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::logs::{Entry, Level, tail};
-use e2e::node::{CONFIG, POLICY, TRUSTED_ROOT, rmi};
+use e2e::node::{CONFIG, MIRROR, MIRROR_DIR, POLICY, STORE, TRUSTED_ROOT, rmi};
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, UNSIGNED, Upstream, runnable_policy};
 use e2e::{Cluster, IpFamily, LOGGED, Runtime, poll, until};
 use serde_json::Value;
 use speculaire_artifacts::store::Artifact;
 use speculaire_artifacts::testing::{self, Layout};
 use speculaire_oci::platform::Host;
-
-const STORE: &str = "/var/lib/speculaire/artifacts";
 
 /// How long after its pull a fixture's record may take.
 const WITHIN: Duration = Duration::from_secs(30);
@@ -520,10 +518,6 @@ fn an_image_whose_artifacts_no_source_serves_is_unverifiable_until_a_peer_discov
     );
 }
 
-/// The loopback mirror (D14), and the directory of its client certificate.
-const MIRROR: &str = "https://127.0.0.1:7480";
-const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
-
 /// Sets the worker's `artifacts.grace` to `secs` while it lives, the agent restarted by the caller: dropping it sets
 /// the default back, for the [`Worker`] dropped after it to restart the agent.
 struct Grace<'a>(&'a Worker);
@@ -897,29 +891,11 @@ fn a_pod_runs_the_runnable_fixture_which_speculaire_verify_on_its_node_allows() 
         .unwrap();
     worker.forget(std::slice::from_ref(&case));
     let pod = "speculaire-e2e-runnable";
-    let overrides = format!(r#"{{"spec":{{"nodeName":"{}"}}}}"#, worker.name);
-
+    let always = ["--image-pull-policy=Always"];
     cluster
-        .kubectl(&[
-            "run",
-            pod,
-            "--image",
-            &image,
-            "--image-pull-policy=Always",
-            "--restart=Never",
-            &format!("--overrides={overrides}"),
-            "--command",
-            "--",
-            "sleep",
-            "3600",
-        ])
+        .run_pod(&worker.name, "default", pod, &image, &always)
         .unwrap();
-    let ready = cluster.kubectl(&[
-        "wait",
-        "--for=condition=Ready",
-        &format!("pod/{pod}"),
-        "--timeout=120s",
-    ]);
+    let ready = cluster.pod_ready("default", pod);
     let _ = cluster.kubectl(&["delete", "pod", pod, "--now", "--timeout=60s"]);
     ready.unwrap();
     // Pulled by digest, the image escapes `rmi`, and the agent would verify it in the next test. CRI-O removes it only

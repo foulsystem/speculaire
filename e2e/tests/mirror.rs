@@ -1,13 +1,8 @@
 //! The mirror on every node (D14, D45, D66): who it lets in, how fast it falls through, and what it counts.
-#![expect(
-    clippy::unwrap_used,
-    reason = "the helpers of a test fail it by panicking"
-)]
 
+use e2e::node::{MIRROR, MIRROR_DIR};
 use e2e::{Cluster, Runtime};
 
-const MIRROR: &str = "https://127.0.0.1:7480";
-const DIR: &str = "/var/lib/speculaire/mirror";
 /// A digest that no node holds.
 const UNHELD: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
 /// An image no other suite pulls (`configure.rs` has its own).
@@ -22,28 +17,20 @@ const fn manifest_result(runtime: Runtime) -> &'static str {
     }
 }
 
-fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
-    cluster.exec(node, &["sh", "-c", script]).unwrap()
-}
-
-/// The value of a series of the node's `/metrics`, 0 when it is not there.
-fn series(cluster: &Cluster, node: &str, name: &str) -> f64 {
-    cluster.metrics(node).unwrap().get(name).unwrap_or(0.0)
-}
-
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_mirror_serves_a_client_with_the_local_certificate_and_refuses_one_without() {
     let cluster = Cluster::from_env();
     for node in cluster.nodes().unwrap() {
         let node = node.name;
-        let with = sh(
-            &cluster,
-            &node,
-            &format!(
-                "curl -s -o /dev/null -w '%{{http_code}}' --cacert {DIR}/ca.crt --cert {DIR}/client.pem {MIRROR}/v2/"
-            ),
-        );
+        let with = cluster
+            .sh(
+                &node,
+                &format!(
+                    "curl -s -o /dev/null -w '%{{http_code}}' --cacert {MIRROR_DIR}/ca.crt --cert {MIRROR_DIR}/client.pem {MIRROR}/v2/"
+                ),
+            )
+            .unwrap();
         assert_eq!(with.trim(), "200", "{node}");
         let without = cluster
             .exec_output(
@@ -54,7 +41,7 @@ fn the_mirror_serves_a_client_with_the_local_certificate_and_refuses_one_without
                     "-o",
                     "/dev/null",
                     "--cacert",
-                    &format!("{DIR}/ca.crt"),
+                    &format!("{MIRROR_DIR}/ca.crt"),
                     &format!("{MIRROR}/v2/"),
                 ],
             )
@@ -73,7 +60,7 @@ fn the_mirror_serves_a_client_with_the_local_certificate_and_refuses_one_without
                     "-o",
                     "/dev/null",
                     "--cert",
-                    &format!("{DIR}/client.pem"),
+                    &format!("{MIRROR_DIR}/client.pem"),
                     &format!("{MIRROR}/v2/"),
                 ],
             )
@@ -92,19 +79,21 @@ fn the_mirror_serves_a_client_with_the_local_certificate_and_refuses_one_without
 fn a_digest_the_node_does_not_hold_falls_through_in_under_25_ms_at_p99() {
     let cluster = Cluster::from_env();
     let node = cluster.first_worker();
-    let before = series(
-        &cluster,
-        &node,
-        r#"speculaire_mirror_requests_total{kind="blob",result="fall_through"}"#,
-    );
+    let before = cluster
+        .metric(
+            &node,
+            r#"speculaire_mirror_requests_total{kind="blob",result="fall_through"}"#,
+        )
+        .unwrap();
     // One connection, 1000 requests: curl reuses it for the URLs of one invocation.
-    let times = sh(
-        &cluster,
-        &node,
-        &format!(
-            "curl -s -o /dev/null -w '%{{time_total}}\\n' --cacert {DIR}/ca.crt --cert {DIR}/client.pem '{MIRROR}/v2/library/busybox/blobs/sha256:0000000000000000000000000000000000000000000000000000000000000[000-999]'"
-        ),
-    );
+    let times = cluster
+        .sh(
+            &node,
+            &format!(
+                "curl -s -o /dev/null -w '%{{time_total}}\\n' --cacert {MIRROR_DIR}/ca.crt --cert {MIRROR_DIR}/client.pem '{MIRROR}/v2/library/busybox/blobs/sha256:0000000000000000000000000000000000000000000000000000000000000[000-999]'"
+            ),
+        )
+        .unwrap();
     let mut seconds: Vec<f64> = times.lines().map(|l| l.trim().parse().unwrap()).collect();
     assert_eq!(seconds.len(), 1000, "{times}");
     seconds.sort_by(f64::total_cmp);
@@ -119,23 +108,25 @@ fn a_digest_the_node_does_not_hold_falls_through_in_under_25_ms_at_p99() {
         seconds[500],
         seconds[999]
     );
-    let after = series(
-        &cluster,
-        &node,
-        r#"speculaire_mirror_requests_total{kind="blob",result="fall_through"}"#,
-    );
+    let after = cluster
+        .metric(
+            &node,
+            r#"speculaire_mirror_requests_total{kind="blob",result="fall_through"}"#,
+        )
+        .unwrap();
     assert!(
         after - before >= 1000.0,
         "the counter went from {before} to {after}"
     );
     // The unheld manifest of a digest too.
-    let status = sh(
-        &cluster,
-        &node,
-        &format!(
-            "curl -s -o /dev/null -w '%{{http_code}}' --cacert {DIR}/ca.crt --cert {DIR}/client.pem {MIRROR}/v2/x/manifests/{UNHELD}"
-        ),
-    );
+    let status = cluster
+        .sh(
+            &node,
+            &format!(
+                "curl -s -o /dev/null -w '%{{http_code}}' --cacert {MIRROR_DIR}/ca.crt --cert {MIRROR_DIR}/client.pem {MIRROR}/v2/x/manifests/{UNHELD}"
+            ),
+        )
+        .unwrap();
     assert_eq!(status.trim(), "404");
 }
 
@@ -144,18 +135,20 @@ fn a_digest_the_node_does_not_hold_falls_through_in_under_25_ms_at_p99() {
 fn a_pull_goes_through_the_mirror() {
     let cluster = Cluster::from_env();
     let node = cluster.second_worker();
-    sh(
-        &cluster,
-        &node,
-        &format!("crictl rmi {IMAGE} >/dev/null 2>&1; true"),
-    );
-    let manifests = |cluster: &Cluster| series(cluster, &node, manifest_result(cluster.runtime()));
+    cluster
+        .sh(&node, &format!("crictl rmi {IMAGE} >/dev/null 2>&1; true"))
+        .unwrap();
+    let manifests = |cluster: &Cluster| {
+        cluster
+            .metric(&node, manifest_result(cluster.runtime()))
+            .unwrap()
+    };
     let before = manifests(&cluster);
     let pull = cluster
         .exec_output(&node, &["crictl", "pull", IMAGE])
         .unwrap();
     let after = manifests(&cluster);
-    sh(&cluster, &node, &format!("crictl rmi {IMAGE}"));
+    cluster.sh(&node, &format!("crictl rmi {IMAGE}")).unwrap();
     assert!(pull.success, "{pull:?}");
     assert!(
         after > before,
@@ -168,7 +161,9 @@ fn a_pull_goes_through_the_mirror() {
 fn the_mirror_metrics_are_exported() {
     let cluster = Cluster::from_env();
     let node = cluster.first_worker();
-    let text = sh(&cluster, &node, "curl -sf http://127.0.0.1:7482/metrics");
+    let text = cluster
+        .sh(&node, "curl -sf http://127.0.0.1:7482/metrics")
+        .unwrap();
     for name in [
         r#"speculaire_mirror_requests_total{kind="blob",result="served"}"#,
         r#"speculaire_mirror_requests_total{kind="referrers",result="error"}"#,
@@ -180,10 +175,11 @@ fn the_mirror_metrics_are_exported() {
         );
     }
     // The histogram is native: protobuf only.
-    let protobuf = sh(
-        &cluster,
-        &node,
-        "curl -sf -H 'Accept: application/vnd.google.protobuf; proto=io.prometheus.client.MetricFamily; encoding=delimited' http://127.0.0.1:7482/metrics | grep -a -c speculaire_mirror_first_byte_seconds",
-    );
+    let protobuf = cluster
+        .sh(
+            &node,
+            "curl -sf -H 'Accept: application/vnd.google.protobuf; proto=io.prometheus.client.MetricFamily; encoding=delimited' http://127.0.0.1:7482/metrics | grep -a -c speculaire_mirror_first_byte_seconds",
+        )
+        .unwrap();
     assert!(protobuf.trim() != "0", "{protobuf}");
 }

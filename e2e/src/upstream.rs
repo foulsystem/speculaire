@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use start::{
     AGENT_IMAGE, COSIGN_PUBLIC_KEY, CRIO_AUTH_FILE, FIXTURES, RUNNABLE, SIGNED, UNSIGNED,
@@ -17,6 +18,16 @@ pub use start::{
 
 use crate::registry::{PASSWORD, PLATFORM, USER, docker, fail, regctl_after};
 use crate::{Cluster, Failure};
+
+/// `prefix` with the time in nanoseconds: a name no earlier call or run used, such as a repository's or a policy's.
+#[must_use]
+pub fn fresh(prefix: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("{prefix}-{nanos}")
+}
 
 /// Which of the cluster's upstream registries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

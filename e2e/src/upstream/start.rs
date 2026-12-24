@@ -141,38 +141,18 @@ pub fn start(cluster: &Cluster) -> Result<(), Failure> {
             public_tls.ca(),
         )?;
         cluster.sh(node, "update-ca-certificates >/dev/null")?;
-        match cluster.runtime {
-            Runtime::Containerd => {
-                for upstream in [&plain, &referrers] {
-                    let host = upstream.address();
-                    cluster.write(
-                        node,
-                        &format!("/etc/containerd/certs.d/{host}/hosts.toml"),
-                        &format!(
-                            "server = \"http://{host}\"\n\n[host.\"http://{host}\"]\n  capabilities = [\"pull\", \"resolve\"]\n"
-                        ),
-                    )?;
-                }
-            }
-            Runtime::Crio => {
-                let entry = |upstream: &Upstream, insecure: bool| {
-                    let host = upstream.address();
-                    format!(
-                        "[[registry]]\nprefix = \"{host}\"\nlocation = \"{host}\"\ninsecure = {insecure}\n"
-                    )
-                };
-                // The private upstream has an entry too, so that `speculaire configure` mirrors it.
-                cluster.write(
-                    node,
-                    "/etc/containers/registries.conf.d/50-e2e-upstream.conf",
-                    &format!(
-                        "{}\n{}\n{}",
-                        entry(&plain, true),
-                        entry(&referrers, true),
-                        entry(&private, false)
-                    ),
-                )?;
-            }
+        for upstream in [&plain, &referrers] {
+            let (path, text) = cluster.plain_http(upstream.address());
+            cluster.write(node, &path, &text)?;
+        }
+        if cluster.runtime == Runtime::Crio {
+            // The private upstream has an entry too, so that `speculaire configure` mirrors it.
+            let host = private.address();
+            cluster.write(
+                node,
+                &format!("/etc/containers/registries.conf.d/50-e2e-{host}.conf"),
+                &format!("[[registry]]\nprefix = \"{host}\"\nlocation = \"{host}\"\n"),
+            )?;
         }
         log_in(cluster, node, private.address(), private_tls.ca())?;
         // The runtime reads its logins and the system trust store when it starts.

@@ -176,23 +176,7 @@ fn warned(cluster: &Cluster, node: &str, since: SystemTime, key: &str) {
 /// Runs a pod of `image` on `node`, sees the gate refuse it, then has `kubectl` edit `policy.yaml` alone to `allowing`:
 /// the same pod starts within [`BOUND`], and no chart pod restarts.
 fn policy_edit_starts_the_pod(cluster: &Cluster, node: &str, image: &str, allowing: &str) {
-    let overrides =
-        format!(r#"{{"spec":{{"nodeName":"{node}","terminationGracePeriodSeconds":0}}}}"#);
-    let overrides = format!("--overrides={overrides}");
-    let run = [
-        "run",
-        POD,
-        "--image",
-        image,
-        "--image-pull-policy=IfNotPresent",
-        "--restart=Never",
-        &overrides,
-        "--command",
-        "--",
-        "sleep",
-        "3600",
-    ];
-    cluster.kubectl(&run).unwrap();
+    cluster.run_pod(node, "default", POD, image, &[]).unwrap();
     cluster.refused("default", POD, "rejected: ").unwrap();
 
     let before = pods(cluster);

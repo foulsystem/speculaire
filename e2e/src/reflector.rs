@@ -4,6 +4,8 @@
 use std::fmt::Write as _;
 use std::net::{IpAddr, SocketAddr};
 
+use crate::balancer::PORT;
+use crate::node::PEER_PORT;
 use crate::registry::fail;
 use crate::upstream::Digest;
 use crate::{Cluster, Failure, IpFamily};
@@ -61,6 +63,50 @@ impl Cluster {
         address
             .parse()
             .map_err(|e| fail("parse a node's address", &format!("{address:?}: {e}")))
+    }
+
+    /// `node` as a holder with its peer API on `"auto"`: its IP on the reflectors' family, [`PEER_PORT`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::family_address`].
+    pub fn holder(&self, node: &str) -> Result<Holder, Failure> {
+        let address = SocketAddr::new(self.family_address(node)?, PEER_PORT);
+        Ok(Holder {
+            node: node.to_owned(),
+            address: address.to_string(),
+        })
+    }
+
+    /// The address of each of [`Self::reflectors`], for [`Self::lookups`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::family_address`].
+    pub fn reflector_addresses(&self) -> Result<[SocketAddr; 2], Failure> {
+        let [first, second] = self.reflectors();
+        Ok([
+            SocketAddr::new(self.family_address(&first)?, PORT),
+            SocketAddr::new(self.family_address(&second)?, PORT),
+        ])
+    }
+
+    /// [`Self::lookup`] from `asker` on each of `reflectors`: the holders each returns, never `asker` itself.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::lookup`].
+    pub fn lookups(
+        &self,
+        asker: &str,
+        reflectors: &[SocketAddr; 2],
+        digest: &Digest,
+    ) -> Result<[Vec<Holder>; 2], Failure> {
+        let [first, second] = *reflectors;
+        Ok([
+            self.lookup(asker, first, digest)?,
+            self.lookup(asker, second, digest)?,
+        ])
     }
 
     /// Looks `digest` up from `node` on the reflector at `address`, with kubelet's certificate, and returns the

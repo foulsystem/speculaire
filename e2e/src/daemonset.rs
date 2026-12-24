@@ -21,7 +21,7 @@ pub const NAMESPACE: &str = "speculaire";
 /// The chart's release, which names its `ConfigMap`, and its `DaemonSet`s with `-agent` and `-reflector`.
 pub const RELEASE: &str = "speculaire";
 /// The node label on which the chart's `DaemonSet`s drop the node's pod: the stop of [`Cluster::stop_agent`].
-const OPT_OUT: &str = "speculaire.spnngl.github.io/disabled";
+pub const OPT_OUT: &str = "speculaire.spnngl.github.io/disabled";
 /// The node's directory of [`KEPT`] and [`EXIT`].
 const DIR: &str = "/var/log/speculaire-e2e";
 /// The lines of the node's ended agent containers, oldest first, as `crictl logs --timestamps` printed them.

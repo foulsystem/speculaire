@@ -6,18 +6,14 @@
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use e2e::balancer::PORT;
 use e2e::logs::tail;
 use e2e::node::Metrics;
 use e2e::reflector::KUBELET;
-use e2e::upstream::Kind;
+use e2e::upstream::{Kind, fresh};
 use e2e::{Cluster, IpFamily, LOGGED, poll, until};
-
-fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
-    cluster.exec(node, &["sh", "-c", script]).unwrap()
-}
 
 /// The reflectors that answered 6 `Members` calls from `client` through the balancer.
 fn answers(cluster: &Cluster, client: &str) -> BTreeSet<String> {
@@ -58,11 +54,11 @@ fn diagnostics(cluster: &Cluster, client: &str) -> String {
                 .agent_logs(&reflector, None)
                 .map_or_else(|e| e.to_string(), |logs| tail(&logs, 20)),
         );
-        out.push(sh(
-            cluster,
-            &reflector,
-            &format!("ss -ltn | grep {PORT}; true"),
-        ));
+        out.push(
+            cluster
+                .sh(&reflector, &format!("ss -ltn | grep {PORT}; true"))
+                .unwrap(),
+        );
         let node = nodes.iter().find(|n| n.name == reflector).unwrap();
         out.push(call(node.address.parse().unwrap()));
     }
@@ -116,7 +112,9 @@ fn every_agent_dials_the_balancer_and_knows_the_reflectors_on_the_family_address
     let members = format!("\nmembers = [{}]\n", members.join(", "));
     for node in &nodes {
         assert_eq!(node.ipv6.is_some(), dual, "{}", node.name);
-        let config = sh(&cluster, &node.name, "cat /etc/speculaire/config.toml");
+        let config = cluster
+            .sh(&node.name, "cat /etc/speculaire/config.toml")
+            .unwrap();
         assert!(config.contains(&url), "{}: no {url}", node.name);
         assert!(config.contains(&members), "{}: no {members}", node.name);
         assert_eq!(
@@ -146,18 +144,12 @@ fn a_pull_gets_each_blob_of_a_new_image_from_the_upstream_once() {
     let cluster = Cluster::from_env();
     let client = cluster.second_worker();
     let upstream = cluster.upstream(Kind::Plain);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let image = upstream.push(&format!("harness/{nanos}"), 1 << 20).unwrap();
+    let image = upstream.push(&fresh("harness"), 1 << 20).unwrap();
     assert_eq!(image.blobs.len(), 2, "a config and a layer");
     let before = blob_requests(&cluster.metrics(&client).unwrap());
-    sh(
-        &cluster,
-        &client,
-        &format!("crictl pull {}", image.reference),
-    );
+    cluster
+        .sh(&client, &format!("crictl pull {}", image.reference))
+        .unwrap();
     let gets = poll(
         LOGGED,
         || format!("a blob has no GET: {:?}", upstream.blob_gets(&image)),
@@ -173,14 +165,12 @@ fn a_pull_gets_each_blob_of_a_new_image_from_the_upstream_once() {
     // The layer, as the node would serve it to a peer, no longer matches its digest.
     let layer = &image.blobs[1];
     let sum = format!("sha256sum {} | cut -d' ' -f1", cluster.blob_path(layer));
-    assert_eq!(sh(&cluster, &client, &sum).trim(), layer.hex());
+    assert_eq!(cluster.sh(&client, &sum).unwrap().trim(), layer.hex());
     cluster.corrupt_blob(&client, layer).unwrap();
-    assert_ne!(sh(&cluster, &client, &sum).trim(), layer.hex());
-    sh(
-        &cluster,
-        &client,
-        &format!("crictl rmi {}", image.reference),
-    );
+    assert_ne!(cluster.sh(&client, &sum).unwrap().trim(), layer.hex());
+    cluster
+        .sh(&client, &format!("crictl rmi {}", image.reference))
+        .unwrap();
 }
 
 #[test]
@@ -198,14 +188,15 @@ fn netem_delays_what_leaves_a_node() {
         .address;
     // The TCP handshake with the kubelet, in seconds.
     let connect = || -> f64 {
-        sh(
-            &cluster,
-            &client,
-            &format!("curl -sk -o /dev/null -w '%{{time_connect}}' https://{target}:10250/"),
-        )
-        .trim()
-        .parse()
-        .unwrap()
+        cluster
+            .sh(
+                &client,
+                &format!("curl -sk -o /dev/null -w '%{{time_connect}}' https://{target}:10250/"),
+            )
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
     };
     // Netem holds the SYN 300 ms of CLOCK_MONOTONIC, but curl times by CLOCK_MONOTONIC_RAW, which the clock's NTP
     // correction does not speed up: curl may see less than 300 ms. Chrony slews by up to 83333 ppm.

@@ -59,7 +59,7 @@ impl Tenants {
             _seed: seed,
             _registry: registry,
         };
-        let (path, text) = tenants.registry_config();
+        let (path, text) = tenants.cluster.plain_http(HOST);
         for node in [&tenants.a, &tenants.b] {
             tenants.sh(
                 node,
@@ -94,24 +94,6 @@ impl Tenants {
         tenants
     }
 
-    /// The file that names [`HOST`] in the runtime's config, and its text.
-    fn registry_config(&self) -> (&'static str, String) {
-        match self.cluster.runtime() {
-            Runtime::Containerd => (
-                "/etc/containerd/certs.d/tenant.e2e.test/hosts.toml",
-                format!(
-                    "server = \"http://{HOST}\"\n\n[host.\"http://{HOST}\"]\n  capabilities = [\"pull\", \"resolve\"]\n"
-                ),
-            ),
-            Runtime::Crio => (
-                "/etc/containers/registries.conf.d/50-e2e-tenant.conf",
-                format!(
-                    "[[registry]]\nprefix = \"{HOST}\"\nlocation = \"{HOST}\"\ninsecure = true\n"
-                ),
-            ),
-        }
-    }
-
     fn sh(&self, node: &str, script: &str) -> String {
         self.cluster.sh(node, script).unwrap()
     }
@@ -121,48 +103,22 @@ impl Tenants {
     }
 
     fn closed(&self, node: &str) -> f64 {
-        self.cluster
-            .metrics(node)
-            .unwrap()
-            .get(CLOSED)
-            .unwrap_or(0.0)
+        self.cluster.metric(node, CLOSED).unwrap()
     }
 
     /// Starts `pod` of `image` in `namespace` on `node`, with the pull secret in [`TEAM_A`].
     fn run(&self, namespace: &str, pod: &str, node: &str, image: &str) {
-        let secrets = if namespace == TEAM_A {
-            r#","imagePullSecrets":[{"name":"regcred"}]"#
-        } else {
-            ""
-        };
-        self.kubectl(&[
-            "run",
-            pod,
-            "--namespace",
-            namespace,
-            "--image",
-            image,
-            "--image-pull-policy=IfNotPresent",
-            "--restart=Never",
-            &format!(
-                r#"--overrides={{"spec":{{"nodeName":"{node}","terminationGracePeriodSeconds":0{secrets}}}}}"#
-            ),
-            "--command",
-            "--",
-            "sleep",
-            "3600",
-        ]);
+        let secret = format!(
+            r#"--overrides={{"spec":{{"nodeName":"{node}","terminationGracePeriodSeconds":0,"imagePullSecrets":[{{"name":"regcred"}}]}}}}"#
+        );
+        let extra: &[&str] = if namespace == TEAM_A { &[&secret] } else { &[] };
+        self.cluster
+            .run_pod(node, namespace, pod, image, extra)
+            .unwrap();
     }
 
     fn ready(&self, namespace: &str, pod: &str) {
-        self.kubectl(&[
-            "wait",
-            "--namespace",
-            namespace,
-            "--for=condition=Ready",
-            &format!("pod/{pod}"),
-            "--timeout=120s",
-        ]);
+        self.cluster.pod_ready(namespace, pod).unwrap();
     }
 
     /// Waits until `pod` fails to pull and `node`'s mirror has refused a manifest it holds or its peers do, more than
@@ -205,7 +161,7 @@ impl Drop for Tenants {
                 "--timeout=120s",
             ]);
         }
-        let (path, _) = self.registry_config();
+        let (path, _) = self.cluster.plain_http(HOST);
         for node in [&self.a, &self.b] {
             // By name: `crictl images <name>` lists every image on containerd, which ignores the filter (v2.3.8
             // `internal/cri/server/images/image_list.go:26-28`), and removing them all strands the running

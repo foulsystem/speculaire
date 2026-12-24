@@ -22,6 +22,7 @@ pub mod daemonset;
 pub mod hub;
 pub mod logs;
 pub mod node;
+pub mod pods;
 pub mod prewarm;
 pub mod reflector;
 pub mod registry;

@@ -5,13 +5,10 @@ use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
+use crate::node::{CONFIG, ConfigEdit};
 use crate::registry::fail;
 use crate::{Cluster, Failure};
 
-/// The agent's config on every node.
-const CONFIG: &str = "/etc/speculaire/config.toml";
-/// Where [`Cluster::prewarm`] keeps a reflector's config to put it back.
-const SAVED: &str = "/etc/speculaire/config.toml.prewarm";
 /// `prewarm.seeds` of the reference config: per zone, and the cluster has none unless a suite labels its nodes
 /// (D220).
 pub const SEEDS: NonZeroU32 = NonZeroU32::new(2).expect("2 is not zero");
@@ -22,6 +19,8 @@ const STREAMING: Duration = Duration::from_secs(60);
 /// empties the list and withdraws its images.
 pub struct Prewarm<'a> {
     cluster: &'a Cluster,
+    /// Each reflector with its saved config.
+    edits: Vec<(String, ConfigEdit)>,
 }
 
 impl Cluster {
@@ -32,18 +31,15 @@ impl Cluster {
     ///
     /// When a node's command fails, or a reflector counts another number of agents after 60 s.
     pub fn prewarm(&self) -> Result<Prewarm<'_>, Failure> {
-        let guard = Prewarm { cluster: self };
+        let mut guard = Prewarm {
+            cluster: self,
+            edits: Vec::new(),
+        };
         for reflector in self.reflectors() {
-            // A killed run may have left its copy: that one is the config to put back.
-            self.sh(
-                &reflector,
-                &format!(
-                    "{{ test ! -f {SAVED} || mv {SAVED} {CONFIG}; }} && cp {CONFIG} {SAVED} \
-                     && sed -i 's/^#\\{{0,1\\}}poll_interval = [0-9]*$/poll_interval = 1/' {CONFIG} \
-                     && grep -q '^poll_interval = 1$' {CONFIG}"
-                ),
-            )?;
-            self.reload_agent(&reflector)?;
+            let edit = self.config_edit_as(&reflector, "prewarm")?;
+            let (reflector, edit) = guard.edits.push_mut((reflector, edit));
+            edit.sed(&[r"s/^#\{0,1\}poll_interval = [0-9]*$/poll_interval = 1/"])?;
+            self.reload_agent(reflector)?;
         }
         let nodes =
             u32::try_from(self.nodes()?.len()).map_err(|e| fail("kubectl get nodes", &e))?;
@@ -149,11 +145,10 @@ impl Prewarm<'_> {
 
 impl Drop for Prewarm<'_> {
     fn drop(&mut self) {
-        let script = format!("test ! -f {SAVED} || mv {SAVED} {CONFIG}");
-        let steps = self.cluster.reflectors().into_iter().flat_map(|reflector| {
-            let restored = self.cluster.sh(&reflector, &script).map(drop);
-            [restored, self.cluster.reload_agent(&reflector)]
-        });
+        let steps = self
+            .edits
+            .iter()
+            .flat_map(|(reflector, edit)| [edit.restore(), self.cluster.reload_agent(reflector)]);
         crate::cleanup("the reflectors", steps);
     }
 }

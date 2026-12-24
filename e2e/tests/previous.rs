@@ -15,7 +15,7 @@ mod peers;
 use std::time::Duration;
 
 use e2e::logs::{Level, tail};
-use e2e::node::NEWER_TABLE;
+use e2e::node::{NEWER_TABLE, STORE};
 use e2e::prewarm::SEEDS;
 use e2e::upstream::Kind;
 use e2e::{Install, IpFamily, until};
@@ -27,8 +27,6 @@ const PULLED: &str = r#"speculaire_prewarm_pulls_total{result="ok"}"#;
 const UNKNOWN: &str = "config key unknown to this version, ignored";
 /// `prewarm.seed_timeout`, past the test.
 const SEED_TIMEOUT: u64 = 300;
-/// The artifact store of the default config.
-const STORE: &str = "/var/lib/speculaire/artifacts";
 /// The loads of the store and of the verdicts a start counts.
 const LOADS: [&str; 4] = [
     r#"speculaire_artifact_store_loads_total{result="loaded"}"#,

@@ -14,14 +14,12 @@ use std::time::{Duration, Instant};
 
 use e2e::balancer::PORT;
 use e2e::logs::tail;
-use e2e::node::{ConfigEdit, PEER_PORT, rmi};
+use e2e::node::{ConfigEdit, MIRROR, MIRROR_DIR, PEER_PORT, STORE, rmi};
 use e2e::reflector::KUBELET;
 use e2e::registry::PASSWORD;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, UNSIGNED, Upstream};
 use e2e::{Cluster, LOGGED, poll, until};
 use serde_json::Value;
-
-const STORE: &str = "/var/lib/speculaire/artifacts";
 
 /// The repository of [`SIGNED`].
 const REPOSITORY: &str = "e2e/signed";
@@ -44,10 +42,6 @@ const PREDICATES: [&str; 3] = [
     "https://slsa.dev/provenance/v1",
     "https://spdx.dev/Document",
 ];
-
-/// The loopback mirror (D14), and the directory of its client certificate.
-const MIRROR: &str = "https://127.0.0.1:7480";
-const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
 
 /// What discovery must keep of [`SIGNED`]: its digest, and each artifact's manifest with the blobs it names.
 struct Expected {
@@ -883,11 +877,7 @@ fn a_blob_two_images_name_stays_and_a_restart_collects_the_image_removed_meanwhi
     let start = Instant::now();
     cluster.start_agent(name).unwrap();
     let kept: Vec<&Digest> = signed.iter().chain([&empty]).collect();
-    let reflectors: Vec<SocketAddr> = cluster
-        .reflectors()
-        .iter()
-        .map(|r| SocketAddr::new(cluster.family_address(r).unwrap(), PORT))
-        .collect();
+    let reflectors = cluster.reflector_addresses().unwrap();
     loop {
         let mut all_kept = true;
         for reflector in &reflectors {

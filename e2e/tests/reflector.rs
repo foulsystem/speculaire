@@ -9,13 +9,9 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use e2e::balancer::PORT;
-use e2e::node::CONFIG;
+use e2e::node::ConfigEdit;
 use e2e::reflector::{Answer, KUBELET};
 use e2e::{Cluster, poll};
-
-fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
-    cluster.exec(node, &["sh", "-c", script]).unwrap()
-}
 
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
@@ -60,8 +56,7 @@ struct Rotated<'a> {
 impl<'a> Rotated<'a> {
     /// Needs the cluster CA's key: on the control plane only.
     fn new(cluster: &'a Cluster, node: &str) -> Self {
-        let out = sh(
-            cluster,
+        let out = cluster.sh(
             node,
             &format!(
                 r#"set -e; cd /var/lib/kubelet/pki; previous=$(readlink kubelet-client-current.pem)
@@ -75,7 +70,8 @@ cat "$work/crt" "$work/key" >kubelet-client-e2e-rotated.pem
 ln -sfn "$PWD/kubelet-client-e2e-rotated.pem" "$work/link"; mv -T "$work/link" kubelet-client-current.pem
 echo "$previous"; openssl x509 -in kubelet-client-current.pem -noout -serial"#
             ),
-        );
+        )
+        .unwrap();
         let mut lines = out.lines();
         let previous = lines.next().unwrap().to_owned();
         let serial = lines
@@ -124,27 +120,28 @@ fn same_serial(a: &str, b: &str) -> bool {
 struct PollEachSecond<'a> {
     cluster: &'a Cluster,
     node: &'a str,
+    config: ConfigEdit,
 }
 
 impl<'a> PollEachSecond<'a> {
     fn new(cluster: &'a Cluster, node: &'a str) -> Self {
-        sh(
+        let config = cluster.config_edit(node).unwrap();
+        config
+            .sed(&["s/^#poll_interval = 10$/poll_interval = 1/"])
+            .unwrap();
+        cluster.reload_agent(node).unwrap();
+        Self {
             cluster,
             node,
-            &format!(
-                "sed -i 's/^#poll_interval = 10$/poll_interval = 1/' {CONFIG} && grep -q '^poll_interval = 1$' {CONFIG}"
-            ),
-        );
-        cluster.reload_agent(node).unwrap();
-        Self { cluster, node }
+            config,
+        }
     }
 }
 
 impl Drop for PollEachSecond<'_> {
     fn drop(&mut self) {
-        let script = format!("sed -i 's/^poll_interval = 1$/#poll_interval = 10/' {CONFIG}");
-        let _ = self.cluster.exec_output(self.node, &["sh", "-c", &script]);
-        let _ = self.cluster.reload_agent(self.node);
+        let steps = [self.config.restore(), self.cluster.reload_agent(self.node)];
+        e2e::cleanup(self.node, steps);
     }
 }
 
