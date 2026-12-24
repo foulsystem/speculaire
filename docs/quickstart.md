@@ -59,15 +59,19 @@ status() { kubectl get --raw "/api/v1/namespaces/kube-system/pods/$(agent "$1"):
 status speculaire-worker /readyz
 ```
 
-A ready agent may not stream to the reflector yet: one that started before the reflector waits up to 10 s between its attempts (D275), and its pulls go to upstream until then. Wait until each worker's agent streams, `speculaire_reflector_connected` at `1`:
+A ready agent may not stream to the reflector yet: one that started before the reflector waits up to 10 s between its attempts (D275), and its pulls go to upstream until then. Wait until each worker's agent streams, `speculaire_reflector_connected` at `1`; `connected` fails, naming the node, when its agent does not within 90 s:
 
 ```sh
-for node in speculaire-worker speculaire-worker2; do
+connected() {
   for attempt in $(seq 45); do
-    status "$node" /metrics | grep '^speculaire_reflector_connected{.*} 1$' >/dev/null && break
+    status "$1" /metrics | grep '^speculaire_reflector_connected{.*} 1$' >/dev/null && return
     sleep 2
   done
-done
+  echo "$1: the agent does not stream to the reflector after 90 s" >&2
+  return 1
+}
+connected speculaire-worker
+connected speculaire-worker2
 ```
 
 ## 4. Pull from a peer
