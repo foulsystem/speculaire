@@ -61,10 +61,13 @@ pub fn event(envelope: &Envelope) -> Option<Event> {
     }
 }
 
+/// Each change is a new map, which shares the names (D107).
+type Images = HashMap<Arc<str>, Digest>;
+
 /// The images of `k8s.io` by name, each with the digest of its target: an index or a manifest.
 #[derive(Debug, Default)]
 pub struct Store {
-    images: ArcSwap<HashMap<String, Digest>>,
+    images: ArcSwap<Images>,
 }
 
 impl Store {
@@ -78,15 +81,18 @@ impl Store {
     /// Every image name, for a comparison with what containerd lists.
     #[must_use]
     pub fn names(&self) -> Vec<String> {
-        self.images.load().keys().cloned().collect()
+        let images = self.images.load();
+        images.keys().map(ToString::to_string).collect()
     }
 }
 
 /// A store holding the images given, as a test or a benchmark fills it.
 impl FromIterator<(String, Digest)> for Store {
     fn from_iter<I: IntoIterator<Item = (String, Digest)>>(images: I) -> Self {
+        let images = images.into_iter();
+        let images = images.map(|(name, digest)| (name.into(), digest)).collect();
         Self {
-            images: ArcSwap::from_pointee(images.into_iter().collect()),
+            images: ArcSwap::from_pointee(images),
         }
     }
 }
@@ -136,7 +142,7 @@ impl Containerd {
                 // The subscription holds the sender: `events` stays open while it runs.
                 Some(envelope) = events.recv() => match event(&envelope) {
                     Some(event) => {
-                        let mut images = HashMap::clone(&store.images.load());
+                        let mut images = Images::clone(&store.images.load());
                         apply(channel.clone(), &mut images, event).await.map(|()| images)
                     }
                     None => continue,
@@ -151,7 +157,7 @@ impl Containerd {
 }
 
 /// Every image of [`NAMESPACE`] with a target digest that parses.
-async fn list(channel: Channel) -> Result<HashMap<String, Digest>, Status> {
+async fn list(channel: Channel) -> Result<Images, Status> {
     let mut request = Request::new(ListImagesRequest {
         filters: Vec::new(),
     });
@@ -166,14 +172,10 @@ async fn list(channel: Channel) -> Result<HashMap<String, Digest>, Status> {
 }
 
 /// Changes `images` as `event` says, reading a changed image again.
-async fn apply(
-    channel: Channel,
-    images: &mut HashMap<String, Digest>,
-    event: Event,
-) -> Result<(), Status> {
+async fn apply(channel: Channel, images: &mut Images, event: Event) -> Result<(), Status> {
     let name = match event {
         Event::Deleted(name) => {
-            images.remove(&name);
+            images.remove(name.as_str());
             return Ok(());
         }
         Event::Changed(name) => name,
@@ -188,15 +190,15 @@ async fn apply(
     };
     match found {
         Some((name, digest)) => images.insert(name, digest),
-        None => images.remove(&name),
+        None => images.remove(name.as_str()),
     };
     Ok(())
 }
 
 /// The name and target digest of `image`, if the digest parses.
-fn target(image: Image) -> Option<(String, Digest)> {
+fn target(image: Image) -> Option<(Arc<str>, Digest)> {
     let digest = Digest::parse(&image.target?.digest).ok()?;
-    Some((image.name, digest))
+    Some((image.name.into(), digest))
 }
 
 #[cfg(test)]
