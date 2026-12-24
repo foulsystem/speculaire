@@ -68,7 +68,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D58 [build](build.md): CI runs the check on the runner with prebuilt tools, and the musl build in the build image; `ci` jobs land with their content (amends D27, D57; amended by D246, D317)
 - D59 [build](build.md): e2e is a Rust test crate of `#[ignore]`d suites on a kind cluster managed by `just e2e <minor>`, with pinned containerd, kind and kubectl (amends D27; amended by D63, D208, D214, D246)
 - D60 [agent](agent.md): config values parse into types that print back canonically; names `role`, `identity.*`, `reflector.url` and `reflector.members`; tests hold `packaging/config.toml` to the code and the docs (amends D16, D47; amended by D87, D135, D137, D138, D187, D241)
-- D61 [build](build.md): `speculaire_build_info` exists from startup with empty runtime versions; every build has `protoc` (amends D34; amended by D68, D168)
+- D61 [build](build.md): `speculaire_build_info` exists from startup with empty runtime versions; every build has `protoc` (amends D34; amended by D68, D168, D353)
 - D62 [build](build.md): binaries in `apps/`, libraries in `crates/` as `speculaire-<name>` (amends D57; amended by D156)
 - D63 [build](build.md): e2e covers containerd and CRI-O on the 3 newest Kubernetes minors kind ships, 14 legs; `just e2e <runtime> <version>` (amends D27, D40, D59; amended by D94, D113, D120, D130, D193, D208, D246, D249, D266)
 - D64 [gate](gate.md): the same NRI plugin gates CRI-O; the agent finds its runtime by probing both sockets, and reads CRI-O's NRI keys from `GET /config` on `crio.sock` (amends D9, D41, D54; amended by D84, D86, D90, D169)
@@ -340,3 +340,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D350 [build](build.md): `just e2e` stops a leg at `SPECULAIRE_E2E_DEADLINE`, a minute before its job's timeout, so the leg fails with its journals saved and `alert.yml` reports it, instead of being cancelled (amends D314; amended by D352)
 - D351 [build](build.md): `deep.yml` and `mutants.yml` keep no build cache and `rapx.yml` saves on `main` only, since pull requests' caches evicted `main`'s and the fuzz corpora from the 10 GB quota; `fuzz.yml` keeps each corpus as a 90-day artifact and starts from this repository's newest (amends D27)
 - D352 [build](build.md): `next-runtimes.yml` finds the two commits of main, then runs them through `e2e.yml`, which takes its legs and its minutes as inputs (amends D249, D318, D350)
+- D353 [build](build.md): the local action `.github/actions/tools` installs `just`, and `protoc` where a job compiles the workspace, at one version each; `musl.yml` installs its own `just` (amends D61)

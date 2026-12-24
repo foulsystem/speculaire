@@ -1,0 +1,24 @@
+name: Tools
+description: >-
+  Installs just, and protoc for the jobs that compile the workspace, at the versions every workflow shares (D353).
+
+inputs:
+  protoc:
+    # containerd-client, crates/nri and crates/reflect compile their .proto at build time (D61).
+    description: protoc's version; empty, no protoc
+    # renovate: datasource=github-releases depName=protocolbuffers/protobuf
+    default: "37.1"
+
+runs:
+  using: composite
+  steps:
+    # musl.yml installs just itself (D318).
+    - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      with:
+        # renovate: datasource=crate depName=just
+        just-version: "1.59.0"
+    - if: inputs.protoc != ''
+      uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      with:
+        tool: protoc@3.${{ inputs.protoc }}
+        fallback: none

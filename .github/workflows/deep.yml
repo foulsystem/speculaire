@@ -19,6 +19,7 @@ on:
       - rust-toolchain.toml
       - justfile
       - build/Containerfile
+      - .github/actions/tools/action.yml
       - .github/workflows/deep.yml
 
 # A new push cancels the running check.
@@ -42,9 +43,6 @@ jobs:
     env:
       # renovate: datasource=crate depName=cargo-careful
       CARGO_CAREFUL_VERSION: "0.4.10"
-      # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
-      # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.1"
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -54,14 +52,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+      - uses: ./.github/actions/tools
       - run: just toolchains
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: cargo-careful@${{ env.CARGO_CAREFUL_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+          tool: cargo-careful@${{ env.CARGO_CAREFUL_VERSION }}
           fallback: none
       - run: just careful address
 
@@ -70,10 +65,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    env:
-      # protoc: the reflector's .proto and the protobuf exposition of `/metrics` compile at build time (D34, D97).
-      # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.1"
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -83,16 +74,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+      - uses: ./.github/actions/tools
       # The stable of rust-toolchain.toml.
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
-        with:
-          tool: protoc@3.${{ env.PROTOC_VERSION }}
-          fallback: none
       - run: just shuttle
 
   kani:
@@ -104,9 +88,6 @@ jobs:
       # Its bundle pins its own nightly, which `cargo kani setup` installs.
       # renovate: datasource=crate depName=kani-verifier
       KANI_VERSION: "0.68.0"
-      # protoc: crates/nri compiles NRI's and ttrpc's .proto at build time (D166), crates/reflect its own (D105).
-      # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.1"
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -116,10 +97,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+      - uses: ./.github/actions/tools
       # The stable of rust-toolchain.toml, which builds Kani's driver.
       - run: rustup toolchain install
       # Kani's driver compiles from source for minutes; a pull request's later pushes restore it.
@@ -131,10 +109,6 @@ jobs:
       - if: steps.kani-driver.outputs.cache-hit != 'true'
         run: cargo install --locked kani-verifier@"$KANI_VERSION"
       - run: cargo kani setup
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
-        with:
-          tool: protoc@3.${{ env.PROTOC_VERSION }}
-          fallback: none
       - run: just kani
 
   # The slice is the run ID's, so pull requests take the slices in turn; the seed is the run ID too, so the log alone
@@ -149,9 +123,6 @@ jobs:
       SLICES: "1"
       # renovate: datasource=crate depName=cargo-nextest
       CARGO_NEXTEST_VERSION: "0.9.152"
-      # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
-      # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.1"
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -161,14 +132,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+      - uses: ./.github/actions/tools
       - run: just toolchains
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+          tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
           fallback: none
       - name: 65 536 cases on slice k of n, seeded with the run ID
         run: |
@@ -192,10 +160,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - uses: ./.github/actions/tools
         with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+          protoc: ""
       - run: just valgrind
       # DHAT's heap profiles, for https://nnethercote.github.io/dh_view/dh_view.html.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

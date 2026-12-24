@@ -25,9 +25,6 @@ jobs:
     env:
       # renovate: datasource=crate depName=cargo-nextest
       CARGO_NEXTEST_VERSION: "0.9.152"
-      # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
-      # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.1"
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -37,15 +34,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+      - uses: ./.github/actions/tools
       - run: just toolchains
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+          tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
           fallback: none
       # A failure prints the shrunk case and its seed: add the seed to the test's proptest-regressions/ file.
       - run: just properties
@@ -87,9 +81,6 @@ jobs:
       TARGET: ${{ matrix.target }}
       # renovate: datasource=crate depName=cargo-fuzz
       CARGO_FUZZ_VERSION: "0.13.2"
-      # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
-      # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.1"
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -99,10 +90,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+      - uses: ./.github/actions/tools
       - run: just toolchains
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -115,10 +103,6 @@ jobs:
           key: cargo-fuzz-${{ env.CARGO_FUZZ_VERSION }}-${{ runner.os }}-${{ runner.arch }}
       - if: steps.cargo-fuzz.outputs.cache-hit != 'true'
         run: cargo install --locked cargo-fuzz@"$CARGO_FUZZ_VERSION"
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
-        with:
-          tool: protoc@3.${{ env.PROTOC_VERSION }}
-          fallback: none
       # Each run grows its target's corpus from the newest one, an artifact: the caches' quota evicts within days (D351).
       # Only this repository's runs count: a fork's pull request can upload an artifact of any name.
       - name: Fetch the newest corpus

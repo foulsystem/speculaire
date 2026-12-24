@@ -12,6 +12,7 @@ on:
       - Cargo.lock
       - .cargo/mutants.toml
       - .config/nextest.toml
+      - .github/actions/tools/action.yml
       - .github/workflows/mutants.yml
       - justfile
 
@@ -50,10 +51,9 @@ jobs:
           persist-credentials: false
           # The diff starts where the branch left its base.
           fetch-depth: 0
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - uses: ./.github/actions/tools
         with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+          protoc: ""
       # The stable of rust-toolchain.toml: listing reads `cargo metadata`.
       - run: rustup toolchain install
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
@@ -99,10 +99,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - uses: ./.github/actions/tools
         with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+          protoc: ""
       # The stable of rust-toolchain.toml: listing reads `cargo metadata`.
       - run: rustup toolchain install
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
@@ -126,9 +125,6 @@ jobs:
     env:
       # renovate: datasource=crate depName=cargo-nextest
       CARGO_NEXTEST_VERSION: "0.9.152"
-      # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
-      # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "37.1"
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -142,15 +138,12 @@ jobs:
         with:
           name: mutants-diff
           path: diff
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          # renovate: datasource=crate depName=just
-          just-version: "1.59.0"
+      - uses: ./.github/actions/tools
       # The stable of rust-toolchain.toml; the pinned nightly serves no mutant.
       - run: rustup toolchain install
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+          tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
           fallback: none
       # The oracle the differential tests ask (D79): without it they skip, and no mutant of a port is seen. The binary is
       # static, and the mutated tree finds it by its absolute path.
