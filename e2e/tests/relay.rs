@@ -18,7 +18,7 @@ use e2e::registry::{
     self, Access, Certificates, LARGE_IMAGE, PASSWORD, Proxy, Registry, TokenServer, USER,
 };
 use e2e::upstream::CRIO_AUTH_FILE;
-use e2e::{Cluster, IpFamily, Output, Runtime, TEST_IMAGE, until};
+use e2e::{Cluster, IpFamily, LOGGED, Output, Runtime, TEST_IMAGE, until};
 
 /// What a runtime accepts of a manifest.
 const ACCEPT: &str = "-H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'";
@@ -644,7 +644,11 @@ fn on_crio_a_corrupt_upstream_leaves_nothing_in_the_cache_and_the_client_never_g
         !pull.success,
         "a pull of a corrupt image succeeded: {pull:?}"
     );
-    assert!(proxy.blob_requests().unwrap() >= 1);
+    until(
+        LOGGED,
+        || "the proxy logged no blob request".to_owned(),
+        || proxy.blob_requests().unwrap() >= 1,
+    );
     // The manifests are verified by their digest and are kept; no blob is.
     assert_eq!(worker.corrupt(), "");
     assert_eq!(worker.leftovers(), "");

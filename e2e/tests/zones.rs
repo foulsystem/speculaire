@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use e2e::node::CONFIG;
 use e2e::upstream::Kind;
-use e2e::{IpFamily, until};
+use e2e::{IpFamily, LOGGED, poll, until};
 use peers::Nodes;
 
 const LABEL: &str = "topology.kubernetes.io/zone";
@@ -316,12 +316,17 @@ fn only_never_crosses() {
     let (since, other) = (upstream.requests().unwrap().len(), n.metric(&n.b, OTHER));
     n.pulled(&n.b, &image);
     let all = zones.all().map(String::clone);
-    let gets = upstream.blob_gets_by_node(&image, &all, since).unwrap();
-    assert_eq!(
-        gets.get(&n.b)
-            .map(|blobs| blobs.iter().collect::<BTreeSet<_>>()),
-        Some(image.blobs.iter().collect()),
-        "{gets:?}"
+    let gets = || upstream.blob_gets_by_node(&image, &all, since);
+    poll(
+        LOGGED,
+        || format!("B did not get every blob from upstream: {:?}", gets()),
+        || {
+            gets().ok().filter(|gets| {
+                gets.get(&n.b)
+                    .map(|blobs| blobs.iter().collect::<BTreeSet<_>>())
+                    == Some(image.blobs.iter().collect())
+            })
+        },
     );
     assert!(n.metric(&n.b, OTHER) <= other, "B fetched across zones");
     n.rmi(&[&n.a, &n.b], &image);
@@ -376,14 +381,28 @@ fn a_wave_seeds_each_zone() {
     }
     // The seeds pull at the same time, and under "prefer" a seed takes a blob from the other zone's seed when that one
     // announced it first (D226): each seed's layer comes from upstream or from across zones.
-    let gets = upstream.blob_gets_by_node(&image, &all, since).unwrap();
-    for (node, before) in seeds.into_iter().zip(crossed) {
-        let across = n.metric(node, OTHER) - before;
-        assert!(
-            gets.contains_key(node) || across >= f64::from(SIZE),
-            "seed {node} took {across} bytes across zones and no layer from upstream: {gets:?}"
-        );
-    }
+    let gets = poll(
+        LOGGED,
+        || {
+            format!(
+                "a seed of {seeds:?} took its layer neither from upstream nor across zones: bytes across {crossed:?} then \
+                 {:?}, {:?}",
+                seeds.map(|node| n.metric(node, OTHER)),
+                upstream.blob_gets_by_node(&image, &all, since)
+            )
+        },
+        || {
+            upstream
+                .blob_gets_by_node(&image, &all, since)
+                .ok()
+                .filter(|gets| {
+                    seeds.iter().zip(crossed).all(|(node, before)| {
+                        gets.contains_key(*node)
+                            || n.metric(node, OTHER) - before >= f64::from(SIZE)
+                    })
+                })
+        },
+    );
     assert!(
         !gets.contains_key(released),
         "{released} pulled from upstream: {gets:?}"
@@ -419,8 +438,12 @@ fn agents_without_a_zone() {
     let since = upstream.requests().unwrap().len();
     n.pulled(&n.a, &far);
     let all = zones.all().map(String::clone);
-    let gets = upstream.blob_gets_by_node(&far, &all, since).unwrap();
-    assert!(gets.contains_key(&n.a), "{gets:?}");
+    let gets = || upstream.blob_gets_by_node(&far, &all, since);
+    poll(
+        LOGGED,
+        || format!("A got no blob from upstream: {:?}", gets()),
+        || gets().ok().filter(|gets| gets.contains_key(&n.a)),
+    );
     n.rmi(&[&n.a, &n.c], &near);
     n.rmi(&[&n.a, &n.c], &far);
 }

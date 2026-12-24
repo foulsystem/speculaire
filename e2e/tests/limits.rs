@@ -14,7 +14,7 @@ use e2e::logs::tail;
 use e2e::node::rmi;
 use e2e::registry::Proxy;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, Upstream};
-use e2e::{Cluster, IpFamily, Runtime, poll, until};
+use e2e::{Cluster, IpFamily, LOGGED, Runtime, poll, until};
 
 const STORE: &str = "/var/lib/speculaire/artifacts";
 
@@ -345,14 +345,21 @@ fn a_429_to_discovery_pauses_its_host_for_every_image_until_retry_after() {
     );
     // The second image has no `.sig`: a head, never a get (D38).
     let sig = format!("sha256-{}.sig", limited.root.hex());
-    let asked: Vec<Request> = proxy
-        .requests()
-        .unwrap()
-        .into_iter()
-        .filter(|r| r.path.ends_with(&sig))
-        .collect();
+    let asked = || -> Vec<Request> {
+        proxy
+            .requests()
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.path.ends_with(&sig))
+            .collect()
+    };
+    let asked = poll(
+        LOGGED,
+        || format!("no request for {sig}: {:?}", proxy.requests()),
+        || Some(asked()).filter(|asked| !asked.is_empty()),
+    );
     assert!(
-        !asked.is_empty() && asked.iter().all(|r| r.method == "HEAD" && r.status == 404),
+        asked.iter().all(|r| r.method == "HEAD" && r.status == 404),
         "{asked:?}"
     );
 }

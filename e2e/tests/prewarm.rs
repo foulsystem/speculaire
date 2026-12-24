@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use e2e::logs::Entry;
 use e2e::prewarm::{Prewarm, SEEDS};
 use e2e::upstream::{Digest, Kind, Upstream};
-use e2e::{Cluster, IpFamily, Runtime, until};
+use e2e::{Cluster, IpFamily, LOGGED, Runtime, poll, until};
 
 /// How long after the write every node holds the image, the reflectors polling their config every second (§ M7,
 /// question 9).
@@ -162,14 +162,29 @@ fn an_image_written_into_prewarm_images_is_held_everywhere_within_30_s_with_its_
         until(Duration::from_secs(5), what, || pulled() > before);
         assert_eq!(pulled(), before + 1, "{node}");
     }
-    let gets = upstream.blob_gets_by_node(&image, &nodes, 0).unwrap();
+    let gets = poll(
+        LOGGED,
+        || {
+            format!(
+                "upstream did not answer every blob: {:?}",
+                upstream.blob_gets_by_node(&image, &nodes, 0)
+            )
+        },
+        || {
+            upstream
+                .blob_gets_by_node(&image, &nodes, 0)
+                .ok()
+                .filter(|gets| {
+                    gets.values().flatten().collect::<BTreeSet<&Digest>>()
+                        == image.blobs.iter().collect()
+                })
+        },
+    );
     let getters: BTreeSet<&String> = gets.keys().collect();
     assert!(
-        !getters.is_empty() && getters.iter().all(|node| seeds.contains(*node)),
+        getters.iter().all(|node| seeds.contains(*node)),
         "{gets:?}, seeds {seeds:?}"
     );
-    let got: BTreeSet<&Digest> = gets.values().flatten().collect();
-    assert_eq!(got, image.blobs.iter().collect(), "{gets:?}");
     if cluster.runtime() == Runtime::Crio {
         // The relay keeps what it fetches in the blob cache (D67). A node resolves the tag upstream or from a seed
         // that announced it (D123), as the seed's announce and its own pull fall.

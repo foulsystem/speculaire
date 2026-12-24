@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use e2e::logs::{Entry, Level, tail};
 use e2e::node::{CONFIG, POLICY, TRUSTED_ROOT, rmi};
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, UNSIGNED, Upstream, runnable_policy};
-use e2e::{Cluster, IpFamily, Runtime, poll, until};
+use e2e::{Cluster, IpFamily, LOGGED, Runtime, poll, until};
 use serde_json::Value;
 use speculaire_artifacts::store::Artifact;
 use speculaire_artifacts::testing::{self, Layout};
@@ -203,23 +203,40 @@ fn fixtures(cluster: &Cluster) -> Vec<String> {
 /// Asserts that the agent read every recorded fallback tag and `.sig` tag of `cases` from `plain`, which has no
 /// referrers API.
 fn assert_fallback_and_sig_tags_read(plain: &Upstream, cases: &[Case]) {
-    let read: BTreeSet<String> = plain
-        .requests()
-        .unwrap()
-        .into_iter()
-        .filter(|r| r.user_agent.starts_with("speculaire/") && r.method == "GET" && r.status == 200)
-        .map(|r| r.path)
-        .collect();
-    for case in cases {
-        let tags = case.layout.tags().iter().map(|(tag, _)| tag);
-        for tag in tags.filter(|tag| {
-            tag.strip_prefix("sha256-")
-                .is_some_and(|rest| matches!(rest.split_once('.'), None | Some((_, "sig"))))
-        }) {
-            let path = format!("/v2/{FIXTURES}/manifests/{tag}");
-            assert!(read.contains(&path), "{}: no GET of {path}", case.name);
-        }
-    }
+    let unread = || {
+        let read: BTreeSet<String> = plain
+            .requests()
+            .unwrap()
+            .into_iter()
+            .filter(|r| {
+                r.user_agent.starts_with("speculaire/") && r.method == "GET" && r.status == 200
+            })
+            .map(|r| r.path)
+            .collect();
+        cases
+            .iter()
+            .flat_map(|case| {
+                let tags = case.layout.tags().iter().map(|(tag, _)| tag);
+                tags.filter(|tag| {
+                    tag.strip_prefix("sha256-")
+                        .is_some_and(|rest| matches!(rest.split_once('.'), None | Some((_, "sig"))))
+                })
+                .map(|tag| {
+                    (
+                        case.name.as_str(),
+                        format!("/v2/{FIXTURES}/manifests/{tag}"),
+                    )
+                })
+                .collect::<Vec<_>>()
+            })
+            .filter(|(_, path)| !read.contains(path))
+            .collect::<Vec<_>>()
+    };
+    until(
+        LOGGED,
+        || format!("no GET of {:?}", unread()),
+        || unread().is_empty(),
+    );
 }
 
 fn hex(digest: &impl ToString) -> String {

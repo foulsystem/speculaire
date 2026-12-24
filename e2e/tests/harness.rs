@@ -13,7 +13,7 @@ use e2e::logs::tail;
 use e2e::node::Metrics;
 use e2e::reflector::KUBELET;
 use e2e::upstream::Kind;
-use e2e::{Cluster, IpFamily, until};
+use e2e::{Cluster, IpFamily, LOGGED, poll, until};
 
 fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
     cluster.exec(node, &["sh", "-c", script]).unwrap()
@@ -158,7 +158,16 @@ fn a_pull_gets_each_blob_of_a_new_image_from_the_upstream_once() {
         &client,
         &format!("crictl pull {}", image.reference),
     );
-    let gets = upstream.blob_gets(&image).unwrap();
+    let gets = poll(
+        LOGGED,
+        || format!("a blob has no GET: {:?}", upstream.blob_gets(&image)),
+        || {
+            upstream
+                .blob_gets(&image)
+                .ok()
+                .filter(|gets| gets.values().all(|&n| n >= 1))
+        },
+    );
     assert!(gets.values().all(|&n| n == 1), "{gets:?}");
     assert!(blob_requests(&cluster.metrics(&client).unwrap()) > before);
     // The layer, as the node would serve it to a peer, no longer matches its digest.

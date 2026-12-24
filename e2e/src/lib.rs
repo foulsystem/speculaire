@@ -31,6 +31,11 @@ pub mod validator;
 /// The image of the suites' plain pods, pinned by digest; Renovate moves it (renovate.json5, which skips `tests/`).
 pub const TEST_IMAGE: &str = "docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5";
 
+/// How long a suite polls a registry's or proxy's log for a request it just made. `docker logs` reads a copy dockerd's
+/// copier goroutine makes on its own (moby daemon/logger/copier.go:49), and a registry logs a request once it has
+/// answered: a line may be missing when the client is done.
+pub const LOGGED: Duration = Duration::from_secs(10);
+
 /// The CRI runtime of every node of the cluster (D63).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Runtime {

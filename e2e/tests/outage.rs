@@ -18,7 +18,7 @@ use e2e::balancer::PORT;
 use e2e::node::PEER_PORT;
 use e2e::reflector::Holder;
 use e2e::upstream::Digest;
-use e2e::{Runtime, until};
+use e2e::{LOGGED, Runtime, until};
 use peers::Nodes;
 
 const UPLOAD_BYTES: &str = "speculaire_peer_upload_bytes_total";
@@ -198,7 +198,11 @@ fn an_agent_without_its_certificate_falls_through_until_the_certificate_comes() 
     nodes.wait_holders(&nodes.c, &image, &[nodes.holder(&nodes.b)]);
     let gets = nodes.gets(&image);
     nodes.pulled(&nodes.a, &image);
-    assert_ne!(nodes.gets(&image), gets, "A got no blob from upstream");
+    until(
+        LOGGED,
+        || "A got no blob from upstream".to_owned(),
+        || nodes.gets(&image) != gets,
+    );
     assert!(!nodes.listens(&nodes.a), "A's peer API listens");
 
     nodes.sh(

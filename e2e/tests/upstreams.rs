@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use e2e::registry::{PASSWORD, Proxy, USER};
 use e2e::upstream::{Kind, SIGNED, UNSIGNED, Upstream};
-use e2e::{Cluster, Output, poll};
+use e2e::{Cluster, LOGGED, Output, poll};
 
 /// The predicate types of the referrers of [`SIGNED`]: its signature, its SLSA provenance and its SPDX document.
 const PREDICATES: [&str; 3] = [
@@ -195,12 +195,16 @@ fn the_signed_image_has_three_referrers_on_zot_and_a_fallback_tag_on_each_regist
     );
     assert_eq!(status, 404);
     // Each request names its client.
-    let requests = plain.requests().unwrap();
-    assert!(
-        requests
-            .iter()
-            .any(|r| r.status == 404 && r.user_agent.starts_with("curl/")),
-        "{requests:?}"
+    poll(
+        LOGGED,
+        || format!("no 404 to curl logged: {:?}", plain.requests()),
+        || {
+            plain.requests().ok().filter(|requests| {
+                requests
+                    .iter()
+                    .any(|r| r.status == 404 && r.user_agent.starts_with("curl/"))
+            })
+        },
     );
 }
 
@@ -246,10 +250,8 @@ fn the_proxy_answers_429_with_retry_after_to_what_it_throttles_and_logs_it() {
             .starts_with("HTTP/1.1 200")
     );
 
-    // The proxy logs a request before it answers, but `docker logs` reads a copy dockerd makes on its own: the last
-    // line may not be there yet.
     let requests = poll(
-        Duration::from_secs(10),
+        LOGGED,
         || format!("5 requests logged: {:?}", proxy.requests()),
         || proxy.requests().ok().filter(|requests| requests.len() >= 5),
     );
