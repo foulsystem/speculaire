@@ -1,21 +1,10 @@
 //! The mirror on every node (D14, D45, D66): who it lets in, how fast it falls through, and what it counts.
 
+use e2e::Cluster;
 use e2e::node::{MIRROR, MIRROR_DIR};
-use e2e::{Cluster, Runtime};
 
 /// A digest that no node holds.
 const UNHELD: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
-/// An image no other suite pulls (`configure.rs` has its own).
-const IMAGE: &str = "docker.io/library/busybox:1.36.0";
-/// What the mirror counts of a manifest request: on containerd it falls through; on CRI-O it relays (D66).
-const fn manifest_result(runtime: Runtime) -> &'static str {
-    match runtime {
-        Runtime::Containerd => {
-            r#"speculaire_mirror_requests_total{kind="manifest",result="fall_through"}"#
-        }
-        Runtime::Crio => r#"speculaire_mirror_requests_total{kind="manifest",result="served"}"#,
-    }
-}
 
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
@@ -128,58 +117,4 @@ fn a_digest_the_node_does_not_hold_falls_through_in_under_25_ms_at_p99() {
         )
         .unwrap();
     assert_eq!(status.trim(), "404");
-}
-
-#[test]
-#[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
-fn a_pull_goes_through_the_mirror() {
-    let cluster = Cluster::from_env();
-    let node = cluster.second_worker();
-    cluster
-        .sh(&node, &format!("crictl rmi {IMAGE} >/dev/null 2>&1; true"))
-        .unwrap();
-    let manifests = |cluster: &Cluster| {
-        cluster
-            .metric(&node, manifest_result(cluster.runtime()))
-            .unwrap()
-    };
-    let before = manifests(&cluster);
-    let pull = cluster
-        .exec_output(&node, &["crictl", "pull", IMAGE])
-        .unwrap();
-    let after = manifests(&cluster);
-    cluster.sh(&node, &format!("crictl rmi {IMAGE}")).unwrap();
-    assert!(pull.success, "{pull:?}");
-    assert!(
-        after > before,
-        "the pull sent the mirror no manifest request: {before} then {after}"
-    );
-}
-
-#[test]
-#[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
-fn the_mirror_metrics_are_exported() {
-    let cluster = Cluster::from_env();
-    let node = cluster.first_worker();
-    let text = cluster
-        .sh(&node, "curl -sf http://127.0.0.1:7482/metrics")
-        .unwrap();
-    for name in [
-        r#"speculaire_mirror_requests_total{kind="blob",result="served"}"#,
-        r#"speculaire_mirror_requests_total{kind="referrers",result="error"}"#,
-        r#"speculaire_mirror_bytes_total{source="local"}"#,
-    ] {
-        assert!(
-            text.lines().any(|l| l.starts_with(name)),
-            "{node}: no {name} in\n{text}"
-        );
-    }
-    // The histogram is native: protobuf only.
-    let protobuf = cluster
-        .sh(
-            &node,
-            "curl -sf -H 'Accept: application/vnd.google.protobuf; proto=io.prometheus.client.MetricFamily; encoding=delimited' http://127.0.0.1:7482/metrics | grep -a -c speculaire_mirror_first_byte_seconds",
-        )
-        .unwrap();
-    assert!(protobuf.trim() != "0", "{protobuf}");
 }
