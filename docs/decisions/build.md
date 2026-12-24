@@ -911,7 +911,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** `just bench` (D35) shows a pull slower for it, or mimalloc stops asking for huge pages by default.
 
 
-## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225, D269, D272, D314)
+## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225, D269, D272, D314, D349)
 
 - **Decision:**
   - **Mode:** `SPECULAIRE_E2E_INSTALL=daemonset` (`unit` by default) makes every `just e2e*` recipe act on a cluster whose name and scrape directory end in `-ds`. `e2e-up` writes each node's `/etc/speculaire/config.toml` and copies the binary as for the unit, since the suites run the CLI on nodes; then labels the control plane and the first worker `speculaire.e2e/reflector`, the reflectors' nodes of D94, Envoy kept, and runs `helm install --wait` of spnngl/charts' `charts/speculaire` with `e2e/chart/values.yaml`: `config.source: host`, the node's trust store, which holds the public upstream's CA, and the reflectors' label. On CRI-O, `e2e/chart/crio.yaml` mounts the private upstream's auth file, and each node sets `auto_reload_registries = true` in `/etc/crio/crio.conf.d/10-e2e-auto-reload.conf` (D201).
@@ -1316,7 +1316,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - The weekly crates pull request still fails `deps (deny)` most weeks, on an exempted crate: someone runs `just vet-exempt` on its branch, which then merges itself.
 - **Revisit when:** an automerged update breaks `main` or a release, or the weekly crates pull request needs `just vet-exempt` four weeks running.
 
-## D266: `docs/support.md` holds the support policy: fixes, upgrades, and the runtime and Kubernetes minors, each of which leaves in an unmarked minor release (amends D15, D40, D63, D213, D251)
+## D266: `docs/support.md` holds the support policy: fixes, upgrades, and the runtime and Kubernetes minors, each of which leaves in an unmarked minor release (amends D15, D40, D63, D213, D251; amended by D349)
 
 - **Decision:**
   - **One source:** `docs/support.md` says which releases get fixes and which upgrade to which (D40, D262, D263), and lists the runtime and Kubernetes minors with their upstream end of support and their gaps. The README, `SECURITY.md`, `ARCHITECTURE.md`, `docs/operations.md` and the chart's README point there and name no version of their own.
@@ -1766,3 +1766,16 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - `fuzz.yml` runs on schedule and dispatch only, so no pull request had run its install-action step with D317's input.
 - **Cost:** a cache miss builds cargo-fuzz for about a minute per target. Its dependencies are not vetted (D71): it is a tool of the job, as Kani's driver is.
 - **Revisit when:** install-action ships a manifest for cargo-fuzz.
+
+## D349: The nightly DaemonSet legs skip Kubernetes 1.35, which the chart at `chart_rev` refuses (amends D208, D266)
+
+- **Decision:**
+  - `e2e-nightly.yml` passes `exclude: '[{"leg":{"kubernetes":"1.35"}}]'` to `e2e.yml` for its DaemonSet legs: 10 of D208's 14 run, the containerd 2.4 and CRI-O 1.35 legs on Kubernetes 1.35 do not. Its unit legs keep all 14.
+  - `chart_rev` stays at spnngl/charts `a5d7e39f`, chart 0.10.0, whose D302 checks `e2e/tests/admission.rs` asserts. The chart's `kubeVersion` there is `>=1.36.0-0`.
+  - `docs/support.md` names the gap in the Kubernetes table's notes and in Known limits: on 1.35, chart 0.8.1, speculaire 0.2.1, or the systemd unit.
+- **Because:**
+  - spnngl/charts `c1fbb24` (charts#544, merged 2026-12-13) raised `kubeVersion` to `>=1.36.0-0` in chart 0.9.0, for speculaire 0.3.0 dropping 1.35 (#388), before that release. Since c06c2a42 moved `chart_rev` to chart 0.10.0 on 2026-12-15, `helm install` failed on all 4 nightly 1.35 legs every night: `chart requires kubeVersion: >=1.36.0-0 which is incompatible with Kubernetes v1.35.8`.
+  - No chart commit has both D302 and `kubeVersion` 1.35: pinning `chart_rev` back to `c90c7316` would make the admission suite fail instead. The user keeps the chart's `kubeVersion` as it is.
+  - Pull requests and `main` run the chart on the newest legs only (D208), both on 1.37, so only the nightly met it.
+- **Cost:** no DaemonSet coverage on Kubernetes 1.35 while speculaire still lists it; D266's rule that the row and the chart's `kubeVersion` move together does not hold until 1.35 leaves.
+- **Revisit when:** Kubernetes 1.35 leaves `docs/support.md` (#388): then drop the exclude with its leg.
