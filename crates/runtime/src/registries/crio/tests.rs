@@ -580,6 +580,24 @@ fn a_crio_that_cannot_be_asked_is_a_config_error() {
 }
 
 #[test]
+fn a_config_written_while_crio_is_down_is_read_once_it_answers_again() {
+    let node = Node::new();
+    let registries = node.registries();
+    std::fs::remove_file(node.dir.path().join("crio.sock")).unwrap();
+    node.put(
+        "/etc/containers/registries.conf",
+        "[[registry]]\nprefix = \"quay.io\"\nlocation = \"mirror.corp\"\n",
+    );
+    assert!(registries.poll().expect("a change").is_err());
+    assert!(registries.poll().is_none());
+    // CRI-O binds its socket again, and no file changes.
+    let _restarted = node.unread("");
+    registries.poll().expect("a change").unwrap();
+    let sources = registries.sources("quay.io/org/app", tag("1")).unwrap();
+    assert_eq!(authorities(&sources), [[("mirror.corp".to_owned(), true)]]);
+}
+
+#[test]
 fn a_host_is_configured_by_a_registry_of_the_host_or_below_it_not_by_speculaires_drop_in() {
     let node = Node::new();
     node.put(

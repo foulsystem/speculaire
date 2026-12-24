@@ -70,6 +70,9 @@ impl CrioRegistries {
     fn read(&self, problems: &mut Vec<String>) -> (Vec<PathBuf>, Result<Snapshot, Error>) {
         let mut paths = registries::watched(&self.context);
         paths.extend(certs::watched(&self.context));
+        // CRI-O binds its socket anew at each start: a read that failed while it was down is tried again once it is
+        // back, and a restart reads the auth file it names now (D354).
+        paths.push(self.socket.clone());
         let mut snapshot = || -> Result<Snapshot, Error> {
             let auth_file = crio::config(&self.socket)
                 .map_err(|e| Error::Config(chain(&e)))?

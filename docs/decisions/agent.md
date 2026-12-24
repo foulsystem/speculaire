@@ -236,7 +236,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Cost:** a `Node` carries both runtimes' paths whichever it is; `Required` names its runtime so that the refusal's text is unchanged.
 - **Revisit when:** a third runtime comes, or `Fallback` has a third value.
 
-## D91: The registry config is read into a snapshot that a reload swaps, and the request path never reads it from disk (amends D47, D89; amended by D92, D93, D325)
+## D91: The registry config is read into a snapshot that a reload swaps, and the request path never reads it from disk (amends D47, D89; amended by D92, D93, D325, D354)
 
 - **Decision:**
   - **Snapshots:** `Registries::reload` (D89) parses everything a source needs into one value held in an `arc_swap::ArcSwap`: containerd's `config.toml`, its imports and every `hosts.toml` under `config_path`; CRI-O's `registries.conf`, drop-ins, `certs.d` list and credential files, with `global_auth_file` read from `crio.sock`. `sources` loads the snapshot, takes no lock and reads no file, certificate files included (D92).
@@ -640,3 +640,12 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Decision:** when containerd's `config.toml` is missing, the registry config's snapshot, `configure` and the preflight take `config_path` to be containerd's default, `/etc/containerd/certs.d:/etc/docker/certs.d`, from one function (`containerd::default_roots`). The snapshot reads the `hosts.toml` of both directories, the first one's before the second's, and watches both. D91's "no `config_path`: the registry itself" no longer holds.
 - **Because:** containerd sets that default whenever neither `config_path` nor `mirrors` is set, a missing file included (v2.4.2 `plugins/cri/images/plugin.go:71`). `configure` already wrote the mirror entry there, while `sources` ignored the admin's mirrors, `ca`, client certificates, `header`, `skip_verify` and capabilities, and a poll watched neither directory (runtime audit).
 - **Revisit when:** containerd changes that default.
+
+## D354: CRI-O's socket is a watched path of the registry config (amends D91)
+
+- **Decision:** on CRI-O, `runtime.crio_socket` is among the paths whose stamps a poll compares (D91, D93). CRI-O removes and binds its socket at each start (v1.37.5 `pkg/config/config.go:1428`, `cmd/crio/main.go:369`), so its return is a change, and the next poll reads the registry config again.
+- **Because:** the snapshot needs `global_auth_file` from that socket (D89). A file changed while CRI-O was down, as in a package upgrade, failed the read with its stamps already taken: the agent kept the old mirrors, logins and CAs until another file changed or SIGHUP. A CRI-O restarted with another `global_auth_file` changed no watched path either.
+- **Cost:**
+  - A restart of CRI-O costs a read, and a poll that falls while it is down logs one error and counts one `speculaire_config_reload_failures_total`.
+  - CRI-O listens before it restores its containers and answers after (v1.37.5 `cmd/crio/main.go:369,402`): a poll that falls between, more than the read's 5 s limit before the answer, fails, and the next change or SIGHUP reads again.
+- **Revisit when:** a node's CRI-O takes long enough to start that the second cost is met.
