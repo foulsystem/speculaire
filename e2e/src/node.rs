@@ -894,9 +894,11 @@ impl<'a> Rules<'a> {
 
 impl Drop for Rules<'_> {
     fn drop(&mut self) {
-        for (tables, rule) in &self.inserted {
-            let _ = self.run(tables, "-D", rule);
-        }
+        let deleted = self
+            .inserted
+            .iter()
+            .map(|(tables, rule)| self.run(tables, "-D", rule).map(drop));
+        crate::cleanup(&self.node, deleted);
     }
 }
 
@@ -924,7 +926,8 @@ impl Netem<'_> {
 
 impl Drop for Netem<'_> {
     fn drop(&mut self) {
-        let _ = self.cluster.sh(&self.node, "tc qdisc del dev eth0 root");
+        let deleted = self.cluster.sh(&self.node, "tc qdisc del dev eth0 root");
+        crate::cleanup(&self.node, [deleted.map(drop)]);
     }
 }
 
@@ -937,11 +940,12 @@ pub struct Previous<'a> {
 
 impl Drop for Previous<'_> {
     fn drop(&mut self) {
-        let _ = self.cluster.sh(
+        let removed = self.cluster.sh(
             &self.node,
             &format!("systemctl stop speculaire; rm -f {PREVIOUS_UNIT}; systemctl daemon-reload"),
         );
-        let _ = self.cluster.reset_agent(&self.node);
+        let reset = self.cluster.reset_agent(&self.node);
+        crate::cleanup(&self.node, [removed.map(drop), reset]);
     }
 }
 
@@ -954,12 +958,13 @@ pub struct DropIn<'a> {
 
 impl Drop for DropIn<'_> {
     fn drop(&mut self) {
-        let _ = self.cluster.sh(
+        let removed = self.cluster.sh(
             &self.node,
             &format!("rm -f {}; systemctl daemon-reload", self.path),
         );
-        let _ = self.cluster.restart_agent(&self.node);
-        let _ = self.cluster.wait_ready(&self.node);
+        let restarted = self.cluster.restart_agent(&self.node);
+        let ready = self.cluster.wait_ready(&self.node);
+        crate::cleanup(&self.node, [removed.map(drop), restarted, ready]);
     }
 }
 
@@ -977,7 +982,13 @@ impl Cluster {
     ///
     /// When the config cannot be copied.
     pub fn config_edit(&self, node: &str) -> Result<ConfigEdit, Failure> {
-        self.sh(node, &format!("cp {CONFIG} {CONFIG}.e2e"))?;
+        // A killed run may have left its copy: that one is the config to put back.
+        self.sh(
+            node,
+            &format!(
+                "{{ test ! -f {CONFIG}.e2e || mv {CONFIG}.e2e {CONFIG}; }} && cp {CONFIG} {CONFIG}.e2e"
+            ),
+        )?;
         Ok(ConfigEdit {
             cluster: self.clone(),
             node: node.to_owned(),
@@ -1008,9 +1019,10 @@ impl ConfigEdit {
 
 impl Drop for ConfigEdit {
     fn drop(&mut self) {
-        let _ = self
+        let restored = self
             .cluster
             .sh(&self.node, &format!("mv {CONFIG}.e2e {CONFIG}"));
+        crate::cleanup(&self.node, [restored.map(drop)]);
     }
 }
 

@@ -149,16 +149,11 @@ impl Prewarm<'_> {
 
 impl Drop for Prewarm<'_> {
     fn drop(&mut self) {
-        for reflector in self.cluster.reflectors() {
-            let _ = self.cluster.exec_output(
-                &reflector,
-                &[
-                    "sh",
-                    "-c",
-                    &format!("test ! -f {SAVED} || mv {SAVED} {CONFIG}"),
-                ],
-            );
-            let _ = self.cluster.reload_agent(&reflector);
-        }
+        let script = format!("test ! -f {SAVED} || mv {SAVED} {CONFIG}");
+        let steps = self.cluster.reflectors().into_iter().flat_map(|reflector| {
+            let restored = self.cluster.sh(&reflector, &script).map(drop);
+            [restored, self.cluster.reload_agent(&reflector)]
+        });
+        crate::cleanup("the reflectors", steps);
     }
 }
