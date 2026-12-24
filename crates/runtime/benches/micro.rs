@@ -1,6 +1,6 @@
-//! The polls of the registry config (D93), a lookup in the image store (D15), and containerd 2.3's identity check
-//! (D170): `just bench-micro`. A blob's reads run on tokio's blocking pool, which counts zero: `just bench` times them
-//! (D344).
+//! The polls of the registry config (D93), a lookup in the image store (D15), the gate's copy of the image list (D169),
+//! and containerd 2.3's identity check (D170): `just bench-micro`. A blob's reads run on tokio's blocking pool, which
+//! counts zero: `just bench` times them (D344).
 //!
 //! What a benchmark borrows is built in its setup, outside the count, and leaked, so that no drop is counted either:
 //! the temporary directories stay until the container that runs the benchmarks goes. Runtimes are `current_thread`:
@@ -19,10 +19,12 @@ use speculaire_nri::api::Container;
 use speculaire_nri::create::{self, Pod};
 use speculaire_oci::platform::Host;
 use speculaire_oci::reference::Digest;
+use speculaire_oci::tagged::Tagged;
 use speculaire_runtime::containerd::Containerd;
 use speculaire_runtime::containerd::store::Store;
-use speculaire_runtime::identity::Identified;
 use speculaire_runtime::identity::annotation::{Annotation, IMAGE_NAME};
+use speculaire_runtime::identity::{Identified, NodeIdentity};
+use speculaire_runtime::images::{Image, List, RepoDigest, Update};
 use speculaire_runtime::paths::Paths;
 use speculaire_runtime::registries::{self, ContainerdRegistries, Registries, Reloaded};
 use tokio::runtime::Runtime;
@@ -127,6 +129,41 @@ fn store() -> &'static Store {
 #[bench::names1k()]
 fn store_get(store: &'static Store) -> Option<Digest> {
     black_box(store.get(black_box("registry.test/team/image-500:1.0")))
+}
+
+/// CRI-O's identity path, and a list of 200 images with two repository digests and a tag each.
+fn listed() -> (&'static NodeIdentity, &'static List) {
+    let images = (0..200)
+        .map(|n| {
+            let repository = format!("registry.test/team/image-{n}");
+            let digest = |kind: u8| {
+                Digest::parse(&format!("sha256:{kind:02x}{n:062x}")).expect("a valid digest")
+            };
+            Image {
+                id: digest(0),
+                repo_digests: [1, 2]
+                    .map(|kind| RepoDigest {
+                        repository: repository.clone(),
+                        digest: digest(kind),
+                    })
+                    .into(),
+                tags: vec![Tagged::parse(&format!("{repository}:1.0")).expect("a tag")],
+            }
+        })
+        .collect();
+    let list: &'static mut List = Box::leak(Box::default());
+    list.apply(Update::Listing(images));
+    let identity: &'static NodeIdentity = Box::leak(Box::new(NodeIdentity::crio()));
+    // A thread's first `ArcSwap` access allocates its slot, once.
+    identity.keep(&List::default());
+    (identity, list)
+}
+
+// The gate's copy of the image list, taken at each change of it.
+#[library_benchmark(setup = listed)]
+#[bench::images200()]
+fn keep((identity, list): (&'static NodeIdentity, &'static List)) {
+    black_box(identity).keep(black_box(list));
 }
 
 /// A fake containerd 2.3 holding an image of 16 layers, the gate's identity check against it with the store read and
@@ -245,7 +282,7 @@ fn identity_check(
 
 library_benchmark_group!(
     name = runtime,
-    benchmarks = [unchanged, changed, store_get, identity_check]
+    benchmarks = [unchanged, changed, store_get, keep, identity_check]
 );
 
 main!(

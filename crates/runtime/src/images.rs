@@ -130,7 +130,8 @@ pub enum Update {
 /// The image list as the updates of a follower left it.
 #[derive(Clone, Debug, Default)]
 pub struct List {
-    images: HashMap<Digest, Image>,
+    /// By image ID, shared with the gate's copies: an update copies the map while one is held, never an image (D107).
+    pub(crate) images: Arc<HashMap<Digest, Arc<Image>>>,
 }
 
 impl List {
@@ -138,23 +139,25 @@ impl List {
     pub fn apply(&mut self, update: Update) {
         match update {
             Update::Listing(images) => {
-                self.images = images
-                    .into_iter()
-                    .map(|image| (image.id.clone(), image))
-                    .collect();
+                let images = images.into_iter();
+                self.images = Arc::new(
+                    images
+                        .map(|image| (image.id.clone(), Arc::new(image)))
+                        .collect(),
+                );
             }
             Update::Listed(image) => {
-                self.images.insert(image.id.clone(), image);
+                Arc::make_mut(&mut self.images).insert(image.id.clone(), Arc::new(image));
             }
             Update::Removed(id) => {
-                self.images.remove(&id);
+                Arc::make_mut(&mut self.images).remove(&id);
             }
         }
     }
 
     /// The images listed, in no order.
     pub fn images(&self) -> impl Iterator<Item = &Image> {
-        self.images.values()
+        self.images.values().map(Arc::as_ref)
     }
 }
 
