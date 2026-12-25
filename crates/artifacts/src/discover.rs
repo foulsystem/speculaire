@@ -207,7 +207,7 @@ impl Discovery {
                 .await?;
         }
         match manifest::children(&bytes) {
-            Ok(Children::Image { config, .. }) => Some(config),
+            Ok(Children::Image { config, .. }) => Some(config.digest),
             Ok(Children::Index { .. }) | Err(_) => None,
         }
     }
@@ -468,7 +468,10 @@ impl Discovery {
             target: target.clone(),
             manifest: digest.clone(),
             kind: Kind::Attestation,
-            blobs: std::iter::once(config).chain(layers).collect(),
+            blobs: std::iter::once(config)
+                .chain(layers)
+                .map(|blob| blob.digest)
+                .collect(),
         };
         self.keep(discovering, origin, &bytes, artifact).await
     }

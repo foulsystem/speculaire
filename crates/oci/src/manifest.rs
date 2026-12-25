@@ -4,6 +4,8 @@
 //! the descriptors' digests and sizes are read, from the OCI and the Docker v2 forms, which agree on the fields it
 //! needs.
 
+use std::borrow::Cow;
+
 use serde::Deserialize;
 
 use crate::reference::{Digest, ReferenceError};
@@ -18,32 +20,21 @@ pub const ACCEPT: &str = "application/vnd.oci.image.index.v1+json, application/v
 /// shortest descriptor, `{"digest":"sha256:…"}` and its comma in 85 bytes, fits about 49 000 times.
 pub(crate) const MAX_DESCRIPTORS: usize = 20_000;
 
-/// The digests a manifest points to.
+/// What a manifest points to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Children {
     /// An image manifest: its config and its layers, in order.
     Image {
         /// The config blob.
-        config: Digest,
+        config: Descriptor,
         /// The layer blobs.
-        layers: Vec<Digest>,
+        layers: Vec<Descriptor>,
     },
     /// An image index or Docker manifest list: the manifests of its platforms.
     Index {
         /// The manifests.
-        manifests: Vec<Digest>,
+        manifests: Vec<Descriptor>,
     },
-}
-
-impl Children {
-    /// Every digest, the config first.
-    pub fn digests(&self) -> impl Iterator<Item = &Digest> {
-        let (config, rest) = match self {
-            Self::Image { config, layers } => (Some(config), layers),
-            Self::Index { manifests } => (None, manifests),
-        };
-        config.into_iter().chain(rest)
-    }
 }
 
 /// A manifest that cannot be read.
@@ -73,15 +64,16 @@ pub struct Descriptor {
 }
 
 #[derive(Deserialize)]
-struct Raw {
-    digest: String,
+struct Raw<'a> {
+    #[serde(borrow)]
+    digest: Cow<'a, str>,
     size: Option<u64>,
 }
 
-impl TryFrom<Raw> for Descriptor {
+impl TryFrom<Raw<'_>> for Descriptor {
     type Error = Error;
 
-    fn try_from(raw: Raw) -> Result<Self, Error> {
+    fn try_from(raw: Raw<'_>) -> Result<Self, Error> {
         Ok(Self {
             digest: Digest::parse(&raw.digest)?,
             size: raw.size,
@@ -90,23 +82,25 @@ impl TryFrom<Raw> for Descriptor {
 }
 
 #[derive(Deserialize)]
-struct Document {
-    manifests: Option<Vec<Raw>>,
-    config: Option<Raw>,
-    layers: Option<Vec<Raw>>,
+struct Document<'a> {
+    #[serde(borrow)]
+    manifests: Option<Vec<Raw<'a>>>,
+    #[serde(borrow)]
+    config: Option<Raw<'a>>,
+    #[serde(borrow)]
+    layers: Option<Vec<Raw<'a>>>,
 }
 
-/// The descriptors of a manifest, by kind.
-enum Listed {
-    Image(Descriptor, Vec<Descriptor>),
-    Index(Vec<Descriptor>),
-}
-
-/// Reads `bytes`, a manifest. A document with `manifests` is an index, whatever else it has; one with `config` and
-/// `layers` is an image manifest.
-fn list(bytes: &[u8]) -> Result<Listed, Error> {
-    let document: Document = serde_json::from_slice(bytes)?;
-    let descriptors = |list: Vec<Raw>| -> Result<Vec<Descriptor>, Error> {
+/// What `bytes`, a manifest, points to.
+///
+/// A document with `manifests` is an index, whatever else it has; one with `config` and `layers` is an image manifest.
+///
+/// # Errors
+///
+/// When the bytes are no manifest of either kind, or a digest or a size in it is malformed.
+pub fn children(bytes: &[u8]) -> Result<Children, Error> {
+    let document: Document<'_> = serde_json::from_slice(bytes)?;
+    let descriptors = |list: Vec<Raw<'_>>| -> Result<Vec<Descriptor>, Error> {
         if list.len() > MAX_DESCRIPTORS {
             return Err(Error::TooMany);
         }
@@ -116,34 +110,19 @@ fn list(bytes: &[u8]) -> Result<Listed, Error> {
         Document {
             manifests: Some(manifests),
             ..
-        } => Ok(Listed::Index(descriptors(manifests)?)),
+        } => Ok(Children::Index {
+            manifests: descriptors(manifests)?,
+        }),
         Document {
             config: Some(config),
             layers: Some(layers),
             ..
-        } => Ok(Listed::Image(config.try_into()?, descriptors(layers)?)),
+        } => Ok(Children::Image {
+            config: config.try_into()?,
+            layers: descriptors(layers)?,
+        }),
         _ => Err(Error::Unsupported),
     }
-}
-
-/// The digests that `bytes`, a manifest, points to.
-///
-/// A document with `manifests` is an index, whatever else it has; one with `config` and `layers` is an image manifest.
-///
-/// # Errors
-///
-/// When the bytes are no manifest of either kind, or a digest or a size in it is malformed.
-pub fn children(bytes: &[u8]) -> Result<Children, Error> {
-    let digests = |list: Vec<Descriptor>| list.into_iter().map(|d| d.digest).collect();
-    Ok(match list(bytes)? {
-        Listed::Index(manifests) => Children::Index {
-            manifests: digests(manifests),
-        },
-        Listed::Image(config, layers) => Children::Image {
-            config: config.digest,
-            layers: digests(layers),
-        },
-    })
 }
 
 /// The descriptors of what `bytes`, a manifest, points to, the config first, as [`children`] reads them.
@@ -152,9 +131,9 @@ pub fn children(bytes: &[u8]) -> Result<Children, Error> {
 ///
 /// As [`children`].
 pub fn descriptors(bytes: &[u8]) -> Result<Vec<Descriptor>, Error> {
-    Ok(match list(bytes)? {
-        Listed::Index(manifests) => manifests,
-        Listed::Image(config, layers) => std::iter::once(config).chain(layers).collect(),
+    Ok(match children(bytes)? {
+        Children::Index { manifests } => manifests,
+        Children::Image { config, layers } => std::iter::once(config).chain(layers).collect(),
     })
 }
 
@@ -164,6 +143,13 @@ mod tests {
 
     fn digest(n: u8) -> String {
         format!("sha256:{}", format!("{n:02x}").repeat(32))
+    }
+
+    fn descriptor(n: u8, size: Option<u64>) -> Descriptor {
+        Descriptor {
+            digest: Digest::parse(&digest(n)).unwrap(),
+            size,
+        }
     }
 
     /// A check of a tag names the digest of what upstream answers this `Accept`, which must be what the runtime gets
@@ -194,23 +180,12 @@ mod tests {
             digest(2),
             digest(3)
         );
-        let parsed = children(text.as_bytes()).unwrap();
         assert_eq!(
-            parsed,
+            children(text.as_bytes()).unwrap(),
             Children::Image {
-                config: Digest::parse(&digest(1)).unwrap(),
-                layers: vec![
-                    Digest::parse(&digest(2)).unwrap(),
-                    Digest::parse(&digest(3)).unwrap()
-                ],
+                config: descriptor(1, Some(1)),
+                layers: vec![descriptor(2, Some(1)), descriptor(3, None)],
             }
-        );
-        assert_eq!(
-            parsed
-                .digests()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>(),
-            [digest(1), digest(2), digest(3)]
         );
     }
 
@@ -228,21 +203,27 @@ mod tests {
             assert_eq!(
                 children(text.as_bytes()).unwrap(),
                 Children::Index {
-                    manifests: vec![
-                        Digest::parse(&digest(4)).unwrap(),
-                        Digest::parse(&digest(5)).unwrap()
-                    ],
+                    manifests: vec![descriptor(4, None), descriptor(5, None)],
                 }
             );
         }
-        let empty = children(br#"{"manifests":[]}"#).unwrap();
         assert_eq!(
-            empty,
+            children(br#"{"manifests":[]}"#).unwrap(),
             Children::Index {
                 manifests: Vec::new()
             }
         );
-        assert_eq!(empty.digests().count(), 0);
+    }
+
+    /// JSON may escape any character, and an escaped string cannot be borrowed.
+    #[test]
+    fn an_escaped_digest_is_read() {
+        let escaped = digest(6).replace(':', "\\u003a");
+        assert_eq!(
+            descriptors(format!(r#"{{"manifests":[{{"digest":"{escaped}"}}]}}"#).as_bytes())
+                .unwrap(),
+            [descriptor(6, None)]
+        );
     }
 
     #[test]
@@ -297,17 +278,12 @@ mod tests {
             digest(2),
             digest(3)
         );
-        let sizes: Vec<_> = descriptors(text.as_bytes())
-            .unwrap()
-            .into_iter()
-            .map(|d| (d.digest.to_string(), d.size))
-            .collect();
         assert_eq!(
-            sizes,
+            descriptors(text.as_bytes()).unwrap(),
             [
-                (digest(1), Some(7)),
-                (digest(2), Some(300_000)),
-                (digest(3), None)
+                descriptor(1, Some(7)),
+                descriptor(2, Some(300_000)),
+                descriptor(3, None)
             ]
         );
         let index = format!(r#"{{"manifests":[{{"digest":"{}","size":9}}]}}"#, digest(4));

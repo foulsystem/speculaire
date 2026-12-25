@@ -567,17 +567,17 @@ pub fn token_answer(data: &[u8]) {
 ///
 /// When reading panics, or a digest does not survive printing.
 pub fn manifest(data: &[u8]) {
-    use speculaire_oci::manifest::{Children, children};
+    use speculaire_oci::manifest::{Children, children, descriptors};
     use speculaire_oci::reference::Digest;
     let _ = speculaire_mirror::media_type(data);
-    let Ok(found) = children(data) else {
+    let Ok(found) = descriptors(data) else {
         return;
     };
-    for digest in found.digests() {
+    for digest in found.iter().map(|child| &child.digest) {
         assert_eq!(Digest::parse(&digest.to_string()).as_ref(), Ok(digest));
     }
-    if let Children::Image { layers, .. } = &found {
-        assert_eq!(found.digests().count(), layers.len() + 1);
+    if let Ok(Children::Image { layers, .. }) = children(data) {
+        assert_eq!(found.len(), layers.len() + 1);
     }
 }
 

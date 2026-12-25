@@ -278,7 +278,7 @@ impl Clearance {
             Ok(Children::Index { manifests }) => manifests,
             _ => Vec::new(),
         };
-        for digest in std::iter::once(digest).chain(&below) {
+        for digest in std::iter::once(digest).chain(below.iter().map(|child| &child.digest)) {
             self.keep(
                 format!("{name} {digest}"),
                 Seen {

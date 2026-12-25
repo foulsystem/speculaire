@@ -215,7 +215,7 @@ impl Annotation {
                 }
             }
         };
-        Ok(chain::of_config(&self.read(&config).await?)?)
+        Ok(chain::of_config(&self.read(&config.digest).await?)?)
     }
 
     async fn read(&self, digest: &Digest) -> Result<Bytes, ChainError> {

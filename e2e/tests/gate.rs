@@ -126,7 +126,7 @@ fn chain(cluster: &Cluster, node: &str, target: &Digest) -> Digest {
     let Children::Image { config, .. } = children(manifest.as_bytes()).unwrap() else {
         panic!("{target}: no image manifest for the node");
     };
-    of_config(read(&config).as_bytes()).unwrap()
+    of_config(read(&config.digest).as_bytes()).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
