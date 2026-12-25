@@ -213,7 +213,7 @@ impl proto::LookupResponse {
             .iter()
             .map(|holder| proto::Peer {
                 node: holder.node.to_string(),
-                address: holder.peer.to_string(),
+                address: String::from(&*holder.peer),
                 zone: holder
                     .zone
                     .as_ref()
