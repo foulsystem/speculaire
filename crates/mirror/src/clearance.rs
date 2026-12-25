@@ -112,7 +112,7 @@ pub struct Clearance {
     registries: Arc<dyn Registries>,
     /// The authority of the node's own mirror, which the registry config may list first.
     mirror: String,
-    client: Client,
+    client: Arc<Client>,
     seen: Mutex<HashMap<String, Seen>>,
     counts: [Counter; 4],
     /// By [`Unconfirmed`], in [`Unconfirmed::ALL`]'s order.
@@ -122,16 +122,16 @@ pub struct Clearance {
 }
 
 impl Clearance {
-    /// Checks through `registries`, leaving out the endpoint `mirror`.
+    /// Checks with `client` through `registries`, leaving out the endpoint `mirror`.
     #[must_use]
-    pub fn new(registries: Arc<dyn Registries>, mirror: String) -> Self {
+    pub fn new(registries: Arc<dyn Registries>, client: Arc<Client>, mirror: String) -> Self {
         let counts = Checked::LABELS.map(|label| counter!(CLEARANCES, "result" => label));
         let unconfirmed =
             Unconfirmed::ALL.map(|reason| counter!(TAG_UNCONFIRMED, "reason" => reason.label()));
         Self {
             registries,
             mirror,
-            client: Client::new(),
+            client,
             seen: Mutex::new(HashMap::new()),
             counts,
             unconfirmed,

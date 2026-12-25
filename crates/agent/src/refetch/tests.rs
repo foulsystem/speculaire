@@ -308,6 +308,7 @@ async fn assert_fetched_upstream(fetcher: Fetcher) {
         Containerd::new(Paths::under(node.path()), &socket, None),
         fetcher,
         Arc::new(Fixed(vec![registry.start().await])),
+        Arc::default(),
         "127.0.0.1:1".to_owned(),
     );
     let recorder = PrometheusBuilder::new().build_recorder();

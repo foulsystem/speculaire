@@ -162,7 +162,7 @@ fn start_found(
         store,
         Arc::clone(asked) as Arc<dyn Local>,
         unlinked,
-        Arc::clone(asked) as Arc<dyn Registries>,
+        (Arc::clone(asked) as Arc<dyn Registries>, Arc::default()),
         "127.0.0.1:7480".to_owned(),
         Matcher::current(),
         Limits::new(1024),

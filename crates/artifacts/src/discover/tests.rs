@@ -218,7 +218,7 @@ impl Test {
             store,
             local,
             peers,
-            Arc::new(Fixed(candidates(&registry))),
+            (Arc::new(Fixed(candidates(&registry))), Arc::default()),
             MIRROR.to_owned(),
             node("amd64"),
             limits,

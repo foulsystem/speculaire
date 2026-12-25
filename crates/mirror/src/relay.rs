@@ -112,7 +112,7 @@ impl Known {
 pub struct Relay {
     cache: Arc<Cache>,
     fetcher: Fetcher,
-    client: Client,
+    client: Arc<Client>,
     registries: Arc<dyn Registries>,
     clearance: Arc<Clearance>,
     known: Known,
@@ -121,21 +121,22 @@ pub struct Relay {
 }
 
 impl Relay {
-    /// A relay that keeps what it serves in `cache`, and fetches a blob from peers with `fetcher`, else where
-    /// `registries` say. It follows `images` on a task of its own, which ends with the relay. It serves a tag peers
-    /// resolve only when `clearance` finds it open (D298).
+    /// A relay that keeps what it serves in `cache`, and fetches a blob from peers with `fetcher`, else with
+    /// `client` where `registries` say. It follows `images` on a task of its own, which ends with the relay. It serves
+    /// a tag peers resolve only when `clearance` finds it open (D298).
     #[must_use]
     pub fn new(
         cache: Cache,
         fetcher: Fetcher,
         registries: Arc<dyn Registries>,
+        client: Arc<Client>,
         images: Arc<dyn Images>,
         clearance: Arc<Clearance>,
     ) -> Self {
         Self {
             cache: Arc::new(cache),
             fetcher,
-            client: Client::new(),
+            client,
             registries,
             clearance,
             known: Known::new(),
