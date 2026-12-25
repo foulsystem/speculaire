@@ -839,7 +839,7 @@ async fn a_denied_peer_is_allowed_again_once_deny_ttl_has_passed() {
 
 #[test]
 fn a_deny_ttl_past_the_clocks_range_denies() {
-    // A duration reads up to `i64::MAX` seconds (D138); `Instant` and `SystemTime` hold fewer.
+    // A duration reads up to `i64::MAX` seconds (D138); `Instant` and `Timestamp` hold fewer.
     let fetcher = Fetcher::new(Settings {
         deny_ttl: Duration::MAX,
         ..SETTINGS
@@ -853,21 +853,20 @@ fn a_deny_ttl_past_the_clocks_range_denies() {
         .0
         .deny(&[holder], &sha(b"wrong"), super::Denial::Digest);
     assert!(!fetcher.0.allowed("node-a"));
-    // The longest denial ends 100 years from now, a date RFC 3339 prints as itself.
-    let year = |text: String| text.get(..4).and_then(|y| y.parse::<u64>().ok()).unwrap();
-    let now = year(speculaire_time::rfc3339(SystemTime::now()).to_string());
-    let end = year(end_of_denial(DENY_MAX).to_string());
-    assert!((now + 99..=now + 100).contains(&end), "{end}");
+    // The longest denial ends at a date of its own; an end past year 9999 prints as the last one.
+    assert!(end_of_denial(DENY_MAX) < Timestamp::MAX);
+    assert_eq!(end_of_denial(Duration::MAX), Timestamp::MAX);
 }
 
 #[test]
 fn a_denial_prints_its_end() {
     let ttl = Duration::from_secs(600);
-    let first = speculaire_time::rfc3339(SystemTime::now() + ttl).to_string();
-    let end = end_of_denial(ttl).to_string();
-    let last = speculaire_time::rfc3339(SystemTime::now() + ttl).to_string();
-    // RFC 3339 times of the same width sort as they follow.
-    assert!(first <= end && end <= last, "{first} {end} {last}");
+    let first = Timestamp::now() + ttl - Duration::from_secs(1);
+    let end = end_of_denial(ttl);
+    let last = Timestamp::now() + ttl;
+    assert!(first < end && end <= last, "{first} {end} {last}");
+    // RFC 3339 in UTC, to the second (D52).
+    assert_eq!(end.to_string().len(), "2024-02-29T12:00:00Z".len(), "{end}");
 }
 
 #[tokio::test]

@@ -331,7 +331,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - Putting the mirror after a leading `[host.""]` keeps the file's meaning but breaks "first in the file", and a table that containerd ignores is the admin's mistake to remove.
 - **Revisit when:** containerd lists a `[host.""]` that opens the file, or refuses it.
 
-## D135: Durations and timestamps are printed and read by our own code (amends D60; amended by D138)
+## D135: Durations and timestamps are printed and read by our own code (amends D60; amended by D138, D365)
 
 - **Decision:**
   - **Durations:** one or more groups of a whole number in ASCII digits and a unit, with nothing between or around them. The units are `d` (24 h), `h`, `m`, `s`, `ms`, `us` and `ns`, and decrease from group to group, so each comes at most once: `1h30m` and `90s` read; `1m1h`, `1s1s`, `1h 30m`, `1.5h`, `-1s`, `10`, `1min` and `1µs` do not. A total longer than `Duration::MAX` (`u64::MAX` s) is refused. Zero reads; the keys of type `Interval` (`config.poll_interval`, `peer.stall_timeout`) still refuse it.
@@ -657,3 +657,9 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - A narrower mode is the admin's choice, and opens the directory to no one else (the user, 2026-12-24).
   - The agent's own version made one level only: a `verify.cache` two missing levels deep kept its directory missing, so no verdict was ever saved.
 - **Revisit when:** one of the directories needs a mode of its own.
+
+## D365: Timestamps are printed by jiff (amends D135)
+
+- **Decision:** the mirror prints D52's `until` as a `jiff::Timestamp` of whole seconds, RFC 3339 in UTC as before. An end past jiff's last instant, 9999-12-30T22:00:00.999999999Z, prints as that instant. `crates/time` keeps the durations only (D138); D135's `civil_from_days` is deleted.
+- **Because:** jiff entered the workspace with sigstore-rust, after D135, and the agent, `speculaire-verify` and the e2e suites already use it: a calendar of our own saved no crate and cost about 120 lines (the user, 2026-12-24).
+- **Revisit when:** sigstore-rust leaves jiff.

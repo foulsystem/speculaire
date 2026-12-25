@@ -1,6 +1,6 @@
 [package]
 name = "speculaire-time"
-description = "Durations and instants as text: the config's durations and the logs' timestamps"
+description = "Durations as text, in seconds, as the config writes them"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
