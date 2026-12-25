@@ -1,4 +1,4 @@
-// A test fixture: `reflect.proto` of v0.2.1, the latest release, whose messages the tests read this version's with,
+// A test fixture: `reflect.proto` of v0.3.0, the latest release, whose messages the tests read this version's with,
 // and the other way round (D219, D263). The release after one that changed `reflect.proto` refreshes it.
 //
 // The reflector API (D2, D97, D105): agents announce what they hold, and look up who holds a digest.
@@ -130,7 +130,7 @@ enum Reason {
   REASON_IDENTITY = 1;
   // A protocol version the reflector does not speak.
   REASON_VERSION = 2;
-  // A frame over 4 MiB.
+  // A frame over 64 KiB.
   REASON_SIZE = 3;
   // More digests than the node may announce.
   REASON_DIGESTS = 4;

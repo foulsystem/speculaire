@@ -36,13 +36,13 @@ for node in $(kind get nodes --name speculaire); do docker exec "$node" chmod 07
 [`examples/quickstart-values.yaml`](examples/quickstart-values.yaml) leaves the gate in `audit`, which lets every container start and logs what `enforce` would refuse, turns audit events on, exempts the cluster's own namespaces, and points the agents at the reflector on the control-plane node, at its address:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/foulsystem/speculaire/v0.2.1/docs/examples/quickstart-values.yaml
+curl -fsSLO https://raw.githubusercontent.com/foulsystem/speculaire/v0.3.0/docs/examples/quickstart-values.yaml
 ```
 
 ```sh
 reflector=$(kubectl get node speculaire-control-plane --output jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
 sed "s/REFLECTOR_IP/$reflector/g" quickstart-values.yaml >values.yaml
-helm install speculaire oci://ghcr.io/spnngl/charts/speculaire --version 0.8.1 \
+helm install speculaire oci://ghcr.io/spnngl/charts/speculaire --version 0.11.0 \
   --namespace kube-system --values values.yaml --wait
 ```
 
@@ -128,7 +128,7 @@ EOF
 
 ```sh
 sed 's/mode = "audit"/mode = "enforce"/' values.yaml >enforce.yaml
-helm upgrade speculaire oci://ghcr.io/spnngl/charts/speculaire --version 0.8.1 \
+helm upgrade speculaire oci://ghcr.io/spnngl/charts/speculaire --version 0.11.0 \
   --namespace kube-system --values enforce.yaml --set-file config.policy=policy.yaml --wait
 ```
 

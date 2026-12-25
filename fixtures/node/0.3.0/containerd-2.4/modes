@@ -1,0 +1,9 @@
+644 after/etc/containerd/certs.d/_default/hosts.toml
+644 after/etc/containerd/certs.d/docker.io/hosts.toml
+644 after/etc/containerd/config.toml
+644 after/var/lib/speculaire/mirror/ca.crt
+600 after/var/lib/speculaire/mirror/client.pem
+644 after/var/lib/speculaire/mirror/server.crt
+600 after/var/lib/speculaire/mirror/server.key
+644 before/etc/containerd/certs.d/docker.io/hosts.toml
+644 before/etc/containerd/config.toml
