@@ -20,8 +20,8 @@ pub(crate) fn go_toml(key: &str, field: &str) -> bool {
     })
 }
 
-/// Whether `key` names `field`, a name in ASCII lower case, as BurntSushi/toml matches them: by `strings.EqualFold`,
-/// which also folds K (U+212A) to k and ſ (U+017F) to s.
+/// Whether `key` names `field`, an ASCII name with its k and s in lower case, as BurntSushi/toml and `encoding/json`
+/// match them: by `EqualFold`, which also folds K (U+212A) to k and ſ (U+017F) to s.
 pub(crate) fn equal_fold(key: &str, field: &str) -> bool {
     folds_to(key, field, |c, n| {
         matches!((c, n), ('\u{212a}', 'k') | ('\u{17f}', 's'))

@@ -25,6 +25,7 @@ use super::Context;
 use super::registries::AUTHENTICATION_FILE_HELPER;
 use crate::ParseError;
 use crate::error::{unquoted, without_userinfo};
+use crate::fold::equal_fold;
 
 /// A registry login.
 #[derive(Clone, Debug)]
@@ -140,17 +141,6 @@ impl AuthFile {
     }
 }
 
-/// Whether `key` names the field `name`, as `encoding/json` matches it: by `bytes.EqualFold`, which also folds
-/// K (U+212A) to k and ſ (U+017F) to s. `name` is ASCII, its k and s lower case.
-fn names(key: &str, name: &str) -> bool {
-    let mut chars = key.chars();
-    name.chars().all(|n| {
-        chars.next().is_some_and(|c| {
-            c.eq_ignore_ascii_case(&n) || matches!((c, n), ('\u{212a}', 'k') | ('\u{17f}', 's'))
-        })
-    }) && chars.next().is_none()
-}
-
 /// A struct as `encoding/json` fills it: each key, in the order of the text, sets the field it names; `null`
 /// leaves the zero value.
 trait Fields: Default {
@@ -216,9 +206,9 @@ fn read_map<'de, A: MapAccess<'de>, V: Deserialize<'de> + Default>(
 
 impl Fields for Entry {
     fn read<'de, A: MapAccess<'de>>(&mut self, key: &str, map: &mut A) -> Result<(), A::Error> {
-        let field = if names(key, "auth") {
+        let field = if equal_fold(key, "auth") {
             &mut self.auth
-        } else if names(key, "identitytoken") {
+        } else if equal_fold(key, "identitytoken") {
             &mut self.identity_token
         } else {
             return map.next_value::<IgnoredAny>().map(drop);
@@ -235,9 +225,9 @@ impl<'de> Deserialize<'de> for Entry {
 
 impl Fields for AuthFile {
     fn read<'de, A: MapAccess<'de>>(&mut self, key: &str, map: &mut A) -> Result<(), A::Error> {
-        if names(key, "auths") {
+        if equal_fold(key, "auths") {
             read_map(&mut self.auths, map)
-        } else if names(key, "credHelpers") {
+        } else if equal_fold(key, "credHelpers") {
             read_map(&mut self.cred_helpers, map)
         } else {
             map.next_value::<IgnoredAny>().map(drop)
