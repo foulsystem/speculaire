@@ -513,12 +513,11 @@ impl Store {
             let Some(root) = root else {
                 continue;
             };
-            let text = std::fs::read_to_string(&path).map_err(|e| io_error(&path, e))?;
+            let mark = std::fs::read(&path).map_err(|e| io_error(&path, e))?;
             // A mark that names no time is spent: the root waits for a listing as any other.
-            let ends = text
-                .trim()
-                .parse()
+            let ends = std::str::from_utf8(&mark)
                 .ok()
+                .and_then(|text| text.trim().parse().ok())
                 .and_then(|secs| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(secs)))
                 .and_then(|fetched| fetched.checked_add(grace))
                 .filter(|ends| *ends > now && !listed.contains(&root));
