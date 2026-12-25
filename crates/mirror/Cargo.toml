@@ -19,6 +19,7 @@ http.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client"] }
 hyper-util = { workspace = true, features = ["client-legacy", "http1"] }
+jiff.workspace = true
 metrics.workspace = true
 opentelemetry.workspace = true
 percent-encoding.workspace = true
@@ -31,7 +32,6 @@ speculaire-pki.workspace = true
 speculaire-reflect.workspace = true
 speculaire-registry.workspace = true
 speculaire-runtime.workspace = true
-speculaire-time.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util"] }

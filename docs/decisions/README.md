@@ -142,7 +142,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D132 [reflector](reflector.md): a stream its reflector ends because it stops is a drop however short, so a reflector restarted often does not push the agent's retries to 60 s apart (amends D98)
 - D133 [verification](verification.md): a referrers index whose `manifests` is `null`, as Google's Artifact Registry answers for none, lists none; one without `manifests` is still no index (amends D121)
 - D134 [verification](verification.md): a discovery that starts within 10 s of the latest reflector stream coming up and finds no source is tried again 3 times, 20 s apart, before D121's 10 min (amends D121, D126)
-- D135 [agent](agent.md): durations are our own grammar, decreasing `<integer><unit>` groups from `d` to `ns` without spaces, printed largest unit first; RFC 3339 timestamps are our own, at most year 9999 (amends D60; amended by D138)
+- D135 [agent](agent.md): durations are our own grammar, decreasing `<integer><unit>` groups from `d` to `ns` without spaces, printed largest unit first; RFC 3339 timestamps are our own, at most year 9999 (amends D60; amended by D138, D365)
 - D136 [verification](verification.md): `subjectRegExp` and `issuerRegExp` match the whole SAN and issuer, the parsed pattern wrapped in `\A` and `\z`, where cosign, policy-controller and sigstore-go match a substring (amends D8, D11)
 - D137 [agent](agent.md): `log.filter` refuses whitespace around a directive, which tracing-subscriber 0.3.23 misreads or panics on (amends D60)
 - D138 [agent](agent.md): durations are numbers of seconds to the millisecond, TOML integers or floats, printed as the shortest decimal; strings are refused (amends D60, D135)
@@ -345,3 +345,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D355 [gate](gate.md): on containerd 2.3, a name the agent's copy of the image store lacks is asked of containerd with one `Get` before the container is refused (amends D170)
 - D357 [gate](gate.md): `nri_version` of `speculaire_build_info` is what the runtime announces, and nothing is inferred; NRI's version table and the oracle's `nri-version` are gone (amends D29, D70, D162, D166, D168, D198)
 - D364 [agent](agent.md): the directory of `verify.cache`, the blob cache and the artifact store are made private by one function: missing parents made 0700, a wider mode set to 0700, a narrower one kept (amends D204, D308)
+- D365 [agent](agent.md): the mirror's RFC 3339 timestamps are printed by jiff, already in the tree through sigstore-rust; `crates/time` keeps the durations only (amends D135)

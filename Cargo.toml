@@ -125,7 +125,7 @@ sigstore-tuf = { version = "0.18.0", default-features = false, features = [
 sigstore-verify = { version = "0.18.0", default-features = false, features = [
   "aws-lc-rs",
 ] }
-# The time type of sigstore-rust's API.
+# The time type of sigstore-rust's API; D365: the mirror's timestamps.
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 socket2 = "0.6.5"
 tempfile = "3.27.0"

@@ -19,7 +19,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use futures_util::stream::FuturesUnordered;
@@ -28,6 +28,7 @@ use http::header::{CONTENT_LENGTH, CONTENT_RANGE, RANGE};
 use http::{HeaderMap, Request, StatusCode};
 use http_body_util::{BodyExt as _, Empty, Limited};
 use hyper::body::Incoming;
+use jiff::Timestamp;
 use opentelemetry::trace::TraceContextExt as _;
 use speculaire_oci::hash::Hash;
 use speculaire_oci::manifest;
@@ -711,9 +712,13 @@ fn requeue(waiting: &mut VecDeque<Ranked>, asked: Vec<Ranked>) {
         .sort_by_key(|ranked| ranked.zone != Proximity::Same);
 }
 
-/// When a denial for `ttl` from now ends, as the warning and the audit event print it.
-fn end_of_denial(ttl: Duration) -> impl std::fmt::Display {
-    speculaire_time::rfc3339(SystemTime::now() + ttl)
+/// When a denial for `ttl` from now ends, as the warning and the audit event print it: in whole seconds, so without a
+/// fraction, and at most [`Timestamp::MAX`].
+fn end_of_denial(ttl: Duration) -> Timestamp {
+    let end = Timestamp::now()
+        .as_second()
+        .saturating_add_unsigned(ttl.as_secs());
+    Timestamp::from_second(end).unwrap_or(Timestamp::MAX)
 }
 
 /// Waits until `deadline`, or forever without one.
