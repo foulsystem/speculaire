@@ -2,7 +2,7 @@
 # v0.1.0-131-gfd00747, with D53's settings.
 [Unit]
 Description=Spéculaire image mirror and gate
-Documentation=https://github.com/spnngl/speculaire
+Documentation=https://github.com/foulsystem/speculaire
 Wants=network-online.target
 After=network-online.target containerd.service crio.service
 

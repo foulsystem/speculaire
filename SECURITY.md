@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/spnngl/speculaire/security/advisories/new). Do not open a public issue.
+Report vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/foulsystem/speculaire/security/advisories/new). Do not open a public issue.
 
 Include the version, the runtime (containerd or CRI-O) and its version, and the steps or input that trigger the problem. You will get a reply on the advisory, and credit in it unless you ask otherwise.
 

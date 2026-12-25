@@ -4,9 +4,9 @@
 
 header:
   schema-version: 2.2.0
-  last-updated: "2026-12-23"
+  last-updated: "2026-12-25"
   last-reviewed: "2026-12-22"
-  url: https://raw.githubusercontent.com/spnngl/speculaire/main/security-insights.yml
+  url: https://raw.githubusercontent.com/foulsystem/speculaire/main/security-insights.yml
 
 project:
   name: speculaire
@@ -16,24 +16,24 @@ project:
       primary: true
   repositories:
     - name: speculaire
-      url: https://github.com/spnngl/speculaire
+      url: https://github.com/foulsystem/speculaire
       comment: |
         A peer-to-peer container image mirror and supply-chain gate for the CRI runtimes containerd and CRI-O, in
         Rust.
   vulnerability-reporting:
     reports-accepted: true
     bug-bounty-available: false
-    policy: https://github.com/spnngl/speculaire/blob/main/SECURITY.md
+    policy: https://github.com/foulsystem/speculaire/blob/main/SECURITY.md
     comment: |
       Report privately through GitHub's private vulnerability reporting:
-      https://github.com/spnngl/speculaire/security/advisories/new
+      https://github.com/foulsystem/speculaire/security/advisories/new
   documentation:
-    detailed-guide: https://github.com/spnngl/speculaire/blob/main/README.md
+    detailed-guide: https://github.com/foulsystem/speculaire/blob/main/README.md
 
 repository:
   # Releases stay 0.x (D251).
   status: active
-  url: https://github.com/spnngl/speculaire
+  url: https://github.com/foulsystem/speculaire
   accepts-change-request: true
   # Renovate.
   accepts-automated-change-request: true
@@ -42,16 +42,16 @@ repository:
       social: https://github.com/spnngl
       primary: true
   license:
-    url: https://github.com/spnngl/speculaire/blob/main/LICENSE
+    url: https://github.com/foulsystem/speculaire/blob/main/LICENSE
     expression: Apache-2.0
   documentation:
-    security-policy: https://github.com/spnngl/speculaire/blob/main/SECURITY.md
+    security-policy: https://github.com/foulsystem/speculaire/blob/main/SECURITY.md
   security:
     assessments:
       self:
         name: Threat model
         comment: Who can attack a node that runs speculaire, through what, and which boundary stops it or accepts the risk.
-        evidence: https://github.com/spnngl/speculaire/blob/main/docs/security.md
+        evidence: https://github.com/foulsystem/speculaire/blob/main/docs/security.md
     # Pull requests and `main` (`just check` in ci.yml, D27, D48), the slow checks of pull requests (deep.yml) and the
     # scheduled runs alert.yml watches (D314).
     tools:
