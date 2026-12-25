@@ -29,9 +29,9 @@ impl std::fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 impl ParseError {
-    pub(crate) fn new(key: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(crate) fn new(key: impl AsRef<str>, message: impl Into<String>) -> Self {
         Self {
-            key: key.into(),
+            key: without_userinfo(key.as_ref()),
             position: None,
             message: message.into(),
         }
@@ -71,6 +71,16 @@ pub(crate) fn unquoted(message: &str) -> String {
     }
 }
 
+/// A URL, or a key that holds one, with `…` for its user and password (D37): for all from its scheme to its last `@`,
+/// as a password not escaped may hold any character.
+pub(crate) fn without_userinfo(text: &str) -> String {
+    let Some((userinfo, host)) = text.rsplit_once('@') else {
+        return text.to_owned();
+    };
+    let scheme = userinfo.find("://").map_or("", |i| &userinfo[..i + 3]);
+    format!("{scheme}…@{host}")
+}
+
 /// The line and column of a byte span's start in `text`.
 fn position(text: &str, span: Option<Range<usize>>) -> Option<(usize, usize)> {
     span.map(|span| {
@@ -105,9 +115,8 @@ pub(crate) fn from_toml<T: DeserializeOwned>(
         let key = e.path().to_string();
         let e = e.into_inner();
         ParseError {
-            key,
             position: position(text, e.span()),
-            message: unquoted(e.message()),
+            ..ParseError::new(key, unquoted(e.message()))
         }
     })
 }
@@ -122,6 +131,8 @@ pub(crate) fn from_value<T: DeserializeOwned>(value: toml::Value) -> Result<T, P
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     #[test]
@@ -132,6 +143,18 @@ mod tests {
                 .at(2, 1)
                 .to_string(),
             "line 2, column 1: host.\"a.io\".ca: bad"
+        );
+    }
+
+    #[test]
+    fn a_type_error_shows_its_position_and_its_key_without_userinfo() {
+        type Tables = BTreeMap<String, BTreeMap<String, u32>>;
+        let text = "[\"https://user:hunter2@a.io\"]\nca = \"x\"\n";
+        assert_eq!(
+            from_toml::<Tables>(text, |_| ())
+                .expect_err("a type error")
+                .to_string(),
+            "line 2, column 6: https://…@a.io.ca: invalid type, expected u32"
         );
     }
 

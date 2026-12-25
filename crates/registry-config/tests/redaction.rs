@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use speculaire_log_capture::Capture;
-use speculaire_registry_config::containerd::config;
-use speculaire_registry_config::crio::auth;
+use speculaire_registry_config::containerd::{config, hosts};
+use speculaire_registry_config::crio::{auth, registries};
 
 fn load(text: &str) -> Result<config::Registry, config::LoadError> {
     let dir = tempfile::tempdir().expect("a temporary directory");
@@ -66,6 +66,41 @@ Authorization = ["Bearer hunter2-header"]
         // The message leaves the secret out: a failing run would otherwise log it.
         assert!(!printed.contains(secret), "a secret is printed: {printed}");
         assert!(!format!("{registry:?}").contains(secret));
+    }
+}
+
+/// An error about a URL, or below a key that is one, names its host and never its user and password.
+#[test]
+fn an_error_about_a_url_prints_no_userinfo() {
+    let hosts =
+        |text: &str| chain(&hosts::parse_hosts_file(Path::new("/b"), text).expect_err("a refusal"));
+    let errors = [
+        hosts(r#"server = "https://user:hunter2@a.io:x""#),
+        // Go ends the host at the first slash: the password's start is then the port it refuses.
+        hosts(r#"server = "https://user:hunter2/x@a.io""#),
+        hosts(r#"server = "https://user:%hunter2@a.io""#),
+        hosts("[host.\"https://user:hunter2@a.io\"]\nca = 1\n"),
+        hosts("[host.\"https://user:hunter2@a.io\"]\ncapabilities = [\"fly\"]\n"),
+        hosts("[host.\"user:hunter2@a.io\"]\ncapabilities = [\"fly\"]\n"),
+        chain(
+            &load(
+                r#"version = 3
+[plugins."io.containerd.cri.v1.images".registry.auths."https://user:hunter2@a.io:x"]
+username = "someone"
+"#,
+            )
+            .expect_err("a refusal"),
+        ),
+        chain(
+            &registries::parse_file("[[registry]]\nlocation = \"https://user:hunter2@a.io\"\n")
+                .expect_err("a refusal"),
+        ),
+    ];
+    for (case, error) in errors.iter().enumerate() {
+        // The messages leave the error out: a failing run would otherwise log the secret.
+        assert!(!error.contains("hu"), "case {case} prints a secret");
+        assert!(!error.contains("user"), "case {case} prints a user");
+        assert!(error.contains("a.io"), "case {case} names no host");
     }
 }
 

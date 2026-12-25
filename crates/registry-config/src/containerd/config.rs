@@ -19,7 +19,7 @@ use serde::Deserialize;
 use toml::{Table, Value};
 
 use crate::ParseError;
-use crate::error::{from_toml, from_value};
+use crate::error::{from_toml, from_value, without_userinfo};
 use crate::fold::{
     fold_fields, fold_value_fields, go_toml, merge_table, value_table_at, value_tables_in,
 };
@@ -189,7 +189,7 @@ pub enum RegistryError {
     /// An `auths` key is not a URL.
     #[error("failed to parse registry url {url:?} from `registry.auths`: {message}")]
     AuthsUrl {
-        /// The key.
+        /// The key, without user and password.
         url: String,
         /// Why it is not.
         message: String,
@@ -221,7 +221,7 @@ impl TryFrom<RawRegistry> for Registry {
             .collect();
         for (url, auth) in raw.auths {
             let parsed = parse_url(&url).map_err(|e| RegistryError::AuthsUrl {
-                url: url.clone(),
+                url: without_userinfo(&url),
                 message: e.to_string(),
             })?;
             // The scheme is not part of the host a config is looked up by.

@@ -24,7 +24,7 @@ use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use super::Context;
 use super::registries::AUTHENTICATION_FILE_HELPER;
 use crate::ParseError;
-use crate::error::unquoted;
+use crate::error::{unquoted, without_userinfo};
 
 /// A registry login.
 #[derive(Clone, Debug)]
@@ -135,7 +135,7 @@ impl AuthFile {
             .filter(|(_, entry)| base64_decode(entry.auth.expose_secret()).is_none())
             .map(|(key, _)| Error::Base64 {
                 path: path.path.clone(),
-                key: key.clone(),
+                key: without_userinfo(key),
             })
     }
 }
@@ -384,7 +384,7 @@ pub(crate) fn base64_decode(text: &str) -> Option<Zeroizing<Vec<u8>>> {
 fn decode(path: &AuthPath, key: &str, entry: &Entry) -> Result<Lookup, Error> {
     let decoded = base64_decode(entry.auth.expose_secret()).ok_or_else(|| Error::Base64 {
         path: path.path.clone(),
-        key: key.to_owned(),
+        key: without_userinfo(key),
     })?;
     let Some((username, password)) = split_login(&decoded) else {
         return Ok(Lookup::NotFound);
