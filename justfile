@@ -359,9 +359,9 @@ _bench-micro tree build *args: (image "profile")
     cargo bench --locked --workspace --bench micro --features speculaire-reflect/bench,speculaire-mirror/bench -- "$@"
     EOF
 
-# `just profile` and `just valgrind` run in the glibc profile image (D116), privileged for perf, on the release
-# build with symbols, in a volume of their own.
-in_profile := container + ' run --rm -i --privileged -v "$(pwd):/src" -v speculaire-registry:/usr/local/cargo/registry -v speculaire-profile-' + arch() + ':/target -e CARGO_TARGET_DIR=/target -e CARGO_PROFILE_RELEASE_DEBUG=line-tables-only -e CARGO_PROFILE_RELEASE_STRIP=none -e RUST_LOG --ulimit nofile=1048576:1048576 --sysctl "net.ipv4.ip_local_port_range=1024 65535" localhost/speculaire-profile'
+# `just profile` and `just valgrind` run in the glibc profile image (D116), on the release build with symbols, in a
+# volume of their own. The recipe adds the image, after its own options: only perf needs `--privileged`.
+in_profile := container + ' run --rm -i -v "$(pwd):/src" -v speculaire-registry:/usr/local/cargo/registry -v speculaire-profile-' + arch() + ':/target -e CARGO_TARGET_DIR=/target -e CARGO_PROFILE_RELEASE_DEBUG=line-tables-only -e CARGO_PROFILE_RELEASE_STRIP=none -e RUST_LOG --ulimit nofile=1048576:1048576 --sysctl "net.ipv4.ip_local_port_range=1024 65535"'
 
 # Docker Hub's `image` (`docker.io/…`) from mirror.gcr.io, then from `public.ecr.aws/docker` for an official image
 # (`library/`), then from Docker Hub, as e2e's harness (`e2e::hub`, D120, D122): prints the reference it is here
@@ -412,7 +412,7 @@ valgrind: (image "profile")
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p target/valgrind
-    {{ in_profile }} bash -euo pipefail -s <<'EOF'
+    {{ in_profile }} localhost/speculaire-profile bash -euo pipefail -s <<'EOF'
     cargo build --release --locked -p speculaire -p speculaire-loadgen
     bin=/target/release dhat=/src/target/valgrind/dhat
     rm -rf "$dhat" && mkdir -p "$dhat"
@@ -444,7 +444,7 @@ profile target: (image "profile")
         *) echo "profile: no target '{{ target }}': load or peer" >&2; exit 1 ;;
     esac
     mkdir -p target/profile
-    {{ in_profile }} bash -euo pipefail -s '{{ target }}' "${run[@]}" <<'EOF'
+    {{ in_profile }} --privileged localhost/speculaire-profile bash -euo pipefail -s '{{ target }}' "${run[@]}" <<'EOF'
     cargo build --release --locked -p speculaire -p speculaire-loadgen
     bin=/target/release out="/src/target/profile/$1"
     shift
