@@ -368,7 +368,7 @@ fn our_pick(case: &PickCase) -> Option<String> {
     let picked = index.platform_manifest(&matcher)?.to_string();
     let blob = case.blobs.iter().find(|blob| blob.digest() == picked)?;
     match manifest::children(blob.content.as_bytes()).ok()? {
-        Children::Image { config, .. } => Some(config.to_string()),
+        Children::Image { config, .. } => Some(config.digest.to_string()),
         Children::Index { .. } => None,
     }
 }

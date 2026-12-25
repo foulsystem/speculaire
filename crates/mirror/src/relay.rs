@@ -203,9 +203,12 @@ impl Relay {
                 continue;
             };
             match manifest::children(&bytes) {
-                Ok(Children::Index { manifests }) => pending.extend(manifests),
+                Ok(Children::Index { manifests }) => {
+                    pending.extend(manifests.into_iter().map(|child| child.digest));
+                }
                 Ok(Children::Image { config, layers }) => {
-                    protected.extend(iter::once(config).chain(layers));
+                    let blobs = iter::once(config).chain(layers);
+                    protected.extend(blobs.map(|child| child.digest));
                 }
                 Err(_) => {}
             }

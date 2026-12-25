@@ -9,7 +9,7 @@ use http::header::ACCEPT;
 use http::{HeaderValue, Method, StatusCode};
 use http_body_util::{BodyExt as _, Limited};
 use speculaire_oci::index::Index;
-use speculaire_oci::manifest::{self, Children};
+use speculaire_oci::manifest::{self, Children, Descriptor};
 use speculaire_oci::reference::{Digest, Reference};
 use speculaire_reflect::Key;
 use speculaire_reflect::prewarm::{Failure, Platform, Resolution, Resolve, Resolving};
@@ -224,10 +224,13 @@ struct At<'a> {
     source: &'a Source,
 }
 
-fn platform(manifest: &Digest, layers: &[Digest]) -> Platform {
+fn platform(manifest: &Digest, layers: &[Descriptor]) -> Platform {
     Platform {
         manifest: Key::from(manifest),
-        layers: layers.iter().map(Key::from).collect(),
+        layers: layers
+            .iter()
+            .map(|layer| Key::from(&layer.digest))
+            .collect(),
     }
 }
 

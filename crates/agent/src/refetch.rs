@@ -262,7 +262,7 @@ async fn missing(
         return Err(Unread::Nested(digest.to_string()));
     };
     let mut missing = Vec::new();
-    for layer in layers {
+    for layer in layers.into_iter().map(|layer| layer.digest) {
         if !missing.contains(&layer) && content.open(&layer).await?.is_none() {
             missing.push(layer);
         }
