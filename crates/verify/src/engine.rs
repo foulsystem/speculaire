@@ -761,7 +761,7 @@ impl<D: Discover> Engine<D> {
         root.asking = false;
         match (ask, answer) {
             // The listing's discovery may have recorded the root meanwhile.
-            (Ask::Discover, Err(e)) if self.discovery.store().recorded(digest).is_none() => {
+            (Ask::Discover, Err(e)) if !self.discovery.store().is_recorded(digest) => {
                 self.unverified(digest, &e);
             }
             (Ask::Discover, _) => {
@@ -786,7 +786,7 @@ impl<D: Discover> Engine<D> {
             if root.retry_at.is_some_and(|at| at <= now) {
                 root.retry_at = None;
                 // A record dropped since, for a torn blob, is discovered again (D323).
-                if root.discovered && self.discovery.store().recorded(digest).is_some() {
+                if root.discovered && self.discovery.store().is_recorded(digest) {
                     due.push(digest.clone());
                 } else {
                     root.asking = true;
