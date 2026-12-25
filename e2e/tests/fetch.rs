@@ -401,3 +401,5 @@ fn ingest_gone(nodes: &Nodes, node: &str, digest: &Digest) -> Duration {
         },
     ) - start
 }
+
+// Job selection test.
