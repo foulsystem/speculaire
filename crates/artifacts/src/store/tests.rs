@@ -552,10 +552,14 @@ async fn a_root_fetched_and_not_listed_is_kept_for_its_grace_across_a_restart_th
     store.fetched(&fetched).await.unwrap();
     let (listed, _) = signed(&store, "listed").await;
     store.fetched(&listed).await.unwrap();
-    // A mark that names no time keeps nothing.
+    // A mark that names no time, or is no text, keeps nothing.
     let (spent, _) = signed(&store, "spent").await;
-    let mark = dir.path().join("fetched/sha256").join(spent.encoded());
-    std::fs::write(&mark, "").unwrap();
+    let (torn, _) = signed(&store, "torn").await;
+    let marks = [(&spent, &b""[..]), (&torn, &[0xff])].map(|(root, content)| {
+        let mark = dir.path().join("fetched/sha256").join(root.encoded());
+        std::fs::write(&mark, content).unwrap();
+        mark
+    });
 
     let graced = store.collect([listed.clone()].into(), GRACE).await.unwrap();
     assert_eq!(graced.roots, HashSet::from([fetched.clone()]));
@@ -565,7 +569,8 @@ async fn a_root_fetched_and_not_listed_is_kept_for_its_grace_across_a_restart_th
             && ends <= SystemTime::now() + GRACE
     );
     assert!(store.recorded(&spent).is_none());
-    assert!(!mark.exists());
+    assert!(store.recorded(&torn).is_none());
+    assert!(marks.iter().all(|mark| !mark.exists()));
     drop(store);
 
     // Restarted within the grace: still kept, even once listed then not.
