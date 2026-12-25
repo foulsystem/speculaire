@@ -104,7 +104,7 @@ repository:
         results: {}
       - name: RAPx
         type: SAST
-        comment: On pull requests that change Rust and weekly (rapx.yml).
+        comment: Weekly (rapx.yml).
         rulesets: [default]
         integration: { adhoc: true, ci: true, release: false }
         results: {}

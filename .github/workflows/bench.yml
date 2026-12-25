@@ -1,11 +1,11 @@
 name: bench
 
-# D35's kind tier (D106, D178): `just bench` on the e2e cluster of containerd 2.4 and the newest Kubernetes, nightly,
-# natively on each architecture, speculaire's gate in audit, with the tables in the job summary. Dispatch runs the same, until the real-cluster
-# tier has a cluster. The three runs repeat in `rounds` rounds on dispatch, 4 by default, and in one at night (D227).
+# D35's kind tier (D106, D178): `just bench` on the e2e cluster of containerd 2.4 and the newest Kubernetes, nightly
+# (nightly.yml), natively on each architecture, speculaire's gate in audit, with the tables in the job summary. Dispatch
+# runs the same, until the real-cluster tier has a cluster. The three runs repeat in `rounds` rounds on dispatch, 4 by
+# default, and in one at night (D227).
 on:
-  schedule:
-    - cron: "0 3 * * *"
+  workflow_call:
   workflow_dispatch:
     inputs:
       rounds:
@@ -14,20 +14,24 @@ on:
         default: 4
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Not `github.workflow`, which is nightly.yml's name when that calls this one, and its group.
+  group: bench-${{ github.ref }}
   cancel-in-progress: false
 
 # Each job grants only what it needs.
 permissions: {}
 
 jobs:
+  # nightly.yml has built the binaries of its run (D376).
   musl:
+    if: github.workflow == 'bench'
     permissions:
       contents: read
     uses: ./.github/workflows/musl.yml
 
   bench:
     needs: musl
+    if: ${{ !cancelled() && !failure() }}
     strategy:
       fail-fast: false
       matrix:

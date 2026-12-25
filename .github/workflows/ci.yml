@@ -94,9 +94,7 @@ jobs:
           fallback: none
       - run: just check
 
-  # Line coverage, in the log: under 80 % of lines the job fails, the ruleset's `code_coverage` rule getting no report
-  # (D289). It uploads the report as an artifact; `coverage-upload` sends it, so the job that runs the repository's code
-  # holds no write permission (D72).
+  # Line coverage, in the log: under 80 % of lines the job fails (D289).
   coverage:
     needs: changes
     if: ${{ !contains(fromJSON(needs.changes.outputs.skip), 'coverage') }}
@@ -114,10 +112,8 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
-      # The pull request's head, not the merge commit: the report's lines must be the head's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/tools
       - run: rustup toolchain install
@@ -128,41 +124,9 @@ jobs:
         with:
           tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},cargo-llvm-cov@${{ env.CARGO_LLVM_COV_VERSION }}
           fallback: none
-      - run: just cov --cobertura --output-path target/cobertura.xml
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cobertura
-          path: target/cobertura.xml
-          if-no-files-found: error
-          retention-days: 1
+      - run: just cov
 
-  # Pushes to main upload the baseline, pull requests the coverage it compares, for the ruleset's `code_coverage` rule,
-  # which does not wait for an upload: `required` needs this job (D72). It runs no repository code: it downloads the
-  # report and holds the only `code-quality: write`. Pull requests from forks get no upload: the action skips them. The
-  # upload API answers 404 to this repository (D72): a failed upload warns, until it accepts reports.
-  coverage-upload:
-    needs: coverage
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      code-quality: write
-    steps:
-      - name: Harden runner
-        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
-        with:
-          egress-policy: audit
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cobertura
-      - uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
-        with:
-          file: cobertura.xml
-          language: Rust
-          label: code-coverage/llvm-cov
-          fail-on-error: false
-
-  # The static-PIE binaries we ship (musl.yml). Later jobs take the artifacts.
+  # The static-PIE binaries we ship (musl.yml), x86_64 alone on a pull request (D376). Later jobs take the artifacts.
   musl:
     needs: changes
     if: ${{ !contains(fromJSON(needs.changes.outputs.skip), 'musl') }}
@@ -178,15 +142,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-26.04
-            target: x86_64-unknown-linux-musl
-          - os: ubuntu-26.04-arm
-            target: aarch64-unknown-linux-musl
+        # As musl.yml's.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-26.04"]' || '["ubuntu-26.04", "ubuntu-26.04-arm"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      TARGET: ${{ endsWith(matrix.os, '-arm') && 'aarch64' || 'x86_64' }}-unknown-linux-musl
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -202,22 +165,21 @@ jobs:
           protoc: ""
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: speculaire-${{ matrix.target }}
-          path: target/musl/${{ matrix.target }}
+          name: speculaire-${{ env.TARGET }}
+          path: target/musl/${{ env.TARGET }}
       # Artifacts drop the executable bit.
-      - env:
-          TARGET: ${{ matrix.target }}
-        run: chmod +x "target/musl/$TARGET/speculaire"
+      - run: chmod +x "target/musl/$TARGET/speculaire"
       - run: just conformance
 
   # Build matrix and dependency checks: platform-independent, Linux only. `deny` checks licenses, bans and sources;
-  # advisories.yml checks RustSec advisories, outside `required` (D339). `deny` always runs, the others with `coverage`.
+  # advisories.yml checks RustSec advisories, outside `required` (D339). `deny` always runs, `hack` with `coverage`,
+  # `msrv` and `minimal-versions` not on pull requests (D376).
   deps:
     needs: changes
     strategy:
       fail-fast: false
       matrix:
-        recipe: ${{ fromJSON(contains(fromJSON(needs.changes.outputs.skip), 'coverage') && '["deny"]' || '["hack", "msrv", "minimal-versions", "deny"]') }}
+        recipe: ${{ fromJSON(contains(fromJSON(needs.changes.outputs.skip), 'coverage') && '["deny"]' || github.event_name == 'pull_request' && '["hack", "deny"]' || '["hack", "msrv", "minimal-versions", "deny"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -243,7 +205,9 @@ jobs:
       # The pinned nightly serves `-Z direct-minimal-versions` alone.
       - if: matrix.recipe == 'minimal-versions'
         run: just toolchains
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # None for the two that run on main alone: the repository's 10 GB are for what pull requests restore (D376).
+      - if: matrix.recipe == 'hack' || matrix.recipe == 'deny'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.recipe }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -260,7 +224,7 @@ jobs:
 
   # The suites on a kind cluster per leg of D63's matrix (e2e.yml), with the binary this run built (D27), in the IPv4
   # pass, not on pull requests (D374). The prewarm and zones suites and the dual-stack pass run nightly
-  # (e2e-nightly.yml), to keep each leg under 18 minutes (D272).
+  # (nightly.yml), to keep each leg under 18 minutes (D272).
   e2e:
     needs: [changes, musl]
     if: ${{ !contains(fromJSON(needs.changes.outputs.skip), 'e2e') }}
@@ -272,7 +236,7 @@ jobs:
       skip: prewarm zones
 
   # The same suites with the agents as the chart's pods (D208): the newest containerd and CRI-O on both architectures,
-  # not on pull requests (D374). e2e-nightly.yml runs every leg and every suite. The zones, prewarm, verify and relay
+  # not on pull requests (D374). nightly.yml runs every leg and every suite. The zones, prewarm, verify and relay
   # suites run nightly, the unit legs running verify and relay, to keep each leg under 21 minutes (D272).
   e2e-daemonset:
     needs: [changes, musl]
@@ -314,7 +278,7 @@ jobs:
   # whenever a matrix changes. A skipped job passes only if `changes` skipped it (D374).
   required:
     if: always()
-    needs: [changes, check, coverage, coverage-upload, musl, conformance, deps, oracle, e2e, e2e-daemonset]
+    needs: [changes, check, coverage, musl, conformance, deps, oracle, e2e, e2e-daemonset]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
