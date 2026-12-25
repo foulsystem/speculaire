@@ -336,7 +336,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - Two lanes bound what a restart and a burst of pulls ask of peers and upstreams at once.
 - **Revisit when:** M5's manifest-fetch trigger needs a root discovered while its pull waits, or a pull often waits for another pulled image's discovery.
 
-## D147: A legacy `.sig` layer is a signature once its payload names the image and its SET verifies (amends D8, D126, D145)
+## D147: A legacy `.sig` layer is a signature once its payload names the image and its SET verifies (amends D8, D126, D145; amended by D373)
 
 - **Decision:**
   - `Signatures::check` reads each layer of each `Kind::Signature` artifact whose target is the image, beside its bundles, and ranks the layers' failures with the bundles' (D145). `speculaire_verify::legacy::verify(root, target, manifest, layer, payload, key)` checks one layer.
@@ -617,3 +617,13 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - A root that rotated while the agent was down, or a pinned one reloaded before the first listing, lost them the same way.
 - **Cost:** the start waits for one read of the cache, under 0.1 s (D143).
 - **Revisit when:** the first refresh ends before `cache.bin` loads.
+
+## D373: The first 64 layers of a `.sig` are read (amends D147)
+
+- **Decision:** (the user, 2026-12-24) the verifier reads the first 64 layers of a `.sig`, and logs one warning, with the manifest and its layer count, each time it leaves some out.
+- **Because:**
+  - Each layer costs a read and a parse of the whole manifest, which may list 20,000 of them: such a `.sig` takes minutes by estimate, and empties the kept results on its way. The engine verifies one root at a time (D151), so every other image stayed pending meanwhile, which `enforce` denies.
+  - Any peer can list a `.sig` under any target (D126, D147).
+  - 64 is D121's number of referrers per target.
+- **Cost:** cosign appends a layer per signature, so an image signed more than 64 times in one `.sig` passes only by one of its first 64 signatures.
+- **Revisit when:** an image signed more than 64 times in one `.sig` must pass by a later signature.

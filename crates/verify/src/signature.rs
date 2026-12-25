@@ -20,6 +20,7 @@ use sigstore_verify::{PublicKeyVerificationPolicy, VerificationPolicy};
 use speculaire_artifacts::{Artifact, Kind, Store};
 use speculaire_oci::reference::Digest;
 use speculaire_oci::referrers::Referrer;
+use tracing::warn;
 
 use crate::policy::{Authority, PublicKey, Signer, sha256};
 use crate::statement::Statement;
@@ -28,6 +29,9 @@ use crate::{legacy, sbom};
 
 /// The signature results kept at most: past it the cache starts over, and each signature is verified again once.
 const LIMIT: usize = 16_384;
+
+/// The layers of one `.sig` read at most (D373).
+const LAYERS: usize = 64;
 
 /// The predicate type of a cosign v3 signature (cosign v3.1.3 `pkg/types/predicate.go:19`): never an attestation.
 const COSIGN_SIGNATURE: &str = "https://sigstore.dev/cosign/sign/v1";
@@ -544,7 +548,8 @@ fn by_certificate<'a>(
     }
 }
 
-/// The signatures among `artifacts` whose target is `target`: each bundle, and each layer of each `.sig`.
+/// The signatures among `artifacts` whose target is `target`: each bundle, and each of the first [`LAYERS`] layers of
+/// each `.sig`.
 pub(crate) fn sources(target: &Digest, artifacts: &[Artifact]) -> Vec<Source> {
     let mut sources = Vec::new();
     for artifact in artifacts
@@ -556,14 +561,20 @@ pub(crate) fn sources(target: &Digest, artifacts: &[Artifact]) -> Vec<Source> {
                 manifest: artifact.manifest.clone(),
                 bundle: bundle.clone(),
             })),
-            // Its blobs are its config, then its layers.
-            Kind::Signature => sources.extend(artifact.blobs.iter().skip(1).enumerate().map(
-                |(index, payload)| Source::Layer {
-                    manifest: artifact.manifest.clone(),
-                    index,
-                    payload: payload.clone(),
-                },
-            )),
+            Kind::Signature => {
+                // Its blobs are its config, then its layers.
+                let layers = artifact.blobs.iter().skip(1);
+                if layers.len() > LAYERS {
+                    warn!(%target, manifest = %artifact.manifest, layers = layers.len(), read = LAYERS, "a .sig has too many layers");
+                }
+                sources.extend(layers.take(LAYERS).enumerate().map(|(index, payload)| {
+                    Source::Layer {
+                        manifest: artifact.manifest.clone(),
+                        index,
+                        payload: payload.clone(),
+                    }
+                }));
+            }
             Kind::Attestation => {}
         }
     }
@@ -656,7 +667,35 @@ fn artifact(target: &Digest) -> ArtifactDigest {
 
 #[cfg(test)]
 mod tests {
+    use speculaire_log_capture::Capture;
+
     use super::*;
+
+    #[test]
+    fn a_sig_gives_its_first_64_layers_and_warns_of_more() {
+        let target = speculaire_oci::hash::of("sha256", b"image").expect("sha256");
+        for (layers, warnings) in [(64, 0), (20_000, 1)] {
+            let capture = Capture::default();
+            let _installed = speculaire_log_capture::install(
+                tracing_subscriber::fmt()
+                    .with_writer(capture.clone())
+                    .finish(),
+            );
+            let sig = Artifact {
+                target: target.clone(),
+                manifest: target.clone(),
+                kind: Kind::Signature,
+                blobs: vec![target.clone(); layers + 1],
+            };
+            let sources = sources(&target, &[sig]);
+            assert_eq!(sources.len(), 64);
+            assert!(matches!(
+                sources.last(),
+                Some(Source::Layer { index: 63, .. })
+            ));
+            assert_eq!(capture.text().lines().count(), warnings, "{layers} layers");
+        }
+    }
 
     #[test]
     fn a_target_keeps_its_algorithm_and_hash() {
