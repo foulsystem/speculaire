@@ -49,13 +49,20 @@ auth = "aHVudGVyMi1hdXRo"
 identitytoken = "hunter2-token"
 [plugins."io.containerd.cri.v1.images".registry.headers]
 Authorization = ["Bearer hunter2-header"]
+[plugins."io.containerd.cri.v1.images".registry.mirrors."b.io"]
+endpoint = ["https://user:hunter2-endpoint@b.io"]
 "#,
         )
     });
     let printed = capture.text();
     assert!(
-        printed.contains("a.io"),
-        "the registry is traced: {printed}"
+        printed.contains("read the containerd registry config"),
+        "the read is not traced"
+    );
+    // The messages leave the secret out: a failing run would otherwise log it.
+    assert!(
+        !printed.contains("hunter2-endpoint"),
+        "an endpoint's password is traced"
     );
     for secret in [
         "hunter2-password",
@@ -63,8 +70,7 @@ Authorization = ["Bearer hunter2-header"]
         "hunter2-token",
         "hunter2-header",
     ] {
-        // The message leaves the secret out: a failing run would otherwise log it.
-        assert!(!printed.contains(secret), "a secret is printed: {printed}");
+        assert!(!printed.contains(secret), "a secret is traced");
         assert!(!format!("{registry:?}").contains(secret));
     }
 }
