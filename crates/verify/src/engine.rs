@@ -726,8 +726,9 @@ impl<D: Discover> Engine<D> {
     }
 
     /// Discovers a root no list named yet, as its first verification's `trigger` asks; a known root goes on as it was,
-    /// but for a listed one the gate waits on before its discovery ran, which is discovered at once (D174). The next
-    /// change of the roots that does not name it forgets it, as any root.
+    /// but for a listed one whose discovery has not ended: one the gate waits on is discovered at once (D174), and one a
+    /// running container has takes the trigger `synchronize` (D378). The next change of the roots that does not name it
+    /// forgets it, as any root.
     fn asked(&mut self, asked: Asked) {
         let entry = match self.roots.entry(asked.root) {
             Entry::Vacant(entry) => entry,
@@ -752,6 +753,12 @@ impl<D: Discover> Engine<D> {
                         names,
                         Ask::Discover,
                     ));
+                } else if asked.by == Asking::Synchronize
+                    && !root.discovered
+                    && root.trigger == Trigger::Event
+                {
+                    // The list came first: its discovery goes on, and counts as the running container's (D378).
+                    root.trigger = Trigger::Synchronize;
                 }
                 return;
             }

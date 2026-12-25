@@ -709,7 +709,7 @@ async fn the_first_verification_of_a_root_a_fetch_made_counts_under_the_trigger_
         discovered: Ok(()),
     };
 
-    // Listed while the discovery the fetch started runs.
+    // Listed, and asked for as a running container's (D378), while the discovery the fetch started runs.
     for found in [
         Found::Roots {
             listed: Roots::new(),
@@ -719,10 +719,21 @@ async fn the_first_verification_of_a_root_a_fetch_made_counts_under_the_trigger_
             listed: named,
             fetched: Roots::new(),
         },
-        ended(),
     ] {
         run.found.send(found).expect("the engine runs");
     }
+    // The engine takes in what is ready in no set order: each message is taken in before the next is sent.
+    let taken_in = || tokio::time::sleep(Duration::from_millis(50));
+    taken_in().await;
+    run.asker
+        .send(Asked {
+            root: root.clone(),
+            names: vec!["reg.test/a".to_owned()],
+            by: Asking::Synchronize,
+        })
+        .expect("the engine runs");
+    taken_in().await;
+    run.found.send(ended()).expect("the engine runs");
     assert_eq!(run.verdict(key).await, Verdict::Allow);
     let manifest = r#"speculaire_verifications_total{result="allow",trigger="manifest"} 1"#;
     assert!(handle.render().contains(manifest), "{manifest}");
@@ -1166,6 +1177,70 @@ async fn a_root_the_gate_misses_is_discovered_and_verified_under_the_trigger_gat
             .len(),
         1,
         "a known root is not discovered again"
+    );
+}
+
+/// A running container's root the list named before the gate asked for it is still verified under
+/// `trigger="synchronize"`, by the listing's own discovery (D175).
+#[tokio::test]
+async fn a_listed_root_a_running_container_has_is_verified_under_the_trigger_synchronize() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[("a", "reg.test/a", SAN)]);
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    // The engine runs on this thread: the test's runtime has one.
+    let _recorder = metrics::set_default_local_recorder(&recorder);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    // The engine takes in what is ready in no set order: each message is taken in before the next is sent.
+    let taken_in = || tokio::time::sleep(Duration::from_millis(50));
+    run.found
+        .send(Found::Roots {
+            listed: roots(&list(&[(&digest(1), &[("reg.test/a", root)])])),
+            fetched: Roots::new(),
+        })
+        .expect("the engine runs");
+    // Asked for again once verified, as when the runtime connects again, the root goes on as it was.
+    for trigger in ["synchronize", "event"] {
+        taken_in().await;
+        run.asker
+            .send(Asked {
+                root: root.clone(),
+                names: vec!["reg.test/a".to_owned()],
+                by: Asking::Synchronize,
+            })
+            .expect("the engine runs");
+        taken_in().await;
+        run.found
+            .send(Found::Ended {
+                root: root.clone(),
+                discovered: Ok(()),
+            })
+            .expect("the engine runs");
+        let counted =
+            format!(r#"speculaire_verifications_total{{result="allow",trigger="{trigger}"}} 1"#);
+        for _ in 0..200 {
+            if handle.render().contains(&counted) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let rendered = handle.render();
+        assert!(rendered.contains(&counted), "{counted} in {rendered}");
+    }
+    assert_eq!(run.verdict(key).await, Verdict::Allow);
+    assert!(
+        run.discovery
+            .discovered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty(),
+        "the listing's discovery is under way: the engine starts none"
     );
 }
 
