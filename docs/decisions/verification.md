@@ -277,7 +277,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - The bench (D106) and nodes without verification run with no file; a missing file is a choice, a broken one a mistake.
 - **Revisit when:** an admin needs `kms`, a second trust root or CEL conditions (D11).
 
-## D143: The trust root is a pinned file, or the one sigstore-tuf fetches over our client every 6 h (amends D8; amended by D145, D154)
+## D143: The trust root is a pinned file, or the one sigstore-tuf fetches over our client every 6 h (amends D8; amended by D145, D154, D371)
 
 - **Decision:**
   - A `verify.trusted_root` path pins a `trusted_root.json`, read at start: a missing or corrupt file stops the agent and makes `check-config` exit 1 (D30). No TUF runs then.
@@ -440,7 +440,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** pulls longer than the grace lose their artifacts before the runtime lists them.
 
 
-## D154: The policy file and a pinned trust root reload as the config does; a changed key serves its previous verdict stale (amends D21, D30, D143, D151; amended by D155)
+## D154: The policy file and a pinned trust root reload as the config does; a changed key serves its previous verdict stale (amends D21, D30, D143, D151; amended by D155, D371)
 
 - **Decision:**
   - **Reload:** the policy file and a pinned `verify.trusted_root` are watched files (D93): SIGHUP reads them, a poll reads one whose stamp changed, or the policy file at a new `verify.policy`. A file refused keeps what was read before, is counted once in `speculaire_config_reload_failures_total` and logged with its reason. A TUF refresh that fails while a root is held keeps that root; one that brings the same hash is no change.
@@ -606,3 +606,14 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - A bundle that attests an SBOM is counted once under a policy that requires none too, since the result is kept for every policy.
   - Each node verifies its images again once, at the upgrade to version `2`.
 - **Revisit when:** a policy needs more of an SBOM than its count.
+
+## D371: A TUF root is held from its cache at start, and a new root takes the verdicts of images not listed yet (amends D143, D154)
+
+- **Decision:** (the user, 2026-12-24)
+  - **Start:** with a TUF trust root, the agent reads the root `verify.tuf_cache` holds before anything else uses it, every signature and expiry checked as if fetched, and holds it until the first refresh ends. A cache that holds no valid root leaves the node without one until then, as before.
+  - **Change:** when the trust root's hash changes, the verdicts of images the engine knows no root of, as those `cache.bin` kept before the first listing, move under the new root too, stale since the change unless they already were.
+- **Because:**
+  - `cache.bin` loads before the first refresh ends. Held under no root, its verdicts answered no lookup once the refresh brought the root, and the first listing replaced them: with the default settings each restart lost every saved verdict, and `enforce` denied creations until each image was verified again, against D31 and D176.
+  - A root that rotated while the agent was down, or a pinned one reloaded before the first listing, lost them the same way.
+- **Cost:** the start waits for one read of the cache, under 0.1 s (D143).
+- **Revisit when:** the first refresh ends before `cache.bin` loads.

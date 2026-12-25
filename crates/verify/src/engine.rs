@@ -262,6 +262,26 @@ impl Verdicts {
         self.changed.notify_waiters();
     }
 
+    /// Moves the verdicts of each image not `known` under `root`, stale since `since` unless they were already (D371).
+    fn move_unknown(
+        &self,
+        known: impl Fn(&Digest) -> bool,
+        root: Option<RootHash>,
+        since: Instant,
+    ) {
+        let mut kept = self.kept.write().unwrap_or_else(PoisonError::into_inner);
+        let unknown = kept.iter_mut().filter(|(image, _)| !known(image));
+        for kept in unknown.flat_map(|(_, kept)| kept) {
+            // A pending verdict is never stale.
+            if kept.verdict != Verdict::Pending {
+                kept.root = root;
+                kept.stale_since.get_or_insert(since);
+            }
+        }
+        drop(kept);
+        self.changed.notify_waiters();
+    }
+
     /// Drops the verdicts of `image` but those under `policies`, and its config digest with the last.
     fn retain(&self, image: &Digest, policies: &[MatchHash]) {
         let mut kept = self.kept.write().unwrap_or_else(PoisonError::into_inner);
@@ -578,6 +598,11 @@ impl<D: Discover> Engine<D> {
         self.held.clone_from(&self.trust.borrow_and_update());
         let trust = self.trust_hash();
         let since = Instant::now();
+        if trust != previous_root {
+            // What `cache.bin` kept of images no listing named yet.
+            self.verdicts
+                .move_unknown(|image| self.roots.contains_key(image), trust, since);
+        }
         let queued = self.reverify.len();
         for (digest, root) in &mut self.roots {
             let mut keys: Vec<(MatchHash, Option<MatchHash>)> = Vec::new();

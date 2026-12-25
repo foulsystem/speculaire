@@ -164,10 +164,19 @@ impl TrustRoot {
             Ok(root) => return Ok(root),
             Err(reason) => reason,
         };
-        let offline = StoreRepository::new(FileStore::new(cache));
-        Self::update(offline, cache, now)
+        Self::cached(cache, now)
             .await
             .map_err(|cached| Absent(format!("TUF: {online}; the cache: {cached}")))
+    }
+
+    /// The trusted root that `cache` holds, its signatures and expiries checked at `now` as if fetched.
+    ///
+    /// # Errors
+    ///
+    /// When `cache` holds no root valid at `now`.
+    pub async fn cached(cache: &Path, now: Timestamp) -> Result<Self, Absent> {
+        let offline = StoreRepository::new(FileStore::new(cache));
+        Self::update(offline, cache, now).await.map_err(Absent)
     }
 
     /// One TUF refresh at `now` from `repository`, with `cache` as its store, then the trusted root it lists.

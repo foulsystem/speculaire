@@ -69,11 +69,10 @@ impl Source {
         Ok(Self(kind))
     }
 
-    /// Holds the trust root: a pinned one at once, and again as the file changes; a TUF one after each refresh, which
-    /// runs now and then every `refresh`, or every minute while it fails. A failed refresh keeps the root held, and a
-    /// root with the hash held is no change (D154).
-    #[must_use]
-    pub fn hold(self) -> Holding {
+    /// Holds the trust root: a pinned one at once, and again as the file changes; a TUF one from its cache if that is
+    /// valid at `now` (D371), and after each refresh, which runs now and then every `refresh`, or every minute while it
+    /// fails. A failed refresh keeps the root held, and a root with the hash held is no change (D154).
+    pub async fn hold(self, now: Timestamp) -> Holding {
         match self.0 {
             Kind::Pinned(file) => {
                 let held = file.subscribe();
@@ -88,9 +87,16 @@ impl Source {
                 cache,
                 refresh,
             } => {
-                // Not fetched yet is no failure: the first refresh reports.
-                metrics::gauge!(telemetry::TRUST_ROOT_EXPIRY).set(0.0);
-                let (holder, held) = watch::channel(Err(Absent::new("not fetched from TUF yet")));
+                let first = if let Ok(root) = TrustRoot::cached(&cache, now).await {
+                    let held = Ok(Arc::new(root));
+                    report(&held, "the TUF cache");
+                    held
+                } else {
+                    // Not fetched yet is no failure: the first refresh reports.
+                    metrics::gauge!(telemetry::TRUST_ROOT_EXPIRY).set(0.0);
+                    Err(Absent::new("not fetched from TUF yet"))
+                };
+                let (holder, held) = watch::channel(first);
                 let cdn = Cdn::new(repository);
                 tokio::spawn(async move {
                     loop {
@@ -346,15 +352,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_pinned_root_reloads_on_sighup_or_a_poll_and_a_refused_file_keeps_it() {
+    #[tokio::test]
+    async fn a_pinned_root_reloads_on_sighup_or_a_poll_and_a_refused_file_keeps_it() {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let path = dir.path().join("trusted_root.json");
         let recorded = std::fs::read(Path::new(FIXTURES).join("trusted_root.json"))
             .expect("the recorded root");
         std::fs::write(&path, &recorded).expect("writes the root");
         let file = Followed::read("the pinned trust root", &path, pinned).expect("reads the root");
-        let mut holding = Source(Kind::Pinned(file)).hold();
+        let mut holding = Source(Kind::Pinned(file)).hold(Timestamp::now()).await;
         let mut held = holding.subscribe();
         let hash = |held: &mut watch::Receiver<Held>| {
             held.borrow_and_update()
@@ -385,8 +391,9 @@ mod tests {
         assert_eq!(hash(&mut held), first, "SIGHUP reads the file");
     }
 
+    /// The CDN serves the recorded trust root, which a restart then holds from the cache before any refresh (D371).
     #[tokio::test]
-    async fn the_cdn_serves_the_recorded_trust_root() {
+    async fn the_root_the_cdn_served_is_held_from_the_cache_at_the_next_start() {
         let cdn = Cdn::new(recorded().await);
         let cache = tempfile::tempdir().expect("a temporary directory");
         let expiry: Timestamp = tuf_expiry().parse().expect("RFC 3339");
@@ -401,6 +408,23 @@ mod tests {
         let pinned = TrustRoot::load(&Path::new(FIXTURES).join("trusted_root.json"))
             .expect("the recorded root");
         assert_eq!(root.hash(), pinned.hash());
+
+        let start = |now| {
+            Source(Kind::Tuf {
+                // Port 1 refuses: no refresh succeeds.
+                repository: Endpoint::new(false, "127.0.0.1:1".to_owned()),
+                cache: cache.path().to_owned(),
+                refresh: RETRY,
+            })
+            .hold(now)
+        };
+        let held = start(valid).await.subscribe();
+        assert_eq!(
+            held.borrow().as_ref().map(|root| root.hash()),
+            Ok(pinned.hash())
+        );
+        let expired = start(Timestamp::now()).await.subscribe();
+        assert!(expired.borrow().is_err(), "an expired cache holds no root");
     }
 
     #[tokio::test]
