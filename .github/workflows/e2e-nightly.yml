@@ -28,6 +28,7 @@ jobs:
     with:
       install: daemonset
       exclude: '[{"leg":{"kubernetes":"1.35"}}]'
+      timeout: 45
 
   e2e-unit:
     needs: musl
@@ -37,3 +38,4 @@ jobs:
     with:
       install: unit
       dual: true
+      timeout: 45

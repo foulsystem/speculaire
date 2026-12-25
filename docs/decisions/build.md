@@ -1371,7 +1371,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a prewarm or verify bug that only the chart's pods show reaches `main` before CI sees it.
 - **Revisit when:** the leg passes 21 minutes again, or a change to the chart touches the prewarm or the trust roots the verify suite reads.
 
-## D272: The dual-stack pass and the prewarm and zones suites run nightly; the DaemonSet legs leave out relay too (amends D190, D208, D225, D271)
+## D272: The dual-stack pass and the prewarm and zones suites run nightly; the DaemonSet legs leave out relay too (amends D190, D208, D225, D271; amended by D360)
 
 - **Decision:**
   - **Unit legs:** pull requests' and `main`'s run the IPv4 pass alone, with `SPECULAIRE_E2E_SKIP="prewarm zones"`, plus `previous` on pull requests (D239).
@@ -1780,7 +1780,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** no DaemonSet coverage on Kubernetes 1.35 while speculaire still lists it; D266's rule that the row and the chart's `kubeVersion` move together does not hold until 1.35 leaves.
 - **Revisit when:** Kubernetes 1.35 leaves `docs/support.md` (#388): then drop the exclude with its leg.
 
-## D350: An e2e leg stops itself a minute before its job's timeout (amends D314; amended by D352)
+## D350: An e2e leg stops itself a minute before its job's timeout (amends D314; amended by D352, D360)
 
 - **Decision:**
   - `e2e.yml` and `next-runtimes.yml` set `SPECULAIRE_E2E_DEADLINE`, in Unix seconds, to a minute before their job's `timeout-minutes`. Past it, `just e2e` stops `e2e-up` or `e2e-test` with `timeout`, saves the journals, deletes the cluster and fails. Without the variable, as on a laptop, nothing is bounded.
@@ -1824,3 +1824,15 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - The same steps, versions and Renovate comments were copied into 14 workflows.
   - The copied comments gave a reason that is gone: `metrics-exporter-prometheus` 0.19.0 compiles its `.proto` with `protox`. `containerd-client`, `crates/nri` and `crates/reflect` are what need `protoc` now.
 - **Revisit when:** no crate runs `protoc` at build time: drop the input.
+
+## D360: The nightly's e2e legs have 45 minutes, and every leg stops itself three minutes before its limit (amends D272, D350)
+
+- **Decision:**
+  - `e2e-nightly.yml` passes `e2e.yml` 45 minutes for its DaemonSet and unit legs (the user, 2026-12-24). Pull requests' and `main`'s legs keep 30.
+  - `e2e.yml` sets `SPECULAIRE_E2E_DEADLINE` to three minutes before the job's `timeout-minutes`, for every caller, where D350 left one.
+- **Because:**
+  - D272's revisit fired: a nightly leg reached the 30 minutes on 2026-11-28 and on 2026-12-14 (D350), and the slowest passing one ended 24 s before its own stop. A slower runner fails a leg whose suites pass.
+  - Past its deadline a leg still saves the journals, deletes the cluster and uploads. That took under 10 s where D350 measured it; three minutes leave room for a slow runner.
+- **Measured:** the slowest leg of each nightly run from 2026-12-21 to 2026-12-24 (50764739185, 51015976087, 51290459894, 51549709473, 51601905885): DaemonSet 27.4–28.6 minutes, unit 25.3–27.1. The slowest of 18 legs of `main`'s run 51725067744 took 19.6, against its 27.
+- **Cost:** a hung nightly leg holds its runner for 42 minutes instead of 29.
+- **Revisit when:** a nightly leg passes 38 minutes, or one is cancelled at its job's timeout again.
