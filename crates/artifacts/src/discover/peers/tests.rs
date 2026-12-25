@@ -525,6 +525,33 @@ async fn a_held_index_peers_list_nothing_about_is_asked_upstream_by_head_alone()
     assert!(test.discovery.store().contains(&root));
 }
 
+#[tokio::test]
+async fn a_held_index_is_used_when_upstream_names_no_media_type() {
+    let nodes = Nodes::new();
+    let platform = digest_of(&image("amd64"));
+    let index = json!({
+        "schemaVersion": 2,
+        "mediaType": INDEX,
+        "manifests": [{"mediaType": MANIFEST, "digest": platform.to_string(), "size": 100,
+                       "platform": {"os": "linux", "architecture": "amd64"}}],
+    })
+    .to_string();
+    let mut local = Held::default();
+    let root = local.put(index.clone());
+    let test = nodes.test(local, everyone(&[])).await;
+    test.registry
+        .put(&format!("/app/manifests/{root}"), 200, index);
+
+    assert_eq!(test.discover(&root).await.unwrap(), Vec::new());
+
+    let requests = test.registry.requests();
+    assert!(
+        requests.contains(&format!("GET /app/referrers/{platform}")),
+        "{requests:?}"
+    );
+    assert!(test.discovery.store().contains(&root));
+}
+
 /// How peers fail an artifact they list.
 #[derive(Clone, Copy, Debug)]
 enum Fault {
