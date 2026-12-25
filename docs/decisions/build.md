@@ -1836,3 +1836,10 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** the slowest leg of each nightly run from 2026-12-21 to 2026-12-24 (50764739185, 51015976087, 51290459894, 51549709473, 51601905885): DaemonSet 27.4–28.6 minutes, unit 25.3–27.1. The slowest of 18 legs of `main`'s run 51725067744 took 19.6, against its 27.
 - **Cost:** a hung nightly leg holds its runner for 42 minutes instead of 29.
 - **Revisit when:** a nightly leg passes 38 minutes, or one is cancelled at its job's timeout again.
+
+## D361: The conformance suite runs in a CI job of its own after `musl` (amends D85)
+
+- **Decision:** `ci.yml`'s job `conformance` runs `just conformance` on both architectures, on the binaries `musl` built, and `required` needs it (the user, 2026-12-24). `musl.yml` only builds, and loses its `conformance` input.
+- **Because:** e2e waits for `musl`, and no e2e leg needs the suite's result. In run 51649078498 the suite was the last 85 s of `musl`'s aarch64 job, 61 s of them building `fake-runtime`.
+- **Cost:** two more jobs in each run of `ci.yml`. Each builds the build image and `fake-runtime` from nothing, where the `musl` job had the image and the dependencies at hand.
+- **Revisit when:** the queue for runners delays e2e by more than the suite took.

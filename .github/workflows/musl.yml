@@ -7,10 +7,6 @@ name: musl
 on:
   workflow_call:
     inputs:
-      conformance:
-        description: Run the distribution-spec conformance suite against the mirror of each binary (D85)
-        type: boolean
-        default: false
       tag:
         description: The v<version> tag to build instead of the caller's commit; the binary must print its version (D252)
         type: string
@@ -71,8 +67,6 @@ jobs:
             "$bin" version | grep -Fx "speculaire ${TAG#v} ${TARGET%%-*}-linux-musl"
           fi
           sha256sum "$bin"
-      - if: inputs.conformance
-        run: just conformance
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: speculaire-${{ matrix.target }}
