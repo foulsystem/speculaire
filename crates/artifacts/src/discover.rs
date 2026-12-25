@@ -475,7 +475,10 @@ impl Discovery {
             kind: Kind::Attestation,
             blobs: std::iter::once(config).chain(layers).collect(),
         };
-        self.keep(discovering, origin, &bytes, artifact).await
+        // One whose descriptors lack a size is no referrer, and is kept all the same.
+        let manifest = Referrer::parse(&bytes).ok();
+        self.keep(discovering, origin, &bytes, manifest.as_ref(), artifact)
+            .await
     }
 
     /// The Sigstore bundles that `origin` lists about `target`, and the legacy `.sig` manifests peers list, kept with
@@ -530,7 +533,10 @@ impl Discovery {
                 kind,
                 blobs: referrer.blobs().map(|blob| blob.digest.clone()).collect(),
             };
-            if let Some(artifact) = self.keep(discovering, origin, &bytes, artifact).await? {
+            if let Some(artifact) = self
+                .keep(discovering, origin, &bytes, Some(&referrer), artifact)
+                .await?
+            {
                 artifacts.push(artifact);
             }
         }
@@ -630,31 +636,31 @@ impl Discovery {
             kind: Kind::Signature,
             blobs: manifest.blobs().map(|blob| blob.digest.clone()).collect(),
         };
-        self.keep(discovering, Origin::Upstream(upstream), &bytes, artifact)
+        let origin = Origin::Upstream(upstream);
+        self.keep(discovering, origin, &bytes, Some(&manifest), artifact)
             .await
     }
 
-    /// Keeps `artifact`, `bytes` being its manifest, with its blobs: `None` when a blob is not upstream, which drops the
-    /// artifact, and an error when peers do not give it (D336). A blob its manifest lists above `sbom.max_size` is left out unfetched, its artifact kept, for the
-    /// verifier to reject by that size (D150).
+    /// Keeps `artifact`, `bytes` being its manifest and `manifest` those bytes read, with its blobs: `None` when a blob
+    /// is not upstream, which drops the artifact, and an error when peers do not give it (D336). A blob its manifest
+    /// lists above `sbom.max_size` is left out unfetched, its artifact kept, for the verifier to reject by that size
+    /// (D150).
     async fn keep(
         &self,
         discovering: &Discovering<'_>,
         origin: Origin<'_>,
         bytes: &[u8],
+        manifest: Option<&Referrer>,
         artifact: Artifact,
     ) -> Result<Option<Artifact>, Error> {
-        let above: Vec<Digest> = Referrer::parse(bytes)
-            .map(|manifest| {
-                manifest
-                    .blobs()
-                    .filter(|blob| blob.size > self.limits.blob)
-                    .map(|blob| blob.digest.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let above: Vec<&Digest> = manifest
+            .into_iter()
+            .flat_map(Referrer::blobs)
+            .filter(|blob| blob.size > self.limits.blob)
+            .map(|blob| &blob.digest)
+            .collect();
         for blob in &artifact.blobs {
-            if above.contains(blob) {
+            if above.contains(&blob) {
                 warn!(%blob, max = self.limits.blob, "an artifact blob listed larger than sbom.max_size is left out");
                 continue;
             }
