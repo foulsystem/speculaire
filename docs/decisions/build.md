@@ -307,7 +307,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 ## D70: The oracle lands with its pins and `version`; each subcommand lands with the port it checks (amends D29; amended by D79, D80, D81, D162, D246, D357)
 
 - **Decision:**
-  - `oracle/` is the Go module `github.com/spnngl/speculaire/oracle`. M1 ships it with one subcommand, `speculaire-oracle version`, which prints the containerd and NRI versions it links, from its build info, as one JSON line: `{"containerd":"v2.4.2","nri":"v0.12.3"}`.
+  - `oracle/` is the Go module `github.com/foulsystem/speculaire/oracle`. M1 ships it with one subcommand, `speculaire-oracle version`, which prints the containerd and NRI versions it links, from its build info, as one JSON line: `{"containerd":"v2.4.2","nri":"v0.12.3"}`.
   - D29's subcommands land with the Rust ports they check: `hosts`, `config`, `reference` and `platform` in M2, `nri-runtime` and `nri-version` in M6. The CRI-O ports of M2, `registries.conf` and `certs.d` (D66), get a subcommand on `go.podman.io/image/v5` at the version the newest supported CRI-O requires.
   - Each subcommand reads cases as JSON lines on stdin and prints one JSON line per case on stdout. The Rust side is a test helper crate in `crates/` (D62) that runs the binary.
   - `just oracle` runs `gofmt -l`, `go mod verify`, `go vet`, `go test` and `speculaire-oracle version` in the digest-pinned `golang:<version>-alpine` image of the justfile. The CI job `oracle` runs it, needs no other job, and `required` needs it (D48).
@@ -851,7 +851,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** the kubelet runs image collection on demand, or CI's per-leg limit rises above 25 minutes.
 
 
-## D194: speculaire's own image is a development image, unsigned; users run the one spnngl/images builds (amends D27, D28, D157; amended by D199, D213, D228, D252)
+## D194: speculaire's own image is a development image, unsigned; users run the one spnngl/images builds (amends D27, D28, D157; amended by D199, D213, D228, D252, D362)
 
 - **Decision:**
   - `image.yml`, formerly `release.yml`, runs on a `workflow_dispatch` from any branch. It builds the index of D157 and pushes it as `ghcr.io/spnngl/speculaire:dev-<commit sha>`, for development and tests only.
@@ -1215,7 +1215,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - A renamed metric doubles its series until the old name is removed.
 - **Revisit when:** the user decides on 1.0, or a user needs a deprecated name kept past 0.N+2.
 
-## D252: A signed `v` tag attaches the static binaries, the unit and `SHA256SUMS`, each with build provenance, to its GitHub release (amends D27, D28, D32, D55, D194, D228, D230)
+## D252: A signed `v` tag attaches the static binaries, the unit and `SHA256SUMS`, each with build provenance, to its GitHub release (amends D27, D28, D32, D55, D194, D228, D230; amended by D362)
 
 - **Decision:**
   - **Workflow:** `release.yml` runs on each `v*` tag push, and on a dispatch naming a tag, which checks and builds and publishes nothing.
@@ -1813,6 +1813,21 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Because:** `next-runtimes.yml` was a copy of `e2e.yml`'s job, and had drifted: it lacked D318's `docker-hub-mirrors` step, which it now gets.
 - **Cost:** when one of the two commits cannot be read, neither leg runs.
 - **Revisit when:** the legs on main need steps the release legs do not.
+
+## D362: The repository is `foulsystem/speculaire`; what was signed as `spnngl/speculaire` keeps that name (amends D194, D252)
+
+- **Decision:**
+  - The repository moved from `spnngl` to the organization `foulsystem` on 2026-12-25. Links, the Go module and the package metadata name the new address; earlier decisions keep the old one, which GitHub redirects.
+  - A release's provenance names the repository that built it: `foulsystem/speculaire` from the next release on, `spnngl/speculaire` for 0.2.0 and 0.2.1. `docs/install.md` and `just release-check` check each with `gh attestation verify --owner`.
+  - `image.yml` and `fixtures.yml` push to `ghcr.io/foulsystem/speculaire` and `ghcr.io/foulsystem/speculaire-fixtures`.
+  - The recorded Sigstore fixtures (D139) and the tests that read them keep the `spnngl/speculaire` signer until they are recorded again.
+  - spnngl/images and spnngl/charts stay where they are, and so do the image and the chart users install, and the `speculaire.spnngl.github.io/` annotation and label keys.
+- **Because:** a signature holds the name it was made under, so renaming it in a check makes the check fail.
+- **Measured:** on 2026-12-25, after the move, `gh attestation verify --repo` finds no attestation for the assets of 0.2.0 and 0.2.1 under either name (HTTP 404); `--owner spnngl` with the old signer workflow verifies all eight.
+- **Cost:**
+  - The `gh attestation verify --repo` command in the docs of 0.2.0 and 0.2.1 no longer works.
+  - A policy that names this repository's `release.yml` as signer has to name both repositories while it covers 0.2 releases.
+- **Revisit when:** spnngl/images or spnngl/charts moves too, or `spnngl/speculaire` is created again, which ends the redirects.
 
 ## D353: One local action installs `just` and `protoc` in the workflows (amends D61)
 
