@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use anyhow::Context as _;
+use jiff::Timestamp;
 use speculaire_artifacts::follow::Fetching;
 use speculaire_artifacts::{Discovery, Limits, Store};
 use speculaire_mirror::cache::Cache;
@@ -206,7 +207,7 @@ async fn serve(
     });
     info!(%address, "status listener open");
     // Held while the agent serves; TUF refreshes it (D143), and a pinned file is read again as it changes (D30).
-    let mut trust = trust.hold();
+    let mut trust = trust.hold(Timestamp::now()).await;
     // P2P waits for the identity; readiness does not (D16, D45).
     let mut identity = Identity::load(&config.identity);
     // `/readyz` answers 503 until the mirror listens and the artifact store is open (D45, D121); an agent that cannot

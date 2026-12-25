@@ -902,6 +902,50 @@ async fn a_trust_root_change_verifies_again_under_the_new_root_hash() {
     );
 }
 
+/// A verdict `cache.bin` kept answers, stale, under a trust root that came before the first listing (D371).
+#[tokio::test]
+async fn a_verdict_of_an_image_not_listed_yet_follows_a_trust_root_change() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let store = Arc::new(Store::open(dir.path()).expect("the store opens"));
+    let policies = policies(&[("a", "reg.test/a", SAN)]);
+    let run = Run::start(&store, policies.clone(), true, Ok(pinned()));
+    run.verdicts.set_stale_max(Duration::from_secs(3600));
+    let root = digest(10);
+    let key = |trust: &TrustRoot| Key {
+        image: &root,
+        policies: hash(&policies, &["a"]),
+        root: Some(trust.hash()),
+    };
+    run.verdicts.keep(key(&pinned()), Verdict::Allow);
+
+    // Another byte is another hash (D143).
+    let mut bytes = std::fs::read(Path::new(FIXTURES).join("trusted_root.json"))
+        .expect("the recorded trusted root");
+    bytes.push(b'\n');
+    let rotated = Arc::new(TrustRoot::parse(&bytes).expect("the same trusted root parses"));
+    run.trust
+        .send(Ok(Arc::clone(&rotated)))
+        .expect("the engine runs");
+    let stale = Lookup {
+        verdict: Verdict::Allow,
+        stale: true,
+    };
+    let moved = lookup_until(&run.verdicts, key(&rotated), |lookup| {
+        lookup.verdict != Verdict::Pending
+    })
+    .await;
+    assert_eq!(moved, stale);
+
+    run.found
+        .send(Found::Roots {
+            listed: Roots::from([(root.clone(), vec!["reg.test/a".to_owned()])]),
+            fetched: Roots::new(),
+        })
+        .expect("the engine runs");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(run.verdicts.get(key(&rotated)), stale);
+}
+
 /// A key pending before and after a listing changes no lookup: neither the gate's waits nor the saver wake.
 #[tokio::test]
 async fn listing_a_root_still_pending_wakes_nobody() {
