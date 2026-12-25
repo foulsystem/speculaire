@@ -1,5 +1,5 @@
 // The test oracle (D29): containerd at the newest supported 2.4.x, and the NRI that release requires.
-module github.com/spnngl/speculaire/oracle
+module github.com/foulsystem/speculaire/oracle
 
 go 1.26.6
 

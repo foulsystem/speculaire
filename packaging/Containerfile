@@ -2,7 +2,7 @@
 # (D27). `image.yml` builds one per architecture into one index, from a context holding `speculaire-<arch>/speculaire`;
 # no `RUN`, so neither architecture needs an emulator.
 FROM scratch
-LABEL org.opencontainers.image.source=https://github.com/spnngl/speculaire
+LABEL org.opencontainers.image.source=https://github.com/foulsystem/speculaire
 ARG TARGETARCH
 COPY --chmod=0755 speculaire-${TARGETARCH}/speculaire /usr/bin/speculaire
 ENTRYPOINT ["/usr/bin/speculaire"]
