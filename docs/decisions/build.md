@@ -73,7 +73,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - We port parts of containerd and NRI (D9, D17, D29), and Apache-2.0 §4 requires keeping their notices.
 - **Revisit when:** —
 
-## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316, D338, D339)
+## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316, D338, D339, D376)
 
 - **Decision:**
   - **Workflow:**
@@ -334,7 +334,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured (M2 step 00, arm64):** `just oracle` runs both tests in under 2 s once built.
 - **Revisit when:** containerd exports the host config parsers: drop the linkname.
 
-## D71: cargo-vet gates every crate version of `Cargo.lock` inside `required` (amends D27; amended by D265, D290, D339)
+## D71: cargo-vet gates every crate version of `Cargo.lock` inside `required` (amends D27; amended by D265, D290, D339, D376)
 
 - **Decision:**
   - `supply-chain/` holds cargo-vet's store. It imports the audit sets of mozilla, google, bytecode-alliance, zcash, isrg and embark-studios, trusts the nine crates.io publishers those sets already trust (dtolnay, cuviper, epage, kennykerr, BurntSushi, Amanieu, alexcrichton, seanmonstar, sunfishcode), and exempts the rest. Every crate is held to cargo-vet's default, `safe-to-deploy`.
@@ -356,7 +356,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - In CI, PR #20's `deps (deny)` passes; a throwaway PR adding `bytesize` fails it on `just vet`, with the same message.
 - **Revisit when:** exemption renewals pass one a week, or the repository gains a write token for automation.
 
-## D72: Coverage gates through `required`, and nextest runs the tests (amends D27, D48; amended by D289, D317)
+## D72: Coverage gates through `required`, and nextest runs the tests (amends D27, D48; amended by D289, D317, D376)
 
 - **Decision:**
   - `just cov` runs `cargo llvm-cov nextest` on the workspace without `e2e`, whose code runs only against a kind cluster. It prints a summary, and writes the report its arguments ask for. `rust-toolchain.toml` lists `llvm-tools`. `apps/speculaire/tests/agent.rs` counts the binary it starts.
@@ -433,7 +433,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - `just dev careful address` cannot pass: the failures above, seen on aarch64 Alpine. The Done-when item of the plan names it; it is not met, and the decision above is the observed outcome.
 - **Revisit when:** the job passes 20 minutes (then one job per package, as dedens does), a nightly bump breaks the sanitized build twice in a row, or the build image gains a glibc stage.
 
-## D77: RAPx analyses the workspace on each pull request and every week, outside `required` (amends D27; amended by D140)
+## D77: RAPx analyses the workspace on each pull request and every week, outside `required` (amends D27; amended by D140, D376)
 
 - **Decision:**
   - `just rapx-install` builds RAPx at `rapx_rev` (dedens' commit of RAPx's main, with its fix for async closures, safer-rust/RAPx#319) on its own nightly, `rapx_nightly` (D140), with the nightly's `rustc-dev`, `rust-src` and `llvm-tools-preview`, and Z3 (Homebrew on macOS, `libz3-dev` on Linux). `just rapx [args]` runs `cargo rapx`, by default `check -f -m` (use-after-free, double free, leaks); `just rapx opt` gives optimization hints. Its own target dir, `target/rapx`: RAPx runs `cargo clean --workspace` before each analysis.
@@ -580,7 +580,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a one-second sample misses a peak shorter than a second, and a sampler per node runs through each set.
 - **Revisit when:** the agent pins page cache the kernel cannot reclaim, such as by locking or mapping blobs.
 
-## D116: Metrics and spans say where a pull spends its time; profiles run in a glibc image on frame pointers (amends D13, D34, D37, D57, D104; amended by D230, D232, D233, D273)
+## D116: Metrics and spans say where a pull spends its time; profiles run in a glibc image on frame pointers (amends D13, D34, D37, D57, D104; amended by D230, D232, D233, D273, D376)
 
 - **Decision:**
   - **Metrics** (catalog in `docs/metrics.md`, D34):
@@ -911,7 +911,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** `just bench` (D35) shows a pull slower for it, or mimalloc stops asking for huge pages by default.
 
 
-## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225, D269, D272, D314, D349, D374)
+## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225, D269, D272, D314, D349, D374, D376)
 
 - **Decision:**
   - **Mode:** `SPECULAIRE_E2E_INSTALL=daemonset` (`unit` by default) makes every `just e2e*` recipe act on a cluster whose name and scrape directory end in `-ds`. `e2e-up` writes each node's `/etc/speculaire/config.toml` and copies the binary as for the unit, since the suites run the CLI on nodes; then labels the control plane and the first worker `speculaire.e2e/reflector`, the reflectors' nodes of D94, Envoy kept, and runs `helm install --wait` of spnngl/charts' `charts/speculaire` with `e2e/chart/values.yaml`: `config.source: host`, the node's trust store, which holds the public upstream's CA, and the reflectors' label. On CRI-O, `e2e/chart/crio.yaml` mounts the private upstream's auth file, and each node sets `auto_reload_registries = true` in `/etc/crio/crio.conf.d/10-e2e-auto-reload.conf` (D201).
@@ -1296,7 +1296,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** an action input with no `# renovate:` comment goes untracked.
 - **Revisit when:** a workflow passes an action a version with no `# renovate:` comment.
 
-## D265: Renovate automerges every update but majors and the toolchain; crates come weekly in one pull request; `just vet` reads live imports, and Darksonn, ctz and cpu are trusted (amends D71, D256; amended by D315)
+## D265: Renovate automerges every update but majors and the toolchain; crates come weekly in one pull request; `just vet` reads live imports, and Darksonn, ctz and cpu are trusted (amends D71, D256; amended by D315, D376)
 
 - **Decision:**
   - **Automerge:** `renovate.json5` asks GitHub to merge, once the ruleset's checks pass (`required`, betterleaks, Conventional Commits), every digest, pin, patch and minor update: images, actions, tools, the oracle's Go modules and crates. A person merges majors, the shared preset's action majors included, a new Rust minor or major with its build image's tag (D57), and a new release in `PREVIOUS`, whose suite runs only on `main` (D239). A new digest of `PREVIOUS`'s tag merges itself: spnngl/images rebuilds every image each Sunday without its cache and pushes the tag again, with the same binary layer and a newer CA bundle; `main`'s run of the suite still catches a broken one. A Rust patch, toolchain and build image's tag together, merges itself too, and so does a new digest of the image's tag: Docker rebuilds `rust:<version>-alpine` on a new Alpine base with the same toolchain. The pull request's checks build with either; `rust-version` (D57) does not move.
@@ -1371,7 +1371,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a prewarm or verify bug that only the chart's pods show reaches `main` before CI sees it.
 - **Revisit when:** the leg passes 21 minutes again, or a change to the chart touches the prewarm or the trust roots the verify suite reads.
 
-## D272: The dual-stack pass and the prewarm and zones suites run nightly; the DaemonSet legs leave out relay too (amends D190, D208, D225, D271; amended by D360, D374)
+## D272: The dual-stack pass and the prewarm and zones suites run nightly; the DaemonSet legs leave out relay too (amends D190, D208, D225, D271; amended by D360, D374, D376)
 
 - **Decision:**
   - **Unit legs:** pull requests' and `main`'s run the IPv4 pass alone, with `SPECULAIRE_E2E_SKIP="prewarm zones"`, plus `previous` on pull requests (D239).
@@ -1395,7 +1395,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** the live heap stays unread, as mimalloc's release builds count no allocation (3.3.2 `include/mimalloc/types.h:81-86`); a glibc build, which runs only in tests and tools, has no allocator gauge.
 - **Revisit when:** an issue shows memory that neither gauge nor `just valgrind` explains, or mimalloc gains a sampling heap profile.
 
-## D289: The coverage job fails under 80 % of lines (amends D72)
+## D289: The coverage job fails under 80 % of lines (amends D72; amended by D376)
 
 - **Decision:** `just cov` ends with `cargo llvm-cov report --summary-only --fail-under-lines 80`, so the `coverage` job, which `required` needs, fails when the workspace's tests, without `e2e`, cover less than 80 % of lines. `check` keeps its own nextest run.
 - **Because:**
@@ -1513,7 +1513,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **fearless_simd:** a loop of ours shows in a profile.
 
 
-## D314: `alert.yml` keeps one issue per failing scheduled workflow (amends D208, D249, D250; amended by D350, D374)
+## D314: `alert.yml` keeps one issue per failing scheduled workflow (amends D208, D249, D250; amended by D350, D374, D376)
 
 - **Decision:** `alert.yml` runs when a scheduled run of `advisories`, `bench`, `e2e-nightly`, `fuzz`, `load`, `next-runtimes`, `rapx` or `scale` completes. A run that failed or timed out opens the issue ``Scheduled <workflow> fails``, or comments on the open one; a run that passed closes it. A cancelled or skipped run, and a run another trigger started, does nothing.
   - **Job:** `issues: write` alone, nothing checked out, no artifact read; the trigger carries zizmor's `dangerous-triggers` ignore with that reason.
@@ -1563,7 +1563,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - About 2 s a job.
 - **Revisit when:** StepSecurity's agent breaks a runner image, or the audits show a job whose endpoints change from run to run, which only `audit` can serve.
 
-## D317: The coverage upload is a job of its own, and install-action has no fallback (amends D58, D72; amended by D348)
+## D317: The coverage upload is a job of its own, and install-action has no fallback (amends D58, D72; amended by D348, D376)
 
 - **Decision:**
   - `coverage` holds `contents: read` only and uploads `target/cobertura.xml` as the artifact `cobertura` (1 day). `coverage-upload` needs it, runs no repository code (no checkout), downloads the artifact and holds the only `code-quality: write`. Its `fail-on-error: false` stays (D72's 404). `required.needs` gains it.
@@ -1620,7 +1620,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - The reusable job blocks egress but for its four hosts. For a dependency whose repository the GitHub API does not know it asks deps.dev, and an unreachable deps.dev fails it with "fetch failed" (`foulsystem/.github` `dependency-review.yml` header, at 0bdb932); a rerun clears it (`docs/operations.md`).
 - **Revisit when:** the Advisory Database stops importing RustSec, or `dependency-review` fails on outages more than about once a month.
 
-## D340: Pull requests run the property tests at the nightly's 65 536 cases on one slice of the tests (amends D290)
+## D340: Pull requests run the property tests at the nightly's 65 536 cases on one slice of the tests (amends D290; amended by D376)
 
 - **Decision:**
   - `just properties [cases] [partition]` passes a `partition` to nextest's `--partition`, e.g. `hash:2/3`; without one it runs as before, and `fuzz.yml`'s nightly job calls it unchanged.
@@ -1792,7 +1792,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** the slowest passing leg took 28.6 of its 30 minutes (run 51601905885). On failed legs, saving the journals, deleting the cluster and uploading took under 10 s.
 - **Revisit when:** a leg is cancelled at its job's timeout again: the minute is too short.
 
-## D351: Pull requests save no build cache outside `ci.yml`'s rules, and the fuzz corpora are artifacts (amends D27)
+## D351: Pull requests save no build cache outside `ci.yml`'s rules, and the fuzz corpora are artifacts (amends D27; amended by D376)
 
 - **Decision:**
   - `deep.yml` and `mutants.yml` have no `rust-cache` step, and `rapx.yml` saves its cache on `main` only, as `ci.yml` and `e2e.yml` do.
@@ -1839,7 +1839,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** an answer whose evidence moves has to be changed in the file and saved again on the site.
 - **Revisit when:** Passing is reached, for Silver; a second maintainer joins, which Gold needs.
 
-## D374: Pull requests run the jobs their changes need, never e2e, and `gungraun` runs on main (amends D48, D113, D208, D272, D314, D344)
+## D374: Pull requests run the jobs their changes need, never e2e, and `gungraun` runs on main (amends D48, D113, D208, D272, D314, D344; amended by D376)
 
 - **Decision:**
   - **e2e runs on `main` alone,** its unit and DaemonSet legs on both architectures, and by hand on a branch: `gh workflow run ci.yml --ref <branch>` runs every job.
@@ -1857,6 +1857,27 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - An e2e failure, one in a changed e2e test included, shows after the merge. `main` runs its newest commit only (D160), so it may come from any of several merges: 13 of its last 60 runs finished, 46 were replaced.
   - A slower or hungrier benchmark shows after the merge, unless its author runs `gungraun` on the branch.
 - **Revisit when:** e2e breaks on `main` twice in a milestone, or a break reaches `main` through a job the script skipped.
+
+## D376: Pull requests build x86_64 alone, the slow checks run at night, and one nightly builds the binaries once (amends D27, D71, D72, D77, D104, D116, D193, D208, D265, D272, D289, D314, D317, D340, D351, D361, D374)
+
+- **Decision (the user, 2026-12-25):**
+  - **On `main` alone:** `ci.yml`'s aarch64 `musl` and `conformance`, `msrv` and `minimal-versions`. The last two keep no build cache.
+  - **At night:** `just valgrind` moves from `deep.yml` to `nightly.yml`. `deep.yml`'s `properties` job goes, with the `partition` of `just properties`: `fuzz.yml` runs every property test at 65 536 cases each night.
+  - **Weekly:** `rapx.yml` no longer runs on pull requests.
+  - **`nightly.yml`** replaces `e2e-nightly.yml` and the schedules of `bench.yml`, `load.yml` and `scale.yml`: it builds the binaries once and calls the three, which still run by hand and then build their own. `alert.yml` keeps one issue for all of it.
+  - **`coverage-upload`** goes, and the ruleset's `code_coverage` rule with it. `just cov` still fails under 80 % of lines.
+  - **`just vet`** runs `cargo vet --locked` first, and fetches the imported sets and publishers only when that fails.
+- **Because:**
+  - A pull request that changes the shipped code cost about 80 runner-minutes after D374. These jobs were about 37 of them, and rarely failed: none of `rapx`'s last 100 runs did.
+  - `bench`, `load`, `scale` and `e2e-nightly` each built both binaries, about 20 runner-minutes a time.
+  - The upload API refuses every report: "Code quality is not enabled for this repository" (HTTP 403). The rule never compared anything.
+  - `deps (deny)` failed twice on #682 as raw.githubusercontent.com answered 503 to `cargo vet`, for a pull request that changed no crate. `--locked` alone would undo D265: a trusted publisher's release would need a commit.
+  - The repository's caches held 10.7 GB of the 10 allowed, 2.1 GB of them `msrv`'s and `minimal-versions`'.
+- **Cost:**
+  - A break on aarch64 alone, with `rust-version` or with the lowest versions shows after the merge; a leak or a rare property case, the next day.
+  - One failed nightly job marks the whole run failed, so `just ci-streak` counts the four as one, from its first run.
+  - A pull request may lower coverage down to 80 %, as before.
+- **Revisit when:** `main` breaks twice in a milestone on one of these.
 
 ## D353: One local action installs `just` and `protoc` in the workflows (amends D61)
 
@@ -1887,7 +1908,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a hung nightly leg holds its runner for 42 minutes instead of 29.
 - **Revisit when:** a nightly leg passes 38 minutes, or one is cancelled at its job's timeout again.
 
-## D361: The conformance suite runs in a CI job of its own after `musl` (amends D85)
+## D361: The conformance suite runs in a CI job of its own after `musl` (amends D85; amended by D376)
 
 - **Decision:** `ci.yml`'s job `conformance` runs `just conformance` on both architectures, on the binaries `musl` built, and `required` needs it (the user, 2026-12-24). `musl.yml` only builds, and loses its `conformance` input.
 - **Because:** e2e waits for `musl`, and no e2e leg needs the suite's result. In run 51649078498 the suite was the last 85 s of `musl`'s aarch64 job, 61 s of them building `fake-runtime`.

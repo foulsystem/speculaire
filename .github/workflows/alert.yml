@@ -1,13 +1,13 @@
-# Keeps one issue open per scheduled workflow that fails (D314): a failed scheduled run of `advisories`, `bench`,
-# `betterleaks-github`, `e2e-nightly`, `fuzz`, `load`, `mutants-nightly`, `next-runtimes`, `rapx`, `scale` or
-# `scorecard` opens it, or comments on it, and the next passing scheduled run closes it. The run's page links its
-# artifacts, the crashing inputs of `fuzz` among them. It reads the run's metadata only and checks out nothing. A new
-# scheduled workflow joins the list below. `ci` is watched on its pushes to main, where alone e2e runs (D374).
+# Keeps one issue open per scheduled workflow that fails (D314): a failed scheduled run of `advisories`,
+# `betterleaks-github`, `fuzz`, `mutants-nightly`, `next-runtimes`, `nightly`, `rapx` or `scorecard` opens it, or
+# comments on it, and the next passing scheduled run closes it. The run's page links its artifacts, the crashing inputs
+# of `fuzz` among them. It reads the run's metadata only and checks out nothing. A new scheduled workflow joins the list
+# below. `ci` is watched on its pushes to main, where alone e2e runs (D374).
 name: alert
 
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] runs no code and reads no artifact of the run it follows
-    workflows: [advisories, bench, betterleaks-github, ci, e2e-nightly, fuzz, load, mutants-nightly, next-runtimes, rapx, scale, scorecard]
+    workflows: [advisories, betterleaks-github, ci, fuzz, mutants-nightly, next-runtimes, nightly, rapx, scorecard]
     types: [completed]
     branches: [main]
 

@@ -1,11 +1,10 @@
 name: scale
 
 # The prewarm suite on the largest kind cluster a runner holds (D193): containerd 2.4, the newest Kubernetes, one
-# control plane and `workers` workers, amd64, nightly. The job summary holds the cluster's creation time, the runner's
-# peak memory and its CPU while the suite ran.
+# control plane and `workers` workers, amd64, nightly (nightly.yml). The job summary holds the cluster's creation time,
+# the runner's peak memory and its CPU while the suite ran.
 on:
-  schedule:
-    - cron: "0 4 * * *"
+  workflow_call:
   workflow_dispatch:
     inputs:
       workers:
@@ -14,20 +13,24 @@ on:
         default: "19"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Not `github.workflow`, which is nightly.yml's name when that calls this one, and its group.
+  group: scale-${{ github.ref }}
   cancel-in-progress: false
 
 # Each job grants only what it needs.
 permissions: {}
 
 jobs:
+  # nightly.yml has built the binaries of its run (D376).
   musl:
+    if: github.workflow == 'scale'
     permissions:
       contents: read
     uses: ./.github/workflows/musl.yml
 
   prewarm:
     needs: musl
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:

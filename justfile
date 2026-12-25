@@ -97,10 +97,9 @@ check: (rustfmt "--check")
     cargo test --doc --workspace --all-features --locked
     just fuzz-smoke
 
-# The tests with `cases` cases for each property test instead of the 256 of `check` (D290): the nightly run. A
-# `partition`, nextest's `hash:<k>/<n>`, runs the k-th of n slices of the tests, as `deep.yml` does (D340).
-properties cases="65536" partition="":
-    PROPTEST_CASES={{ cases }} cargo nextest run --profile properties --workspace --all-features --locked {{ if partition == "" { "" } else { "--partition " + partition } }}
+# The tests with `cases` cases for each property test instead of the 256 of `check` (D290): the nightly run.
+properties cases="65536":
+    PROPTEST_CASES={{ cases }} cargo nextest run --profile properties --workspace --all-features --locked
 
 # Format Rust (pinned nightly rustfmt) and TOML.
 fmt: rustfmt
@@ -138,9 +137,7 @@ minimal-versions:
 deny *checks="licenses bans sources":
     cargo deny check {{ checks }}
 
-# `e2e` runs only against a kind cluster, so it is left out; CI uploads the report of
-# `just cov --cobertura --output-path target/cobertura.xml` (D72). Under 80 % of lines, the ruleset's minimum, it fails
-# (D289).
+# `e2e` runs only against a kind cluster, so it is left out (D72). Under 80 % of lines it fails (D289).
 # Line coverage of the workspace's tests: a summary, and the report arguments ask for
 cov *report:
     #!/usr/bin/env bash
@@ -491,11 +488,12 @@ rapx *args="check -f -m":
     export PATH="$(dirname "$rustc"):$PATH"
     CARGO_TARGET_DIR=target/rapx RUSTC="$rustc" rustup run {{ rapx_nightly }} cargo rapx {{ args }}
 
-# Without `--locked`, cargo-vet fetches the imported sets and the publisher of each new version, and records in
-# supply-chain/imports.lock what it used: a trusted publisher's release passes with no commit (D265).
+# With `--locked`, cargo-vet needs no network (D376). When that fails, it fetches the imported sets and the publisher of
+# each new version, and records in supply-chain/imports.lock what it used: a trusted publisher's release passes with no
+# commit (D265).
 # Each crate of Cargo.lock is audited by an imported set, published by a trusted publisher, or exempted (cargo-vet)
 vet:
-    cargo vet
+    cargo vet --locked || cargo vet
 
 # Run on a branch that fails `just vet` after a bump, then commit supply-chain/ (D71).
 # Exempts the crate versions no audit or trust covers, then drops what is no longer needed

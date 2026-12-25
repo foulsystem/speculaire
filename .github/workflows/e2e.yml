@@ -1,5 +1,5 @@
 # The suites on a kind cluster per leg of D63's matrix, natively on each architecture, with the binary the calling run
-# built as the artifact `speculaire-<target>` (D27). ci.yml and e2e-nightly.yml call it; the matrix is here only.
+# built as the artifact `speculaire-<target>` (D27). ci.yml and nightly.yml call it; the matrix is here only.
 # next-runtimes.yml calls it with its own legs (D249).
 name: e2e
 

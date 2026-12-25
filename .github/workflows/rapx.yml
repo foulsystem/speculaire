@@ -1,28 +1,16 @@
 # Ported from dedens `.github/workflows/rapx.yml` at v0.1.0-131-gfd00747 (D16 there; D27, D77 here).
 name: rapx
 
-# RAPx static analysis on each pull request that changes Rust and every week, outside `required` (D77). Findings go to
-# the job summary; a failure usually means the pinned RAPx and nightly (justfile) need a bump, and the weekly run
-# catches a nightly or dependency change no pull request made.
+# RAPx static analysis every week and by hand, not on pull requests (D77, D376). Findings go to the job summary; a
+# failure usually means the pinned RAPx and nightly (justfile) need a bump.
 on:
   schedule:
     - cron: "0 4 * * 1"
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "**/*.rs"
-      - "**/Cargo.toml"
-      - Cargo.lock
-      - justfile
-      - .github/actions/tools/action.yml
-      - .github/workflows/rapx.yml
-      # Test code that needs a cluster (D374).
-      - "!e2e/**"
 
-# A new push to a pull request cancels its running analysis; other runs finish.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions: {}
 

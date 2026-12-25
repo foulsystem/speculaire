@@ -106,7 +106,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured (M3 step 06):** `e2e/tests/outage.rs` passes on containerd 2.4 and CRI-O 1.37 in 33 s. After a reflector restarts, its lookups find every holder 0.6 to 5.3 s after it is ready: the agents' 0 to 5 s wait after a drop (D33). An agent started with both reflectors down opens its peer API 0.6 to 3.9 s after one is ready, and 9.4 to 9.5 s after its certificate appears (`config.poll_interval`, 10 s). Stopping an agent that serves a 16 MiB layer at 32 Mbit/s takes it out of lookups in 160 to 350 ms, and the unit stops in 3.1 to 3.8 s while the peer's pull completes from it. Before the drain change, that pull went upstream.
 - **Revisit when:** a reflector keeps its index across restarts.
 
-## D104: The load scenario is a library under `speculaire-loadgen`, and the reflector bounds what each agent costs it (amends D27, D33, D97; amended by D105, D116, D193, D202, D224, D344)
+## D104: The load scenario is a library under `speculaire-loadgen`, and the reflector bounds what each agent costs it (amends D27, D33, D97; amended by D105, D116, D193, D202, D224, D344, D376)
 
 - **Decision:**
   - **Place:** `apps/loadgen`, the package `speculaire-loadgen`, parses arguments and prints the report (D62). The library `crates/load`, `speculaire-load`, holds the scenario. It makes a test CA with `speculaire-pki`'s `testing` feature, starts the reflector as a child `speculaire agent` with `role = "reflector"` on a fake containerd, and runs one `crates/reflect` client per simulated agent, each with its own node certificate.
@@ -286,7 +286,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured:** in e2e on containerd 2.4, kind arm64, a list that drops the image unpins it on all 3 nodes 0.54 s after the write; the case takes 2.2 to 2.5 s.
 - **Revisit when:** CRI-O gains a pin that does not edit its configuration, or the kubelet frees pinned images.
 
-## D193: Prewarm at scale is checked nightly on a 20-node kind cluster, and at D33's 10k agents by the load scenario (amends D51, D63, D104; amended by D224)
+## D193: Prewarm at scale is checked nightly on a 20-node kind cluster, and at D33's 10k agents by the load scenario (amends D51, D63, D104; amended by D224, D376)
 
 - **Decision:**
   - **Cluster:** `scale.yml` runs the prewarm suite each night on kind with one control plane and 19 workers, containerd 2.4 and the newest Kubernetes, on an amd64 runner. `SPECULAIRE_E2E_WORKERS` (default 2) sets the workers `e2e-up` writes into the kind config, and `SPECULAIRE_E2E_SUITE` the one suite `e2e-test` runs. The reflectors stay on the control plane and the first worker (D94), and the suites read the nodes from the cluster. The other suites and the CRI-O legs keep 3 nodes. The workflow is dispatchable, with `workers` as input.

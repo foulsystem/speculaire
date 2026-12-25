@@ -6,7 +6,7 @@ set -euo pipefail
 binary=false rust=false oracle=false
 while IFS= read -r path; do
     case "$path" in
-    # `hack` and `msrv` compile it, on main alone it runs.
+    # `hack` compiles it, on main alone it runs.
     e2e/*) rust=true ;;
     # In the workspace, but not in the binary.
     apps/loadgen/* | apps/*/tests/* | crates/log-capture/* | crates/oracle-harness/* | crates/*/benches/* | crates/*/tests/*)
@@ -25,6 +25,6 @@ done
 
 skip=(e2e e2e-daemonset)
 $binary || skip+=(musl conformance)
-$rust || skip+=(coverage coverage-upload)
+$rust || skip+=(coverage)
 $oracle || skip+=(oracle)
 jq -cn '$ARGS.positional' --args "${skip[@]}"

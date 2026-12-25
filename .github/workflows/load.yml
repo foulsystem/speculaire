@@ -1,11 +1,10 @@
 name: load
 
 # D33's load against one reflector, and against two with a prewarm wave (D193), each without zones and with agents in 3
-# (D224), nightly, natively on each architecture (`just load`, D104): a missed target fails the run, and the job summary
-# holds the measures.
+# (D224), nightly (nightly.yml), natively on each architecture (`just load`, D104): a missed target fails the run, and
+# the job summary holds the measures.
 on:
-  schedule:
-    - cron: "0 2 * * *"
+  workflow_call:
   workflow_dispatch:
     inputs:
       args:
@@ -14,20 +13,24 @@ on:
         default: ""
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Not `github.workflow`, which is nightly.yml's name when that calls this one, and its group.
+  group: load-${{ github.ref }}
   cancel-in-progress: false
 
 # Each job grants only what it needs.
 permissions: {}
 
 jobs:
+  # nightly.yml has built the binaries of its run (D376).
   musl:
+    if: github.workflow == 'load'
     permissions:
       contents: read
     uses: ./.github/workflows/musl.yml
 
   load:
     needs: musl
+    if: ${{ !cancelled() && !failure() }}
     strategy:
       fail-fast: false
       matrix:

@@ -2,8 +2,7 @@ name: musl
 
 # The static-PIE binaries we ship, natively on each architecture in the build image (D13, D57, D58), for every workflow
 # that runs one: `just musl` fails unless the binary is static-pie and carries its cargo-auditable list. Each is the
-# artifact `speculaire-<target>`, which drops the executable bit. A caller needing one target builds both, a runner job
-# rather than an input.
+# artifact `speculaire-<target>`, which drops the executable bit. A pull request's run builds x86_64 alone (D376).
 on:
   workflow_call:
     inputs:
@@ -20,15 +19,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-26.04
-            target: x86_64-unknown-linux-musl
-          - os: ubuntu-26.04-arm
-            target: aarch64-unknown-linux-musl
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-26.04"]' || '["ubuntu-26.04", "ubuntu-26.04-arm"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      TARGET: ${{ endsWith(matrix.os, '-arm') && 'aarch64' || 'x86_64' }}-unknown-linux-musl
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -58,7 +55,6 @@ jobs:
           # renovate: datasource=crate depName=just
           just-version: "1.59.0"
       - env:
-          TARGET: ${{ matrix.target }}
           TAG: ${{ inputs.tag }}
         run: |
           just musl "$TARGET"
@@ -69,7 +65,7 @@ jobs:
           sha256sum "$bin"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: speculaire-${{ matrix.target }}
-          path: target/musl/${{ matrix.target }}/speculaire
+          name: speculaire-${{ env.TARGET }}
+          path: target/musl/${{ env.TARGET }}/speculaire
           if-no-files-found: error
           retention-days: 7
