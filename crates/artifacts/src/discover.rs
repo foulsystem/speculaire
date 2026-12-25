@@ -431,7 +431,8 @@ impl Discovery {
         })
     }
 
-    /// The manifest `digest` from `origin`; `None` when upstream lacks it, an error when peers do (D336).
+    /// The manifest `digest` from the store, else from `origin`; `None` when upstream lacks it, an error when peers do
+    /// (D336).
     async fn manifest_from(
         &self,
         origin: Origin<'_>,
@@ -439,6 +440,9 @@ impl Discovery {
     ) -> Result<Option<Bytes>, Error> {
         Ok(match origin {
             Origin::Upstream(upstream) => {
+                if let Some(bytes) = self.store.read(digest).await? {
+                    return Ok(Some(bytes.into()));
+                }
                 let path = format!("/{}/manifests/{digest}", upstream.source.repository);
                 self.manifest(upstream, path, Some(digest)).await?.found()?
             }
