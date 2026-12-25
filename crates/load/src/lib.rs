@@ -255,7 +255,7 @@ async fn measure(
 ) -> anyhow::Result<()> {
     let mut before = Vec::with_capacity(reflectors.len());
     for reflector in reflectors {
-        before.push(reflector.lookups().await?);
+        before.push((Instant::now(), reflector.lookups().await?));
     }
     counts.failed.store(0, Ordering::Relaxed);
     counts.deltas.store(0, Ordering::Relaxed);
@@ -283,21 +283,26 @@ async fn measure(
         m.wave = Some(received.wave(&registry.image(), names, scenario.agents, scenario.zones));
         tracing::info!(wave = ?m.wave, "the wave is done");
     }
-    let mut answered = 0;
-    let seconds = steady.elapsed().as_secs_f64();
-    for (before, reflector) in before.iter().zip(reflectors) {
+    // The pacers go on through the scrapes, which a slow machine takes long to answer: the deltas are read with their
+    // time, and a reflector's lookups count over the time between its own two scrapes.
+    let deltas = counts.deltas.load(Ordering::Relaxed);
+    m.deltas_per_second = Some(per_second(deltas, steady.elapsed()));
+    let mut answered = 0.0;
+    for ((scraped, before), reflector) in before.iter().zip(reflectors) {
+        let window = scraped.elapsed();
         let theirs = reflector.lookups().await?.since(before)?;
         m.lookup_p99 = m.lookup_p99.max(theirs.quantile(0.99));
-        answered += theirs.count();
+        answered += per_second(theirs.count(), window);
         m.steady_rss = m.steady_rss.max(Some(reflector.memory("VmRSS")?));
     }
-    #[expect(clippy::cast_precision_loss, reason = "counts stay far below 2^53")]
-    {
-        m.lookups_per_second = Some(answered as f64 / seconds);
-        m.deltas_per_second = Some(counts.deltas.load(Ordering::Relaxed) as f64 / seconds);
-    }
+    m.lookups_per_second = Some(answered);
     m.failed_lookups = Some(counts.failed.load(Ordering::Relaxed));
     Ok(())
+}
+
+#[expect(clippy::cast_precision_loss, reason = "counts stay far below 2^53")]
+fn per_second(count: u64, window: Duration) -> f64 {
+    count as f64 / window.as_secs_f64()
 }
 
 /// The reflectors' node names: two members of one set for a wave, else one.
