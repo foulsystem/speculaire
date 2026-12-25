@@ -15,6 +15,9 @@ pub const ALPN: &[u8] = b"speculaire-reflect/1";
 /// The size of a frame's message at most (D97).
 pub const LIMIT: usize = 4 << 20;
 
+/// The size of a message a reflector reads from an agent at most, 19 times the largest an agent sends (D372).
+pub const AGENT_LIMIT: usize = 64 << 10;
+
 /// How often an agent pings each reflector it is connected to.
 pub const PING: Duration = Duration::from_secs(30);
 

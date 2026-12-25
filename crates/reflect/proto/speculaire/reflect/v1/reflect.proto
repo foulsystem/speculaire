@@ -127,7 +127,7 @@ enum Reason {
   REASON_IDENTITY = 1;
   // A protocol version the reflector does not speak.
   REASON_VERSION = 2;
-  // A frame over 4 MiB.
+  // A frame over 64 KiB.
   REASON_SIZE = 3;
   // More digests than the node may announce.
   REASON_DIGESTS = 4;

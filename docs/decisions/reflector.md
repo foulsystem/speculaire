@@ -55,7 +55,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - While an agent reconnects, members can disagree for a moment; the cost is one extra seed pulling from upstream.
 - **Revisit when:** benchmarks show extra upstream pulls during prewarm.
 
-## D97: The reflector's wire, index and limits (amends D2, D27, D76; amended by D104, D105, D184, D196, D219, D221, D307)
+## D97: The reflector's wire, index and limits (amends D2, D27, D76; amended by D104, D105, D184, D196, D219, D221, D307, D372)
 
 - **Decision:**
   - **Wire:** protobuf package `speculaire.reflect.v1`, in `crates/reflect/proto/`. `protocol_version` is an integer, 1 for now. Digests travel as their text, and the reflector parses each one as an OCI digest (sha256, sha384 or sha512).
@@ -137,7 +137,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - `just valgrind`, locally on aarch64: memcheck finds no error and no definite leak in either run.
 - **Revisit when:** a target is missed. In DHAT's profile, each agent's connection costs the reflector about 50 KiB of h2, tonic and rustls buffers, which outweighs the index (D2). 24 KiB of it are h2's write buffer and its 8 KiB read buffer, which no setting changes (h2 0.4.20 `src/codec/framed_write.rs:67`).
 
-## D105: Agents and reflectors speak length-prefixed protobuf over TLS, not gRPC (amends D2, D13, D97, D98, D104; amended by D117, D183, D219, D328, D330)
+## D105: Agents and reflectors speak length-prefixed protobuf over TLS, not gRPC (amends D2, D13, D97, D98, D104; amended by D117, D183, D219, D328, D330, D372)
 
 - **Decision:**
   - **Wire:** a TLS connection with the ALPN protocol `speculaire-reflect/1` (`frame::ALPN`). Each frame is a 4-byte big-endian length, then that many bytes of one protobuf message: an `AgentMessage` from the agent, a `ReflectorMessage` from the reflector (`crates/reflect/proto/`). There is no gRPC service; `protocol_version` stays 1.
@@ -540,3 +540,12 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - A member removed from the list but still running keeps the agents that stream to it on the old list until it stops.
   - At its start, or once cut off for 60 s, the agent still trusts D98's first list.
 - **Revisit when:** the agent reads `reflector.members`, which could then vouch for the first list too.
+
+## D372: A reflector reads frames of at most 64 KiB from an agent (amends D97, D105)
+
+- **Decision:** (the user, 2026-12-24) a reflector refuses an agent's message over 64 KiB (`frame::AGENT_LIMIT`) with `size`, from its length alone. An agent still reads frames of up to 4 MiB from a reflector.
+- **Because:**
+  - The largest message an agent sends, in every release since v0.1.0, is a chunk of 25 sha512 digests, 3.4 KB: 64 KiB is 19 times that.
+  - An empty digest is 2 bytes on the wire and a 24-byte `String` once decoded: at 4 MiB, one frame of one node became 50 MB, and each connection could hold 4 MiB of an unfinished frame for 40 s, against D206's goal of 384 MiB. At 64 KiB a decode stays under 1 MB.
+- **Cost:** a release that raises `SNAPSHOT_CHUNK` must stay under the limit of the reflectors it meets; a test keeps a chunk under an eighth of it.
+- **Revisit when:** an agent must send a message over 8 KiB.

@@ -536,22 +536,18 @@ async fn a_snapshot_in_chunks_counts_from_its_last() {
 async fn each_limit_refuses_the_connection_and_counts() {
     let mut settings = settings();
     settings.limits = Limits {
-        message: 1024,
         digests: 3,
         ..Limits::default()
     };
     let test = Test::start(settings).await;
 
+    // The length alone, 64 KiB and a byte, refuses a frame: its body never arrives.
     let mut large = test.agent("a", "a", PROTOCOL_VERSION).await;
-    large.snapshot(digests(0..20), 0).await;
+    large.tls.write_all(&[0, 1, 0, 1]).await.unwrap();
     let refused = large.refused().await;
     assert_eq!(refused.reason(), proto::Reason::Size);
     assert!(refused.message.contains("node \"a\""), "{refused:?}");
-    // The length alone refuses a frame: its body never arrives.
-    let mut announced = test.agent("e", "e", PROTOCOL_VERSION).await;
-    announced.tls.write_all(&[0, 0, 4, 1]).await.unwrap();
-    assert_eq!(announced.refusal().await, proto::Reason::Size);
-    assert_eq!(test.rejected("size"), "2");
+    assert_eq!(test.rejected("size"), "1");
 
     let mut many = test.agent("b", "b", PROTOCOL_VERSION).await;
     many.snapshot(digests(0..4), 0).await;

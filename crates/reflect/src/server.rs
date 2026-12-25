@@ -97,19 +97,16 @@ pub struct Limits {
     pub handshake: Duration,
     /// The TLS handshakes run at once: the next connection waits in the kernel's backlog until one ends (D307).
     pub handshakes: usize,
-    /// The size of a message.
-    pub message: usize,
     /// The digests one node may announce.
     pub digests: usize,
 }
 
 impl Default for Limits {
-    /// 5 s, 1024 handshakes, 4 MiB and 100,000 digests (D97, D307).
+    /// 5 s, 1024 handshakes and 100,000 digests (D97, D307).
     fn default() -> Self {
         Self {
             handshake: Duration::from_secs(5),
             handshakes: 1024,
-            message: frame::LIMIT,
             digests: 100_000,
         }
     }
@@ -326,7 +323,7 @@ async fn open(
 
 /// Answers the agent's frames until the connection ends, and sends what its outbox holds after each (D183).
 async fn exchange(tls: &mut TlsStream<TcpStream>, node: Arc<str>, accepted: Instant, api: &Api) {
-    let mut reader = Reader::new(api.settings.limits.message);
+    let mut reader = Reader::new(frame::AGENT_LIMIT);
     let mut writer = Writer::new(frame::LIMIT);
     let mut session = Session::new(
         Arc::clone(&api.index),
@@ -561,8 +558,21 @@ fn reject(node: &str, reason: Reason, why: &dyn std::fmt::Display) -> proto::Ref
 
 #[cfg(test)]
 mod tests {
+    use prost::Message as _;
+
     use super::*;
     use crate::message::{Announcement, Hello, Snapshot};
+
+    /// Room for a later release's larger chunk, which today's reflectors must read (D372).
+    #[test]
+    fn a_chunk_of_the_longest_digests_is_far_under_the_limit() {
+        let chunk = proto::Snapshot {
+            digests: vec![format!("sha512:{}", "f".repeat(128)); SNAPSHOT_CHUNK],
+            last: true,
+            seq: u64::MAX,
+        };
+        assert!(chunk.encoded_len() < frame::AGENT_LIMIT / 8);
+    }
 
     /// `stop` empties the index: an announcement read after that finds its entry gone, as if superseded (D132).
     #[test]
