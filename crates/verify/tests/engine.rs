@@ -114,6 +114,7 @@ fn unreachable() -> Error {
 struct Run {
     found: mpsc::UnboundedSender<Found>,
     verdicts: Arc<Verdicts>,
+    signatures: Arc<Signatures>,
     discovery: Arc<Scripted>,
     policies: watch::Sender<Arc<Policies>>,
     trust: watch::Sender<Held>,
@@ -153,12 +154,14 @@ impl Run {
             }),
         );
         let verdicts = Arc::clone(engine.verdicts());
+        let signatures = Arc::clone(engine.signatures());
         let asker = engine.asker();
         let (found, told) = mpsc::unbounded_channel();
         tokio::spawn(engine.run(told));
         Self {
             found,
             verdicts,
+            signatures,
             discovery,
             policies,
             trust,
@@ -559,6 +562,74 @@ async fn a_key_follows_the_names_listed_and_its_verdict_leaves_with_its_root() {
         .expect("the engine runs");
     settle().await;
     assert_eq!(run.verdicts.get(key(&["b"])).verdict, Verdict::Pending);
+}
+
+/// What `cache.bin` kept of an image removed while the agent was stopped leaves at the first listing, not at a fetch
+/// before it (D358).
+#[tokio::test]
+async fn a_verdict_of_an_image_no_listing_names_leaves_at_the_first_listing() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let store = Arc::new(Store::open(dir.path()).expect("the store opens"));
+    let policies = policies(&[("a", "reg.test/a", SAN)]);
+    let run = Run::start(&store, policies.clone(), true, Ok(pinned()));
+    let gone = digest(10);
+    let key = Key {
+        image: &gone,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    run.verdicts.keep(key, Verdict::Allow);
+    let other = Roots::from([(digest(11), vec!["reg.test/other".to_owned()])]);
+
+    run.found
+        .send(Found::Roots {
+            listed: Roots::new(),
+            fetched: other.clone(),
+        })
+        .expect("the engine runs");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(run.verdicts.get(key).verdict, Verdict::Allow);
+
+    run.found
+        .send(Found::Roots {
+            listed: other,
+            fetched: Roots::new(),
+        })
+        .expect("the engine runs");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(run.verdicts.get(key).verdict, Verdict::Pending);
+}
+
+#[tokio::test]
+async fn the_signature_results_of_an_image_leave_with_it() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[("a", "reg.test/a", SAN)]);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    let image = digest(1);
+    let held = list(&[(&image, &[("reg.test/a", root)])]);
+    run.listed(&held, root, Ok(()));
+    assert_eq!(run.verdict(key).await, Verdict::Allow);
+    run.listed(&held, root, Ok(()));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let hits = run.signatures.hits();
+    assert_ne!(hits, 0, "kept while the image is listed");
+
+    run.found
+        .send(Found::Roots {
+            listed: roots(&list(&[(&image, &[("reg.test/other", &digest(20))])])),
+            fetched: Roots::new(),
+        })
+        .expect("the engine runs");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    run.listed(&held, root, Ok(()));
+    assert_eq!(run.verdict(key).await, Verdict::Allow);
+    assert_eq!(run.signatures.hits(), hits, "verified again");
 }
 
 #[tokio::test(start_paused = true)]

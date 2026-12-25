@@ -277,6 +277,15 @@ impl Verdicts {
         }
     }
 
+    /// Drops the verdicts and the config digest of each image that is `gone`.
+    fn forget(&self, gone: impl Fn(&Digest) -> bool) {
+        let mut kept = self.kept.write().unwrap_or_else(PoisonError::into_inner);
+        kept.retain(|image, _| !gone(image));
+        drop(kept);
+        let mut configs = self.configs.write().unwrap_or_else(PoisonError::into_inner);
+        configs.retain(|image, _| !gone(image));
+    }
+
     /// Whether the config digest of `root`'s manifest is read: one unread is read again at the next verification.
     fn configured(&self, root: &Digest) -> bool {
         let configs = self.configs.read().unwrap_or_else(PoisonError::into_inner);
@@ -611,17 +620,16 @@ impl<D: Discover> Engine<D> {
         }
     }
 
-    /// Follows the roots listed and fetched: forgets those that left, and keeps a pending verdict for each key of the
-    /// others.
+    /// Follows the roots listed and fetched: forgets the others, with what `cache.bin` kept of them, and keeps a pending
+    /// verdict for each key of those (D358).
     async fn roots(&mut self, listed: Roots, fetched: Roots) {
-        let verdicts = &self.verdicts;
-        self.roots.retain(|root, _| {
-            let kept = listed.contains_key(root) || fetched.contains_key(root);
-            if !kept {
-                verdicts.retain(root, &[]);
-            }
-            kept
-        });
+        let held = |image: &Digest| listed.contains_key(image) || fetched.contains_key(image);
+        // A fetch may come before the first listing: what was loaded of an image not known yet stays until then.
+        let gone =
+            |image: &Digest| !held(image) && (!listed.is_empty() || self.roots.contains_key(image));
+        self.verdicts.forget(gone);
+        self.signatures.forget(gone);
+        self.roots.retain(|root, _| held(root));
         let trust = self.trust_hash();
         let mut changed = Vec::new();
         let listed = listed

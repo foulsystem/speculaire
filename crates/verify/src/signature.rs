@@ -423,6 +423,12 @@ impl Signatures {
         }
         cache.results.insert(entry, kept);
     }
+
+    /// Drops the results of each image that is `gone`.
+    pub(crate) fn forget(&self, gone: impl Fn(&Digest) -> bool) {
+        let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.results.retain(|entry, _| !gone(&entry.target));
+    }
 }
 
 /// The signature at `source` of `target`, verified by the key of a key `signer` or else by its certificate.
