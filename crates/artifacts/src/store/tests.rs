@@ -29,6 +29,19 @@ async fn a_blob_is_kept_once_when_it_matches_its_digest_and_counted_once() {
 }
 
 #[tokio::test]
+async fn a_discovery_keeps_a_blob_already_held_without_writing_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let digest = digest_of(b"{}");
+    let discovering = store.discovering(&digest_of(b"root"));
+    discovering.keep(&digest, b"{}").await.unwrap();
+    // No part can be written from here on.
+    std::fs::remove_dir_all(dir.path().join("tmp")).unwrap();
+    discovering.keep(&digest, b"{}").await.unwrap();
+    assert_eq!(store.bytes(), 2);
+}
+
+#[tokio::test]
 async fn a_blob_that_does_not_match_its_digest_is_refused_and_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
