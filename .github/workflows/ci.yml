@@ -1,8 +1,8 @@
 name: ci
 
 # The check (`just check`), the musl binaries, the dependency checks, the oracle and e2e, on each push to main, and by
-# hand on a branch; a pull request runs the jobs its changes need, never e2e (D374). `required` is the one check the
-# ruleset requires (D27, D48). Jobs ported from dedens `.github/workflows/ci.yml` at v0.1.0-131-gfd00747.
+# hand on a branch; a pull request runs the jobs its changes need, of e2e one leg (D374, D377). `required` is the one
+# check the ruleset requires (D27, D48). Jobs ported from dedens `.github/workflows/ci.yml` at v0.1.0-131-gfd00747.
 on:
   push:
     branches:
@@ -223,8 +223,8 @@ jobs:
         run: just vet
 
   # The suites on a kind cluster per leg of D63's matrix (e2e.yml), with the binary this run built (D27), in the IPv4
-  # pass, not on pull requests (D374). The prewarm and zones suites and the dual-stack pass run nightly
-  # (nightly.yml), to keep each leg under 18 minutes (D272).
+  # pass; on a pull request the newest containerd on x86_64 alone (D377). The prewarm and zones suites and the
+  # dual-stack pass run nightly (nightly.yml), to keep each leg under 18 minutes (D272).
   e2e:
     needs: [changes, musl]
     if: ${{ !contains(fromJSON(needs.changes.outputs.skip), 'e2e') }}
@@ -234,6 +234,7 @@ jobs:
     with:
       install: unit
       skip: prewarm zones
+      exclude: ${{ github.event_name == 'pull_request' && '[{"leg":{"newest":false}},{"leg":{"runtime":"crio"}},{"platform":{"os":"ubuntu-26.04-arm"}}]' || '[]' }}
 
   # The same suites with the agents as the chart's pods (D208): the newest containerd and CRI-O on both architectures,
   # not on pull requests (D374). nightly.yml runs every leg and every suite. The zones, prewarm, verify and relay
