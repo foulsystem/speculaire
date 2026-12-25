@@ -144,12 +144,15 @@ impl Discovering<'_> {
         self.store.contains(digest)
     }
 
-    /// Keeps `bytes` as the blob `digest`, held as [`Self::hold`] does.
+    /// Keeps `bytes` as the blob `digest`, held as [`Self::hold`] does; one held already is not written again.
     ///
     /// # Errors
     ///
     /// When the blob cannot be created or written, its content does not match `digest`, or it cannot be moved.
     pub(crate) async fn keep(&self, digest: &Digest, bytes: &[u8]) -> Result<(), Error> {
+        if self.hold(digest) {
+            return Ok(());
+        }
         let mut writer = self.store.writer(digest).await?;
         writer.write(bytes).await?;
         self.commit(writer).await
