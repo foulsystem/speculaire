@@ -756,7 +756,8 @@ pub fn load_with_files(path: &Path) -> Result<(Registry, Vec<PathBuf>), LoadErro
     let mut merged = load_merged(path)?;
     let files = std::mem::take(&mut merged.files);
     let registry = Registry::try_from(images_section(&mut merged)?.registry)?;
-    tracing::trace!(?registry, path = %path.display(), "read the containerd registry config");
+    // Not `registry`: the endpoints of `mirrors` may hold a password (D37).
+    tracing::trace!(path = %path.display(), "read the containerd registry config");
     Ok((registry, files))
 }
 
