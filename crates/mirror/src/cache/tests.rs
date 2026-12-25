@@ -180,6 +180,25 @@ async fn the_size_kept_and_the_evictions_are_counted() {
     );
 }
 
+/// An eviction reads the manifests of every listed image, so a full cache must not evict for each blob it keeps (D366).
+#[tokio::test]
+async fn an_eviction_leaves_room_for_the_next_blobs() {
+    use futures_util::FutureExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::open(dir.path(), 1000).unwrap();
+    for n in 0..=100 {
+        keep(&cache, &digest(n), &[n; 10]).await;
+    }
+    cache.crossed().await;
+    let evicted = cache.evict(&HashSet::new());
+    for n in 101..=104 {
+        keep(&cache, &digest(n), &[n; 10]).await;
+    }
+    assert!(cache.crossed().now_or_never().is_none());
+    assert_eq!(evicted, (0..6).map(digest).collect::<Vec<_>>());
+}
+
 #[tokio::test]
 async fn blobs_in_flight_claim_the_bound_with_what_is_kept() {
     let dir = tempfile::tempdir().unwrap();

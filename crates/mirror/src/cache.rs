@@ -4,7 +4,8 @@
 //! enters `blobs/` by rename once its digest matches and its bytes are on disk, so no file there is partial or wrong.
 //! The relay commits on a task of its own, so CRI-O gets a blob's end without waiting for the disk, and a pull meanwhile
 //! finds the blob absent (D337). `blob_cache.max_size` bounds what is kept and what is in flight together (D205): above
-//! it, the cache evicts the least recently served blobs first, and the blobs of the images CRI-O lists last.
+//! it, the cache evicts down to 95 % of it (D366), the least recently served blobs first, and the blobs of the images
+//! CRI-O lists last.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -234,13 +235,15 @@ impl Cache {
         })
     }
 
-    /// Evicts until what is kept and what is in flight are within the bound: the least recently served blobs first,
-    /// except those in `protected`, which go only when nothing else is left.
+    /// Evicts until what is kept and what is in flight are within 95 % of the bound, so that the next blobs find room
+    /// without another eviction (D366): the least recently served blobs first, except those in `protected`, which go
+    /// only when nothing else is left.
     ///
     /// Returns the digests evicted.
     pub fn evict(&self, protected: &HashSet<Digest>) -> Vec<Digest> {
         let mut evicted = Vec::new();
         let max = self.max();
+        let target = max - max / 20;
         // Ordered once, not per victim: the state is locked meanwhile, and every hit takes it.
         let mut order: Vec<(bool, u64, Digest)> = self
             .state()
@@ -252,7 +255,7 @@ impl Cache {
         for (_, last, digest) in order {
             {
                 let state = self.state();
-                if state.total + self.in_flight() <= max {
+                if state.total + self.in_flight() <= target {
                     break;
                 }
                 // Served since it was ordered, or gone: it is no longer among the least recently served.
