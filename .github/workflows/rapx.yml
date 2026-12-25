@@ -16,6 +16,8 @@ on:
       - justfile
       - .github/actions/tools/action.yml
       - .github/workflows/rapx.yml
+      # Test code that needs a cluster (D374).
+      - "!e2e/**"
 
 # A new push to a pull request cancels its running analysis; other runs finish.
 concurrency:

@@ -198,7 +198,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a higher churn peak (dedens: 184 MiB against mallocng's 94) and about 16k lines of C built by `cc`.
 - **Revisit when:** `just bench` (D35) shows the allocator costing more than the 5% release bar.
 
-## D48: The required CI job is `required`; `just check` is the check (amends D27, D29; amended by D72)
+## D48: The required CI job is `required`; `just check` is the check (amends D27, D29; amended by D72, D374)
 
 - **Decision:** the aggregate CI job that branch protection requires is named `required`. `just check` is called "the check". "Gate" means only the NRI gate (ARCHITECTURE.md § Vocabulary).
 - **Because:** dedens calls both "the gate", which in speculaire is the component that admits containers. One word with two meanings breaks the vocabulary rule in `AGENTS.md`.
@@ -556,7 +556,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** two more images from ghcr.io, and 10 to 20 s for the test images, in each `just e2e-up`.
 - **Revisit when:** registry:3 gains the referrers API, or cosign drops the legacy `.sig` and `.att` formats.
 
-## D113: Pull requests run the newest containerd and CRI-O legs; main runs all 14 (amends D63, D94; amended by D160, D190, D208, D249)
+## D113: Pull requests run the newest containerd and CRI-O legs; main runs all 14 (amends D63, D94; amended by D160, D190, D208, D249, D374)
 
 - **Decision:**
   - On a pull request, `ci.yml`'s `e2e` runs 4 of D63's 14 legs: containerd 2.4 and CRI-O 1.37, both on Kubernetes 1.37, on both architectures, each with both of D94's passes. A push to `main` runs all 14.
@@ -911,7 +911,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** `just bench` (D35) shows a pull slower for it, or mimalloc stops asking for huge pages by default.
 
 
-## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225, D269, D272, D314, D349)
+## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225, D269, D272, D314, D349, D374)
 
 - **Decision:**
   - **Mode:** `SPECULAIRE_E2E_INSTALL=daemonset` (`unit` by default) makes every `just e2e*` recipe act on a cluster whose name and scrape directory end in `-ds`. `e2e-up` writes each node's `/etc/speculaire/config.toml` and copies the binary as for the unit, since the suites run the CLI on nodes; then labels the control plane and the first worker `speculaire.e2e/reflector`, the reflectors' nodes of D94, Envoy kept, and runs `helm install --wait` of spnngl/charts' `charts/speculaire` with `e2e/chart/values.yaml`: `config.source: host`, the node's trust store, which holds the public upstream's CA, and the reflectors' label. On CRI-O, `e2e/chart/crio.yaml` mounts the private upstream's auth file, and each node sets `auto_reload_registries = true` in `/etc/crio/crio.conf.d/10-e2e-auto-reload.conf` (D201).
@@ -1371,7 +1371,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a prewarm or verify bug that only the chart's pods show reaches `main` before CI sees it.
 - **Revisit when:** the leg passes 21 minutes again, or a change to the chart touches the prewarm or the trust roots the verify suite reads.
 
-## D272: The dual-stack pass and the prewarm and zones suites run nightly; the DaemonSet legs leave out relay too (amends D190, D208, D225, D271; amended by D360)
+## D272: The dual-stack pass and the prewarm and zones suites run nightly; the DaemonSet legs leave out relay too (amends D190, D208, D225, D271; amended by D360, D374)
 
 - **Decision:**
   - **Unit legs:** pull requests' and `main`'s run the IPv4 pass alone, with `SPECULAIRE_E2E_SKIP="prewarm zones"`, plus `previous` on pull requests (D239).
@@ -1513,7 +1513,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **fearless_simd:** a loop of ours shows in a profile.
 
 
-## D314: `alert.yml` keeps one issue per failing scheduled workflow (amends D208, D249, D250; amended by D350)
+## D314: `alert.yml` keeps one issue per failing scheduled workflow (amends D208, D249, D250; amended by D350, D374)
 
 - **Decision:** `alert.yml` runs when a scheduled run of `advisories`, `bench`, `e2e-nightly`, `fuzz`, `load`, `next-runtimes`, `rapx` or `scale` completes. A run that failed or timed out opens the issue ``Scheduled <workflow> fails``, or comments on the open one; a run that passed closes it. A cancelled or skipped run, and a run another trigger started, does nothing.
   - **Job:** `issues: write` alone, nothing checked out, no artifact read; the trigger carries zizmor's `dangerous-triggers` ignore with that reason.
@@ -1704,7 +1704,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - `badges` is a branch the ruleset does not guard: anyone who can push may rewrite the badge.
 - **Revisit when:** shards keep under 30 minutes for a month (the whole tree in one night, 8 jobs at a time), most shards stop untested for a week (more shards, or fewer a night), the account's concurrency changes, or a scheduled workflow moves into 03:50–06:20.
 
-## D344: Micro-benchmarks count instructions and allocations under gungraun, base against head on each pull request (amends D33, D35, D104, D107)
+## D344: Micro-benchmarks count instructions and allocations under gungraun, base against head on each pull request (amends D33, D35, D104, D107; amended by D374)
 
 - **Decision:**
   - **Tool:** gungraun 0.20.2 replaces divan in the `benches/micro.rs` of `crates/{agent,mirror,oci,reflect,runtime,verify}`. Callgrind counts the instructions and DHAT the heap bytes and blocks of the benchmark function alone. What it borrows is built in `setup`, which neither counts, and leaked, so that no drop counts either. Runtimes are `current_thread`: gungraun counts the benchmark's thread, and work on another counts zero.
@@ -1838,6 +1838,25 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Because:** Scorecard's CII-Best-Practices check scores 0 without a registration, and answers kept in the repository are reviewed like code and can be proposed again after a change.
 - **Cost:** an answer whose evidence moves has to be changed in the file and saved again on the site.
 - **Revisit when:** Passing is reached, for Silver; a second maintainer joins, which Gold needs.
+
+## D374: Pull requests run the jobs their changes need, never e2e, and `gungraun` runs on main (amends D48, D113, D208, D272, D314, D344)
+
+- **Decision:**
+  - **e2e runs on `main` alone,** its unit and DaemonSet legs on both architectures, and by hand on a branch: `gh workflow run ci.yml --ref <branch>` runs every job.
+  - **Skipped jobs:** `ci.yml`'s `changes` gives the paths a pull request changes to `build/ci-skip.sh`, which prints the jobs to skip: `musl` with `conformance`, `coverage` with `deps`' `hack`, `msrv` and `minimal-versions`, and `oracle`. A path the script does not name skips nothing but e2e. `check` and `deps (deny)` always run. A push to `main` skips nothing.
+  - **`required`** passes a skipped job only if `changes` named it.
+  - **`gungraun.yml`** runs on pushes to `main`, one run per commit, and by hand on a branch, against where it left `main`.
+  - **`deep`, `mutants` and `rapx`** leave a pull request that changes `e2e/` alone: it is test code that needs a cluster, `check` lints it and runs its unit tests, and `rapx` still reads it every week.
+  - **`alert.yml`** also keeps an issue open while `ci` fails on `main`.
+- **Because:**
+  - `musl` and e2e took 89 of the 108 runner-minutes of a pull request's `ci` (run 51771719051), and jobs waited up to 31 minutes for a runner.
+  - `check` runs for a change to the docs alone, as Rust tests read them: links, configuration keys, metrics.
+  - A `paths:` filter on the workflow would leave `required` unreported, and the pull request unmergeable.
+- **Measured (2026-12-25):** the script on the files of the last 80 merged pull requests, at that run's job times and 15 minutes of `gungraun`: 2,636 runner-minutes instead of 9,515, one run each. 59 of the 80 still need `musl`. The time `main` takes is not in it.
+- **Cost:**
+  - An e2e failure, one in a changed e2e test included, shows after the merge. `main` runs its newest commit only (D160), so it may come from any of several merges: 13 of its last 60 runs finished, 46 were replaced.
+  - A slower or hungrier benchmark shows after the merge, unless its author runs `gungraun` on the branch.
+- **Revisit when:** e2e breaks on `main` twice in a milestone, or a break reaches `main` through a job the script skipped.
 
 ## D353: One local action installs `just` and `protoc` in the workflows (amends D61)
 
