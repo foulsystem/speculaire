@@ -2,6 +2,7 @@
 # The jobs of `ci.yml` a pull request skips, as a JSON array, from the paths it changes on stdin, one per line (D374).
 # A path no pattern names skips nothing but e2e, which runs on main alone.
 set -euo pipefail
+exit 1
 
 binary=false rust=false oracle=false
 while IFS= read -r path; do
