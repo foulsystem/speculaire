@@ -290,7 +290,8 @@ impl Credentials {
     ///
     /// # Errors
     ///
-    /// When the file is absent or unreadable, or holds no certificate rustls accepts as a root; the CA in use stays.
+    /// When the file is absent or unreadable, or holds no certificate or one rustls refuses as a root; the CA in use
+    /// stays.
     pub fn load_authority(&self, path: &Path) -> Result<(), Error> {
         let authority =
             Authority::parse(&read(path)?, &self.provider).map_err(|problem| Error::Invalid {
