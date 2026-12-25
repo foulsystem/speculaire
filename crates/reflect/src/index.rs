@@ -44,7 +44,8 @@ pub(crate) enum Refused {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Holder {
     pub(crate) node: Arc<str>,
-    pub(crate) peer: SocketAddr,
+    /// `ip:port`, as an answer writes it.
+    pub(crate) peer: Arc<str>,
     pub(crate) zone: Option<Zone>,
 }
 
@@ -73,7 +74,8 @@ struct Inner {
 #[derive(Debug)]
 struct Agent {
     node: Arc<str>,
-    peer: SocketAddr,
+    /// `ip:port` as text: written once per stream, not once per answer.
+    peer: Arc<str>,
     /// The number of its zone, as the stream's `Hello` said (D219).
     zone: u32,
     stream: u64,
@@ -101,6 +103,7 @@ struct Zoned {
 impl Index {
     /// Opens a stream for `node` in `zone`, whose peer API is at `peer`: it takes over the node's entry and empties it.
     pub(crate) fn join(&self, node: &str, peer: SocketAddr, zone: Option<Zone>) -> Stream {
+        let peer = Arc::from(peer.to_string());
         let mut inner = self.lock();
         inner.streams += 1;
         let id = inner.streams;
@@ -448,7 +451,7 @@ impl Inner {
             .take(wanted)
             .map(|agent| Holder {
                 node: Arc::clone(&agent.node),
-                peer: agent.peer,
+                peer: Arc::clone(&agent.peer),
                 zone: self.zoned[at(agent.zone)]
                     .as_ref()
                     .and_then(|zoned| zoned.zone.clone()),
@@ -722,7 +725,7 @@ mod tests {
             holders,
             [Holder {
                 node: Arc::from("a"),
-                peer: peer(2),
+                peer: Arc::from(peer(2).to_string()),
                 zone: Some(zone("z2")),
             }]
         );
