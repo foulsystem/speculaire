@@ -484,14 +484,14 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** the agent serves its verdicts over the status listener, or peers hold artifacts upstream lacks.
 
 
-## D165: `cache.bin` is a checksummed binary of sorted entries; a verdict saved under other policies loads stale under the current ones (amends D31; amended by D370)
+## D165: `cache.bin` is a checksummed binary of sorted entries; a verdict saved under other policies loads stale under the current ones (amends D31; amended by D370, D375)
 
 - **Decision:**
   - **Layout:** `speculaire_verify::cache` writes an 85-byte header (format version, file size, the hash of all the policies held, the signature results' trust root, both counts), the `Allow` and `Rejected` verdicts, the signature results, and the SHA-256 of all before it. Integers are little-endian; fixed-size parts are `zerocopy` structs read in place (D107). A digest is saved as its text and parsed again at load. Both caches are saved sorted, so the same caches save the same bytes.
   - **Refusal:** `load` checks the version first, then the size the header holds, then the checksum, then parses everything before it replaces the caches. It answers why it refused: `Version`, `Size` (a file cut short), `Checksum` or `Malformed` naming the part.
   - **Staleness:** a stale verdict saves its age; load turns it back into an instant, and drops one that went stale before the monotonic clock's start. When the policies' hash in the header or a verdict's trust root differs from the current one, the verdict loads under the current root, stale since load unless it was already. A key whose policies match another set of policies after the change has no verdict until it is verified again, which the engine does for every root after a restart.
   - **Signature results** load with the trust root they were checked under; `Signatures` ignores them under another.
-  - **Writing:** `write` puts the bytes in a temporary file of mode 0600 beside the target, syncs it, renames it over the target and syncs the directory.
+  - **Writing:** `write` puts the bytes in a temporary file of mode 0600 beside the target, then renames it over the target (D375).
 - **Because:**
   - Each verdict already holds its match hash and root, the key of D20; one hash of all the policies in the header tells whether any policy changed without saving each policy's name.
   - A size in the header tells a truncated file, the common crash damage, from a corrupted one.
@@ -627,3 +627,12 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - 64 is D121's number of referrers per target.
 - **Cost:** cosign appends a layer per signature, so an image signed more than 64 times in one `.sig` passes only by one of its first 64 signatures.
 - **Revisit when:** an image signed more than 64 times in one `.sig` must pass by a later signature.
+
+## D375: `cache.bin` is written without a sync (amends D165)
+
+- **Decision:** `speculaire_verify::cache::write` renames the temporary file over the target and syncs neither the file nor the directory.
+- **Because:**
+  - A sync bought little. The default file is on a tmpfs, which a reboot clears (D31). Elsewhere, `load` refuses a file a crash tore, by its size or its checksum (D165), and the engine verifies every root again after a restart.
+  - The agent waits for the last save at stop (D39 step 5), so with `verify.cache` on a disk that stalls, the sync held the stop until the stall ended.
+- **Cost:** with `verify.cache` on a disk, a crash of the node can lose or tear the last save; the agent then starts with an older file's verdicts, or none.
+- **Revisit when:** `cache.bin` must survive a crash of the node.
