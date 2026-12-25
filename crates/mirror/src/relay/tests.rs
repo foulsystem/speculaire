@@ -548,6 +548,8 @@ async fn crio_gets_upstreams_limit_as_a_429_its_failure_as_a_502_and_a_404_only_
     )
     .await
     .unwrap();
+    // Kept before the cache is opened again below (D367).
+    assert!(keeps(&relay, &image.manifest_digest).await);
     let layer = sha(&image.layers[0]);
     node.registry.put(
         &format!("/v2/app/web/blobs/{layer}"),
@@ -879,6 +881,8 @@ async fn a_blob_the_cache_lost_or_cannot_read_is_fetched_again() {
     )
     .await
     .unwrap();
+    // Kept before its directory is removed below (D367).
+    assert!(keeps(&relay, &image.manifest_digest).await);
     let layer = sha(&image.layers[0]);
     let blobs = node.dir.path().join("blobs/blobs/sha256");
     let lose = || std::fs::remove_file(blobs.join(layer.encoded())).unwrap();
@@ -887,10 +891,11 @@ async fn a_blob_the_cache_lost_or_cannot_read_is_fetched_again() {
         std::fs::remove_dir_all(&blobs).unwrap();
         std::fs::write(&blobs, b"").unwrap();
     };
+    read(relay.pull(pull(Kind::Blob, &by(&layer), false, None)).await)
+        .await
+        .unwrap();
     for spoil in [&lose as &dyn Fn(), &block] {
-        read(relay.pull(pull(Kind::Blob, &by(&layer), false, None)).await)
-            .await
-            .unwrap();
+        // The one write in flight has ended: nothing else writes while the cache is spoilt.
         assert!(keeps(&relay, &layer).await);
         spoil();
         let got = read(relay.pull(pull(Kind::Blob, &by(&layer), false, None)).await)
