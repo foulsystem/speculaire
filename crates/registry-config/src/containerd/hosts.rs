@@ -616,17 +616,16 @@ impl Tree {
 
     /// The endpoints of `host`, as `ConfigureHosts` lists them: those of its host directory in order, the default
     /// `server` last, with the defaults of a registry that names none: `docker.io` is `registry-1.docker.io`, a local
-    /// registry is tried on HTTPS then HTTP, any other is HTTPS. `default_scheme` replaces the scheme of those
-    /// defaults.
+    /// registry is tried on HTTPS then HTTP, any other is HTTPS.
     #[must_use]
-    pub fn resolve(&self, host: &str, default_scheme: Option<&str>) -> Vec<RegistryHost> {
+    pub fn resolve(&self, host: &str) -> Vec<RegistryHost> {
         let mut hosts = self
             .dirs
             .iter()
             .find_map(|dirs| host_dir_names(host).find_map(|name| dirs.get(name.as_ref())))
             .map_or_else(|| vec![HostConfig::default()], Clone::clone);
         if let Some(last) = hosts.last_mut().filter(|last| last.host.is_empty()) {
-            apply_defaults(last, host, default_scheme);
+            apply_defaults(last, host);
         }
         hosts.into_iter().map(registry_host).collect()
     }
@@ -642,32 +641,26 @@ impl Tree {
     }
 }
 
-fn apply_defaults(last: &mut HostConfig, host: &str, default_scheme: Option<&str>) {
+fn apply_defaults(last: &mut HostConfig, host: &str) {
     if host == "docker.io" {
         "https".clone_into(&mut last.scheme);
         "registry-1.docker.io".clone_into(&mut last.host);
     } else if is_localhost(host) {
         host.clone_into(&mut last.host);
-        if let Some(scheme) = default_scheme {
-            scheme.clone_into(&mut last.scheme);
+        let port = split_host_port(host).map_or("", |(_, port)| port);
+        // On the default port only HTTPS makes sense; elsewhere the scheme is ambiguous and HTTP follows HTTPS.
+        let scheme = if port.is_empty() || port == "443" {
+            "https"
         } else {
-            let port = split_host_port(host).map_or("", |(_, port)| port);
-            // On the default port only HTTPS makes sense; elsewhere the scheme is ambiguous and HTTP follows HTTPS.
-            let scheme = if port.is_empty() || port == "443" {
-                "https"
-            } else {
-                "http"
-            };
-            scheme.clone_into(&mut last.scheme);
-            if port != "80" {
-                last.skip_verify = Some(true);
-            }
+            "http"
+        };
+        scheme.clone_into(&mut last.scheme);
+        if port != "80" {
+            last.skip_verify = Some(true);
         }
     } else {
         host.clone_into(&mut last.host);
-        default_scheme
-            .unwrap_or("https")
-            .clone_into(&mut last.scheme);
+        "https".clone_into(&mut last.scheme);
     }
     "/v2".clone_into(&mut last.path);
     last.capabilities = Capabilities::ALL;
@@ -867,14 +860,14 @@ mod tests {
                 vec![https("fallback.test"), https("localhost:5000")],
             ),
         ] {
-            assert_eq!(summary(&tree.resolve(host, None)), hosts, "{host}");
+            assert_eq!(summary(&tree.resolve(host)), hosts, "{host}");
         }
         assert!(tree.has_own_dir("docker.io"));
         assert!(tree.has_own_dir("reg.test:5000"));
         assert!(!tree.has_own_dir("other.test"));
         // The tree holds what it read: a later edit is not in it.
         std::fs::remove_dir_all(roots[0].join("docker.io")).expect("removed");
-        assert_eq!(tree.resolve("docker.io", None).len(), 2);
+        assert_eq!(tree.resolve("docker.io").len(), 2);
     }
 
     #[test]
@@ -885,7 +878,7 @@ mod tests {
         ]);
         let tree = Tree::load(&roots).expect("a valid tree");
         assert!(!tree.has_own_dir("docker.io"));
-        assert_eq!(tree.resolve("docker.io", None)[0].host, "fallback.test");
+        assert_eq!(tree.resolve("docker.io")[0].host, "fallback.test");
     }
 
     #[test]
@@ -900,7 +893,7 @@ mod tests {
         roots.push(first.path().join("missing"));
         let tree = Tree::load(&roots).expect("a valid tree");
         // `a.test` has a directory only in the second root, but the first root's `_default` comes first.
-        assert_eq!(tree.resolve("a.test", None)[0].host, "one.test");
+        assert_eq!(tree.resolve("a.test")[0].host, "one.test");
         drop(second);
     }
 
@@ -921,8 +914,8 @@ mod tests {
         std::os::unix::fs::symlink(dir.path().join("none"), dir.path().join("b.test"))
             .expect("a link");
         let tree = Tree::load(&roots).expect("a valid tree");
-        assert_eq!(tree.resolve("a.test", None)[0].tls.ca.len(), 1);
-        assert_eq!(tree.resolve("b.test", None)[0].tls.ca.len(), 0);
+        assert_eq!(tree.resolve("a.test")[0].tls.ca.len(), 1);
+        assert_eq!(tree.resolve("b.test")[0].tls.ca.len(), 0);
         assert!(matches!(
             Tree::load(&[dir.path().join("a.test").join("ca.crt")]),
             Err(HostsError::Read { .. })
@@ -947,7 +940,7 @@ mod tests {
     #[test]
     fn only_a_local_registry_on_the_default_ports_is_tried_without_fallback() {
         let fallback = |host: &str| {
-            let found = Tree::default().resolve(host, None);
+            let found = Tree::default().resolve(host);
             (found[0].scheme.clone(), found[0].http_fallback)
         };
         assert_eq!(fallback("localhost"), ("https".to_owned(), false));

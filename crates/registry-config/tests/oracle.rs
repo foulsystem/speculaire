@@ -194,10 +194,9 @@ struct HostsCase {
     root: PathBuf,
     files: BTreeMap<String, String>,
     host: String,
-    default_scheme: String,
 }
 
-fn hosts_case(root: &Path, host: &str, default_scheme: &str, files: &[(&str, &str)]) -> HostsCase {
+fn hosts_case(root: &Path, host: &str, files: &[(&str, &str)]) -> HostsCase {
     HostsCase {
         root: root.to_owned(),
         files: files
@@ -205,7 +204,6 @@ fn hosts_case(root: &Path, host: &str, default_scheme: &str, files: &[(&str, &st
             .map(|(name, content)| ((*name).to_owned(), (*content).to_owned()))
             .collect(),
         host: host.to_owned(),
-        default_scheme: default_scheme.to_owned(),
     }
 }
 
@@ -225,20 +223,19 @@ fn our_hosts(case: &HostsCase, dir: &str) -> Value {
         }
         answer["loaded"] = parsed(hosts::load_host_dir(dir));
     }
-    let default_scheme = Some(case.default_scheme.as_str()).filter(|s| !s.is_empty());
     // The agent resolves through a tree read once (D91), which refuses a `hosts.toml` that does not parse (D216).
     if let Ok(tree) = hosts::Tree::load(std::slice::from_ref(&case.root)) {
-        answer["resolved"] = resolved(&tree.resolve(&case.host, default_scheme));
+        answer["resolved"] = resolved(&tree.resolve(&case.host));
     }
     answer
 }
 
 fn hosts_cases(root: &Path) -> Vec<(String, HostsCase)> {
     let mut cases: Vec<(String, HostsCase)> = Vec::new();
-    let mut add = |label: &str, host: &str, scheme: &str, files: &[(&str, &str)]| {
+    let mut add = |label: &str, host: &str, files: &[(&str, &str)]| {
         // One directory per case: files of one must not be seen by another.
         let root = root.join(format!("case-{}", cases.len()));
-        cases.push((label.to_owned(), hosts_case(&root, host, scheme, files)));
+        cases.push((label.to_owned(), hosts_case(&root, host, files)));
     };
 
     // The defaults of `ConfigureHosts` for a host with no config.
@@ -259,9 +256,7 @@ fn hosts_cases(root: &Path) -> Vec<(String, HostsCase)> {
         "LOCALHOST:5000",
         "[::ffff:127.0.0.1]:8080",
     ] {
-        for scheme in ["", "http", "https"] {
-            add(&format!("default {host} {scheme}"), host, scheme, &[]);
-        }
+        add(&format!("default {host}"), host, &[]);
     }
 
     // `TestParseHostFile`, with the paths made relative where the files must exist for Go to load them.
@@ -316,7 +311,6 @@ ca = "/etc/path/default"
     add(
         "TestParseHostFile",
         "docker.io",
-        "",
         &[("docker.io/hosts.toml", parse_host_file)],
     );
     // The same, with the TLS files in place, so that Go can resolve it too.
@@ -333,7 +327,6 @@ ca = "/etc/path/default"
     add(
         "TestParseHostFile with files",
         "docker.io",
-        "",
         &[
             ("docker.io/hosts.toml", &with_files),
             ("docker.io/ca.crt", CA),
@@ -348,16 +341,10 @@ ca = "/etc/path/default"
     );
 
     // `TestLoadCertFiles`: the certificate files of Docker's layout.
-    add(
-        "certs crt only",
-        "testing.io",
-        "",
-        &[("testing.io/ca.crt", CA)],
-    );
+    add("certs crt only", "testing.io", &[("testing.io/ca.crt", CA)]);
     add(
         "certs crt and pair",
         "testing.io",
-        "",
         &[
             ("testing.io/ca.crt", CA),
             ("testing.io/client.cert", CA),
@@ -367,7 +354,6 @@ ca = "/etc/path/default"
     add(
         "certs pair only",
         "testing.io",
-        "",
         &[
             ("testing.io/client.cert", &pair),
             ("testing.io/client.key", KEY),
@@ -376,25 +362,21 @@ ca = "/etc/path/default"
     add(
         "certs cert without key",
         "testing.io",
-        "",
         &[("testing.io/client.cert", &pair)],
     );
     add(
         "certs directory only",
         "testing.io",
-        "",
         &[("testing.io/other.txt", "x")],
     );
     add(
         "hosts.toml empty falls back to certs",
         "testing.io",
-        "",
         &[("testing.io/hosts.toml", ""), ("testing.io/ca.crt", CA)],
     );
     add(
         "hosts.toml broken falls back to certs",
         "testing.io",
-        "",
         &[
             ("testing.io/hosts.toml", "server = ["),
             ("testing.io/ca.crt", CA),
@@ -403,7 +385,6 @@ ca = "/etc/path/default"
     add(
         "hosts.toml with the wrong type falls back to certs",
         "testing.io",
-        "",
         &[
             ("testing.io/hosts.toml", "capabilities = \"pull\"\n"),
             ("testing.io/ca.crt", CA),
@@ -414,13 +395,11 @@ ca = "/etc/path/default"
     add(
         "port directory",
         "localhost:5000",
-        "",
         &[("localhost_5000_/hosts.toml", "server = \"https://a.b\"\n")],
     );
     add(
         "port directory wins",
         "localhost:5000",
-        "",
         &[
             ("localhost_5000_/hosts.toml", "server = \"https://a.b\"\n"),
             ("localhost:5000/hosts.toml", "server = \"https://c.d\"\n"),
@@ -429,19 +408,16 @@ ca = "/etc/path/default"
     add(
         "colon directory",
         "localhost:5000",
-        "",
         &[("localhost:5000/hosts.toml", "server = \"https://c.d\"\n")],
     );
     add(
         "_default",
         "ghcr.io",
-        "",
         &[("_default/hosts.toml", "[host.\"https://m.io\"]\n")],
     );
     add(
         "_default is the last choice",
         "ghcr.io",
-        "",
         &[
             ("_default/hosts.toml", "server = \"https://d.io\"\n"),
             ("ghcr.io/hosts.toml", "server = \"https://g.io\"\n"),
@@ -497,7 +473,6 @@ ca = "/etc/path/default"
         add(
             &format!("server {n}: {server:?}"),
             "docker.io",
-            "",
             &[("docker.io/hosts.toml", &toml)],
         );
         let toml = format!(
@@ -507,7 +482,6 @@ ca = "/etc/path/default"
         add(
             &format!("host {n}: {server:?}"),
             "docker.io",
-            "",
             &[("docker.io/hosts.toml", &toml)],
         );
         let toml = format!(
@@ -517,7 +491,6 @@ ca = "/etc/path/default"
         add(
             &format!("override_path {n}: {server:?}"),
             "docker.io",
-            "",
             &[("docker.io/hosts.toml", &toml)],
         );
     }
@@ -526,7 +499,6 @@ ca = "/etc/path/default"
     add(
         "order: tables",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[host.\"https://b.io\"]\n[host.\"https://a.io\"]\n[host.\"https://c.io\"]\n",
@@ -535,7 +507,6 @@ ca = "/etc/path/default"
     add(
         "order: a host again after another",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[host.\"https://a.io\"]\ncapabilities=[\"pull\"]\n[host.\"https://b.io\"]\n[host.\"https://a.io\".header]\nx=\"1\"\n",
@@ -544,7 +515,6 @@ ca = "/etc/path/default"
     add(
         "order: header table first",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[host.\"https://a.io\".header]\nx=\"1\"\n[host.\"https://a.io\"]\ncapabilities=[\"pull\"]\n",
@@ -554,7 +524,6 @@ ca = "/etc/path/default"
     add(
         "keys: non-ASCII letters that lower to a field's",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[host.\"https://a.io\"]\n\"s\u{212a}\u{130}p_verify\" = true\n\"\u{17f}erver\" = \"https://b.io\"\n",
@@ -563,7 +532,6 @@ ca = "/etc/path/default"
     add(
         "order: dotted keys are not listed",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "host.\"https://a.io\".capabilities = [\"pull\"]\n[host.\"https://b.io\"]\n",
@@ -572,7 +540,6 @@ ca = "/etc/path/default"
     add(
         "order: inline table is not listed",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "host = { \"https://a.io\" = { capabilities = [\"pull\"] } }\n",
@@ -581,7 +548,6 @@ ca = "/etc/path/default"
     add(
         "order: array of tables is not listed",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[[host.\"https://a.io\"]]\ncapabilities=[\"pull\"]\n",
@@ -590,7 +556,6 @@ ca = "/etc/path/default"
     add(
         "order: empty name is skipped",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[host.\"\"]\ncapabilities=[\"pull\"]\n[host.\"https://a.io\"]\n",
@@ -600,7 +565,6 @@ ca = "/etc/path/default"
     add(
         "order: empty name first is never checked",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "server = \"httpclie.io\"\n[host.\"\"]\ncapabilities=[\"pull\", \"resoYve\"]\n",
@@ -609,7 +573,6 @@ ca = "/etc/path/default"
     add(
         "order: empty name after a host is checked",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[host.\"https://a.io\"]\n[host.\"\"]\ncapabilities=[\"pull\", \"resoYve\"]\n",
@@ -618,13 +581,11 @@ ca = "/etc/path/default"
     add(
         "order: sub-table of host table",
         "docker.io",
-        "",
         &[("docker.io/hosts.toml", "[host]\n[host.\"https://a.io\"]\n")],
     );
     add(
         "order: bare host names",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[host.mirror]\n[host.mirror.header]\nx=\"1\"\n[host.other]\n",
@@ -633,7 +594,6 @@ ca = "/etc/path/default"
     add(
         "order: host header string",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[host.\"a.io\".header]\nx=[\"1\",\"2\"]\n",
@@ -642,7 +602,6 @@ ca = "/etc/path/default"
     add(
         "order: root table later",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[host.\"a.io\"]\n[header]\nx=\"1\"\n",
@@ -651,13 +610,11 @@ ca = "/etc/path/default"
     add(
         "order: server after hosts",
         "docker.io",
-        "",
         &[("docker.io/hosts.toml", "[host.\"a.io\"]\n")],
     );
     add(
         "order: no server, only root keys",
         "ghcr.io",
-        "",
         &[(
             "ghcr.io/hosts.toml",
             "capabilities = [\"pull\", \"resolve\"]\nskip_verify = true\n",
@@ -666,25 +623,21 @@ ca = "/etc/path/default"
     add(
         "order: no server, localhost",
         "localhost:5000",
-        "",
         &[("localhost_5000_/hosts.toml", "capabilities = [\"pull\"]\n")],
     );
     add(
         "order: no server, docker.io",
         "docker.io",
-        "",
         &[("docker.io/hosts.toml", "[host.\"a.io\"]\n")],
     );
     add(
         "order: not a table",
         "docker.io",
-        "",
         &[("docker.io/hosts.toml", "host = 1\n")],
     );
     add(
         "order: host is a string",
         "docker.io",
-        "",
         &[("docker.io/hosts.toml", "[host]\n\"a.io\" = \"x\"\n")],
     );
 
@@ -707,7 +660,6 @@ ca = "/etc/path/default"
         add(
             &format!("capabilities {caps}"),
             "docker.io",
-            "",
             &[("docker.io/hosts.toml", &toml)],
         );
     }
@@ -792,14 +744,12 @@ ca = "/etc/path/default"
         add(
             &format!("host {key} = {value}"),
             "docker.io",
-            "",
             &[("docker.io/hosts.toml", &toml)],
         );
         let toml = format!("server = \"https://a.io\"\n{key} = {value}\n");
         add(
             &format!("root {key} = {value}"),
             "docker.io",
-            "",
             &[("docker.io/hosts.toml", &toml)],
         );
     }
@@ -831,7 +781,6 @@ ca = "/etc/path/default"
             add(
                 &format!("tls {n}: {body} on {server}"),
                 "docker.io",
-                "",
                 &[
                     ("docker.io/hosts.toml", &toml),
                     ("docker.io/ca.crt", CA),
@@ -845,20 +794,12 @@ ca = "/etc/path/default"
     add(
         "root tls on a local registry",
         "localhost:5000",
-        "",
         &[("localhost_5000_/hosts.toml", "skip_verify = false\n")],
-    );
-    add(
-        "root http on a local registry",
-        "localhost:5000",
-        "http",
-        &[("localhost_5000_/hosts.toml", "ca = []\n")],
     );
     // Headers of a host and of the root.
     add(
         "headers",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[header]\nauthorization = \"Bearer root\"\n[host.\"a.io\".header]\nx = [\"1\", \"2\"]\n",
@@ -869,7 +810,6 @@ ca = "/etc/path/default"
     add(
         "unknown keys",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "server = \"https://a.io\"\nunknown = 1\n[host.\"b.io\"]\nunknown = [1]\n[unknown_table]\nx = 1\n",
@@ -878,7 +818,6 @@ ca = "/etc/path/default"
     add(
         "case of keys",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "Server = \"https://a.io\"\nCapabilities = [\"pull\"]\n[Host.\"b.io\"]\nCA = \"x.pem\"\nSkip_Verify = true\n",
@@ -887,7 +826,6 @@ ca = "/etc/path/default"
     add(
         "two spellings of host",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[host.\"a.io\"]\ncapabilities = [\"pull\"]\n[HOST.\"b.io\"]\n[host.\"c.io\"]\n[Host.\"a.io\"]\nskip_verify = true\n",
@@ -896,7 +834,6 @@ ca = "/etc/path/default"
     add(
         "two spellings of a field",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "Server = \"https://a.io\"\nserver = \"https://b.io\"\nSERVER = \"https://c.io\"\n[host.\"d.io\"]\nskip_verify = true\nSkip_Verify = false\n",
@@ -905,7 +842,6 @@ ca = "/etc/path/default"
     add(
         "duplicate key",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "server = \"https://a.io\"\nserver = \"https://b.io\"\n",
@@ -914,19 +850,16 @@ ca = "/etc/path/default"
     add(
         "duplicate table",
         "docker.io",
-        "",
         &[("docker.io/hosts.toml", "[host.\"a.io\"]\n[host.\"a.io\"]\n")],
     );
     add(
         "not toml",
         "docker.io",
-        "",
         &[("docker.io/hosts.toml", "this is not toml")],
     );
     add(
         "bom",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "\u{feff}server = \"https://a.io\"\n",
@@ -935,7 +868,6 @@ ca = "/etc/path/default"
     add(
         "crlf",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "server = \"https://a.io\"\r\n[host.\"b.io\"]\r\ncapabilities = [\"pull\"]\r\n",
@@ -944,7 +876,6 @@ ca = "/etc/path/default"
     add(
         "comments and literal strings",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "# c\nserver = 'https://a.io' # c\n[host.'b.io']\n[host.\"c\\u002eio\"]\n",
@@ -953,7 +884,6 @@ ca = "/etc/path/default"
     add(
         "quoted dotted key",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "[host.\"a.b\".\"c.d\"]\n[\"host\".'x']\n[ host . y ]\n",
@@ -962,7 +892,6 @@ ca = "/etc/path/default"
     add(
         "multi-line string holds a header",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "x = \"\"\"\n[host.fake]\n\"\"\"\n[host.real]\n",
@@ -971,7 +900,6 @@ ca = "/etc/path/default"
     add(
         "relative ca joins the directory",
         "docker.io",
-        "",
         &[(
             "docker.io/hosts.toml",
             "ca = \"sub/../x.pem\"\nserver = \"a.io\"\n",
@@ -995,7 +923,7 @@ fn hosts_agree_with_containerd() {
         let root = dir.path().join(format!("seed-{n}"));
         cases.push((
             format!("seed {n}"),
-            hosts_case(&root, "docker.io", "", &[("docker.io/hosts.toml", &text)]),
+            hosts_case(&root, "docker.io", &[("docker.io/hosts.toml", &text)]),
         ));
     }
     let asked: Vec<&HostsCase> = cases.iter().map(|(_, case)| case).collect();

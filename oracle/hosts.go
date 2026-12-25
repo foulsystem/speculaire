@@ -49,10 +49,9 @@ func loadHostDir(ctx context.Context, hostsDir string) ([]hostConfig, error)
 
 // HostsCase is one `hosts` case: files laid out under Root (a `certs.d`), and the registry host to resolve.
 type HostsCase struct {
-	Root          string            `json:"root"`
-	Files         map[string]string `json:"files"`
-	Host          string            `json:"host"`
-	DefaultScheme string            `json:"default_scheme"`
+	Root  string            `json:"root"`
+	Files map[string]string `json:"files"`
+	Host  string            `json:"host"`
 }
 
 // Parsed is a hostConfig as JSON.
@@ -112,8 +111,7 @@ func hostsCase(line []byte) (any, error) {
 		answer.Loaded = parsed(loadHostDir(ctx, dir))
 	}
 	hosts, err := config.ConfigureHosts(ctx, config.HostOptions{
-		HostDir:       config.HostDirFromRoot(c.Root),
-		DefaultScheme: c.DefaultScheme,
+		HostDir: config.HostDirFromRoot(c.Root),
 	})(c.Host)
 	answer.Resolved = &Outcome[Resolved]{Ok: []Resolved{}}
 	if err != nil {
