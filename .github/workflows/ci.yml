@@ -129,14 +129,50 @@ jobs:
           label: code-coverage/llvm-cov
           fail-on-error: false
 
-  # The static-PIE binaries we ship, and the conformance suite against their mirror (musl.yml). Later jobs (e2e) take
-  # the artifacts.
+  # The static-PIE binaries we ship (musl.yml). Later jobs take the artifacts.
   musl:
     permissions:
       contents: read
     uses: ./.github/workflows/musl.yml
-    with:
-      conformance: true
+
+  # The distribution-spec conformance suite against the mirror of each binary `musl` built (D85), apart from `musl`, so
+  # that e2e does not wait for it.
+  conformance:
+    needs: musl
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/docker-hub-mirrors
+      - uses: ./.github/actions/tools
+        with:
+          protoc: ""
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: speculaire-${{ matrix.target }}
+          path: target/musl/${{ matrix.target }}
+      # Artifacts drop the executable bit.
+      - env:
+          TARGET: ${{ matrix.target }}
+        run: chmod +x "target/musl/$TARGET/speculaire"
+      - run: just conformance
 
   # Build matrix and dependency checks: platform-independent, Linux only. `deny` checks licenses, bans and sources;
   # advisories.yml checks RustSec advisories, outside `required` (D339).
@@ -240,7 +276,7 @@ jobs:
   # whenever a matrix changes.
   required:
     if: always()
-    needs: [check, coverage, coverage-upload, musl, deps, oracle, e2e, e2e-daemonset]
+    needs: [check, coverage, coverage-upload, musl, conformance, deps, oracle, e2e, e2e-daemonset]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
