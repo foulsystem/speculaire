@@ -114,7 +114,7 @@ pub struct Discovery {
     store: Arc<Store>,
     local: Arc<dyn Local>,
     peers: Fetcher,
-    client: Client,
+    client: Arc<Client>,
     registries: Arc<dyn Registries>,
     mirror: String,
     matcher: Matcher,
@@ -157,14 +157,14 @@ impl<T> Fetched<T> {
 }
 
 impl Discovery {
-    /// Discovery into `store`, reading root manifests from `local`, from `peers`, and upstream through `registries`,
-    /// which never asks the node's own mirror at `mirror`, the authority of `mirror.address`.
+    /// Discovery into `store`, reading root manifests from `local`, from `peers`, and upstream with `client`
+    /// through `registries`, which never asks the node's own mirror at `mirror`, the authority of `mirror.address`.
     #[must_use]
     pub fn new(
         store: Arc<Store>,
         local: Arc<dyn Local>,
         peers: Fetcher,
-        registries: Arc<dyn Registries>,
+        (registries, client): (Arc<dyn Registries>, Arc<Client>),
         mirror: String,
         matcher: Matcher,
         limits: Limits,
@@ -173,7 +173,7 @@ impl Discovery {
             store,
             local,
             peers,
-            client: Client::new(),
+            client,
             registries,
             mirror,
             matcher,

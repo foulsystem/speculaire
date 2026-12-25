@@ -21,6 +21,7 @@ use speculaire_oci::index::Index;
 use speculaire_oci::manifest::{self, Children};
 use speculaire_oci::platform::Matcher;
 use speculaire_oci::reference::{Digest, Reference};
+use speculaire_registry::Client;
 use speculaire_runtime::containerd::Containerd;
 use speculaire_runtime::content::{self, Content};
 use speculaire_runtime::cri;
@@ -86,12 +87,13 @@ enum Unread {
 }
 
 impl Refetch {
-    /// On containerd: into its content store, from peers with `fetcher`, else where `registries` say but the mirror at
-    /// `mirror`.
+    /// On containerd: into its content store, from peers with `fetcher`, else with `client` where `registries` say but
+    /// the mirror at `mirror`.
     pub(crate) fn store(
         containerd: Containerd,
         fetcher: Fetcher,
         registries: Arc<dyn Registries>,
+        client: Arc<Client>,
         mirror: String,
     ) -> Self {
         Self {
@@ -100,7 +102,7 @@ impl Refetch {
             destination: Destination::Store(Box::new(Store {
                 containerd,
                 fetcher,
-                upstream: Resolver::new(registries, mirror),
+                upstream: Resolver::new(registries, client, mirror),
             })),
         }
     }

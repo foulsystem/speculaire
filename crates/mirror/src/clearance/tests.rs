@@ -142,7 +142,11 @@ pub(crate) async fn open_only(path: &str, named: &Digest) -> Arc<Clearance> {
 
 /// A clearance that finds every manifest closed: no registry config names a source.
 pub(crate) fn closed() -> Arc<Clearance> {
-    Arc::new(Clearance::new(Arc::new(At(Vec::new())), String::new()))
+    Arc::new(Clearance::new(
+        Arc::new(At(Vec::new())),
+        Arc::default(),
+        String::new(),
+    ))
 }
 
 const NAME: &str = "reg.test/app/web";
@@ -151,7 +155,11 @@ const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 async fn checking(upstream: &Upstream) -> Clearance {
     let address = upstream.start().await;
-    Clearance::new(Arc::new(At(vec![address.to_string()])), String::new())
+    Clearance::new(
+        Arc::new(At(vec![address.to_string()])),
+        Arc::default(),
+        String::new(),
+    )
 }
 
 #[tokio::test]
@@ -248,6 +256,7 @@ async fn while_upstream_fails_a_manifest_last_seen_open_stays_open_and_another_i
     let gone = ClosedPort::hold();
     let clearance = Clearance::new(
         Arc::new(At(vec![gone.address().to_string()])),
+        Arc::default(),
         String::new(),
     );
     assert!(!clearance.open(NAME, Reference::Tag("1")).await);
@@ -281,6 +290,7 @@ async fn one_endpoint_that_serves_is_enough_and_the_nodes_own_mirror_is_never_as
             denies_at.to_string(),
             serves_at.to_string(),
         ])),
+        Arc::default(),
         mirror_at.to_string(),
     );
     assert!(clearance.open(NAME, Reference::Tag("1")).await);
@@ -289,6 +299,7 @@ async fn one_endpoint_that_serves_is_enough_and_the_nodes_own_mirror_is_never_as
     // Only the mirror would serve it.
     let clearance = Clearance::new(
         Arc::new(At(vec![mirror_at.to_string(), denies_at.to_string()])),
+        Arc::default(),
         mirror_at.to_string(),
     );
     assert!(!clearance.open(NAME, Reference::Tag("1")).await);
@@ -344,7 +355,11 @@ async fn each_check_counts_under_its_result_and_the_counter_is_described() {
     let handle = recorder.handle();
     let clearance = metrics::with_local_recorder(&recorder, || {
         crate::metrics::describe();
-        Clearance::new(Arc::new(At(vec![address.to_string()])), String::new())
+        Clearance::new(
+            Arc::new(At(vec![address.to_string()])),
+            Arc::default(),
+            String::new(),
+        )
     });
     for tag in ["open", "closed", "absent", "failed"] {
         clearance.open(NAME, Reference::Tag(tag)).await;
@@ -371,6 +386,7 @@ async fn an_endpoint_that_fails_leaves_the_answer_to_one_that_answers() {
             silent.address().to_string(),
             denies_at.to_string(),
         ])),
+        Arc::default(),
         String::new(),
     );
     assert!(!clearance.open(NAME, Reference::Tag("1")).await);
@@ -532,7 +548,11 @@ async fn a_tag_from_peers_is_served_only_when_upstream_names_its_digest() {
     let [named, unnamed, invalid] = addresses.map(|address| {
         metrics::with_local_recorder(&recorder, || {
             crate::metrics::describe();
-            Clearance::new(Arc::new(At(vec![address.to_string()])), String::new())
+            Clearance::new(
+                Arc::new(At(vec![address.to_string()])),
+                Arc::default(),
+                String::new(),
+            )
         })
     });
     let capture = crate::fetch::tests::Capture::default();

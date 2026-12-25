@@ -25,17 +25,21 @@ const CONTENT_DIGEST: &str = "docker-content-digest";
 /// Resolves images upstream.
 pub(crate) struct Resolver {
     registries: Arc<dyn Registries>,
-    client: Client,
+    client: Arc<Client>,
     /// The authority of the node's own mirror, which the registry config may list first.
     mirror: String,
 }
 
 impl Resolver {
-    /// Resolves through `registries`, leaving out the endpoint `mirror`.
-    pub(crate) fn new(registries: Arc<dyn Registries>, mirror: String) -> Self {
+    /// Resolves with `client` through `registries`, leaving out the endpoint `mirror`.
+    pub(crate) fn new(
+        registries: Arc<dyn Registries>,
+        client: Arc<Client>,
+        mirror: String,
+    ) -> Self {
         Self {
             registries,
-            client: Client::new(),
+            client,
             mirror,
         }
     }
@@ -377,6 +381,7 @@ pub(crate) mod tests {
         let at = mirror.start().await;
         let resolver = Resolver::new(
             Arc::new(Fixed(vec![at.clone(), upstream.start().await])),
+            Arc::default(),
             at,
         );
         let found = resolver
@@ -403,7 +408,11 @@ pub(crate) mod tests {
     async fn a_tag_unchanged_is_kept_after_a_head_and_a_changed_one_fetched() {
         let upstream = Registry::default();
         upstream.put("1", &image(&[1]));
-        let resolver = Resolver::new(Arc::new(Fixed(vec![upstream.start().await])), String::new());
+        let resolver = Resolver::new(
+            Arc::new(Fixed(vec![upstream.start().await])),
+            Arc::default(),
+            String::new(),
+        );
         let tag = reference("registry.example/app:1");
         let known = resolver.resolve(&tag, None).await.unwrap();
         assert_eq!(known.platforms[0].layers, keys(&[1]));
@@ -420,7 +429,11 @@ pub(crate) mod tests {
     async fn a_digest_is_fetched_by_digest_and_must_match_it() {
         let upstream = Registry::default();
         let digest = upstream.put("1", &image(&[1]));
-        let resolver = Resolver::new(Arc::new(Fixed(vec![upstream.start().await])), String::new());
+        let resolver = Resolver::new(
+            Arc::new(Fixed(vec![upstream.start().await])),
+            Arc::default(),
+            String::new(),
+        );
         let pinned = reference(&format!("registry.example/app@{digest}"));
         let found = resolver.resolve(&pinned, None).await.unwrap();
         assert_eq!(found.root, Key::from(&digest));
@@ -446,6 +459,7 @@ pub(crate) mod tests {
     async fn an_image_with_no_source_besides_the_mirror_fails() {
         let resolver = Resolver::new(
             Arc::new(Fixed(vec!["mirror:1".to_owned()])),
+            Arc::default(),
             "mirror:1".to_owned(),
         );
         let err = resolver
@@ -473,7 +487,7 @@ pub(crate) mod tests {
             without.start().await,
             with.start().await,
         ];
-        let resolver = Resolver::new(Arc::new(Fixed(at.to_vec())), at[0].clone());
+        let resolver = Resolver::new(Arc::new(Fixed(at.to_vec())), Arc::default(), at[0].clone());
         let response = resolver.blob("docker.io/library/app", &layer).await;
         let body = response.unwrap().unwrap().body.collect().await.unwrap();
         assert_eq!(body.to_bytes(), "the layer");

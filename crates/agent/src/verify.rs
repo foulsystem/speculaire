@@ -47,7 +47,7 @@ pub fn verify(config: &Config, node: &Node, image: &str) -> anyhow::Result<Repor
         Arc::<Store>::clone(&store),
         // Never linked to a peer: it fetches nothing.
         Fetcher::new(crate::serve::fetch_settings(config)),
-        registries,
+        (registries, Arc::default()),
     );
     let runtime = tokio::runtime::Runtime::new().context("starting the runtime")?;
     Ok(runtime.block_on(async {

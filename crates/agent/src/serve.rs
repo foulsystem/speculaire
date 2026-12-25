@@ -212,7 +212,10 @@ async fn serve(
     // open either stops (D55).
     let registries = node.registries();
     report_registries(registries.reload());
-    let (mirror, fetching) = start_mirror(&config, &node, Arc::clone(&registries)).await?;
+    // One client for all that asks the images' registries: they share its connections and tokens (D88).
+    let upstream = Arc::new(speculaire_registry::Client::new());
+    let (mirror, fetching) =
+        start_mirror(&config, &node, Arc::clone(&registries), &upstream).await?;
     // Discovery waits for a reflector stream, so that it asks peers before upstream, and asks a root again soon when it
     // failed just after one came up (D126, D134). Without `reflector.url` the sender drops: discovery waits for none.
     let (up, last_up) = watch::channel(None);
@@ -234,7 +237,7 @@ async fn serve(
         &config,
         &node,
         (&mirror, fetching),
-        Arc::clone(&registries),
+        (Arc::clone(&registries), Arc::clone(&upstream)),
         last_up,
         (policy.subscribe(), trust.subscribe()),
     )?;
@@ -251,6 +254,7 @@ async fn serve(
     // The reflector resolves `prewarm.images` as the node pulls, its own mirror left out (D17, D185).
     let resolver: Arc<dyn Resolve> = Arc::new(Resolver::new(
         Arc::clone(&registries),
+        upstream,
         config.mirror.address.get().get().to_string(),
     ));
     let (plan, plans) = tokio::sync::watch::channel(config.prewarm.plan());
@@ -551,9 +555,17 @@ impl Mirror {
 
 /// What checks that upstream gives the node each manifest the mirror serves (D298), unless `mirror.check_access` is off
 /// (D310).
-fn clearance(config: &Config, registries: &Arc<dyn Registries>) -> Arc<Clearance> {
+fn clearance(
+    config: &Config,
+    registries: &Arc<dyn Registries>,
+    upstream: &Arc<speculaire_registry::Client>,
+) -> Arc<Clearance> {
     let mirror = config.mirror.address.get().get().to_string();
-    let clearance = Arc::new(Clearance::new(Arc::clone(registries), mirror));
+    let clearance = Arc::new(Clearance::new(
+        Arc::clone(registries),
+        Arc::clone(upstream),
+        mirror,
+    ));
     clearance.set(config.mirror.check_access);
     clearance
 }
@@ -565,6 +577,7 @@ async fn start_mirror(
     config: &Config,
     node: &RuntimeNode,
     registries: Arc<dyn Registries>,
+    upstream: &Arc<speculaire_registry::Client>,
 ) -> anyhow::Result<(Mirror, Fetching)> {
     let directory = config.mirror.directory.get().get();
     let tls = Arc::new(Tls::load(directory).with_context(|| {
@@ -581,17 +594,15 @@ async fn start_mirror(
         .local_addr()
         .context("reading the mirror's address")?;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let stopped = async {
-        // An error means the sender is gone, which also means stop.
-        let _ = stopped.await;
-    };
+    // An error means the sender is gone, which also means stop.
+    let stopped = async { stopped.await.unwrap_or(()) };
     let uploads = Arc::new(Uploads::new(config.peer.max_uploads.get()));
     let blobs = config.blob_cache.directory.get().get();
     let fetcher = Fetcher::new(fetch_settings(config));
     speculaire_mirror::metrics::describe_fetch();
     let (tell, asked) = tokio::sync::mpsc::unbounded_channel();
     let (serve, serving) = watch::channel(Serving::default());
-    let clearance = clearance(config, &registries);
+    let clearance = clearance(config, &registries, upstream);
     let (task, relay, listed, refetch) = match node.fallback() {
         Fallback::PerBlob => {
             let NodeContent::Containerd(containerd) = node.content() else {
@@ -601,6 +612,7 @@ async fn start_mirror(
                 containerd,
                 fetcher.clone(),
                 Arc::clone(&registries),
+                Arc::clone(upstream),
                 configured.to_string(),
             );
             let local = Local::new(node.content(), fetcher.clone(), Arc::clone(&clearance));
@@ -625,6 +637,7 @@ async fn start_mirror(
                 cache,
                 fetcher.clone(),
                 registries,
+                Arc::clone(upstream),
                 node.images(),
                 Arc::clone(&clearance),
             ));
@@ -685,7 +698,7 @@ fn start_discovery(
     config: &Config,
     node: &RuntimeNode,
     (mirror, fetching): (&Mirror, Fetching),
-    registries: Arc<dyn Registries>,
+    upstream: (Arc<dyn Registries>, Arc<speculaire_registry::Client>),
     last_up: tokio::sync::watch::Receiver<Option<tokio::time::Instant>>,
     (policies, trust): (
         tokio::sync::watch::Receiver<Arc<Policies>>,
@@ -702,7 +715,7 @@ fn start_discovery(
         Arc::clone(&store),
         mirror.manifests(node),
         mirror.fetcher.clone(),
-        registries,
+        upstream,
     );
     let discovery = Arc::new(discovery);
     speculaire_verify::metrics::describe();
@@ -786,14 +799,14 @@ pub(crate) fn discovery(
     store: Arc<Store>,
     local: Arc<dyn speculaire_artifacts::Local>,
     fetcher: Fetcher,
-    registries: Arc<dyn Registries>,
+    upstream: (Arc<dyn Registries>, Arc<speculaire_registry::Client>),
 ) -> (Discovery, Signatures) {
     let max_size = config.sbom.max_size.get().get();
     let discovery = Discovery::new(
         store,
         local,
         fetcher,
-        registries,
+        upstream,
         config.mirror.address.get().get().to_string(),
         Matcher::current(),
         Limits::new(max_size),
@@ -1259,6 +1272,7 @@ mod tests {
                     &speculaire_runtime::paths::Paths::under(dir.path()),
                     dir.path().join("config.toml"),
                 )),
+                Arc::default(),
                 String::new(),
             ));
             let relay = Arc::new(Relay::new(
@@ -1268,6 +1282,7 @@ mod tests {
                     &speculaire_runtime::paths::Paths::under(dir.path()),
                     dir.path().join("config.toml"),
                 )),
+                Arc::default(),
                 Arc::new(speculaire_runtime::crio::CriO::new(
                     speculaire_runtime::paths::Paths::under(dir.path()),
                     dir.path().join("crio.sock"),

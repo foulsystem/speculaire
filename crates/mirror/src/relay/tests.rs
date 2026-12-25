@@ -145,10 +145,14 @@ fn answer(
         && header("authorization").as_deref() != Some(required)
     {
         let mut unauthorized = plain(401, Bytes::new());
-        unauthorized.headers_mut().insert(
-            "www-authenticate",
-            http::HeaderValue::from_static(r#"Basic realm="registry""#),
-        );
+        let challenge = if required.starts_with("Bearer ") {
+            format!(r#"Bearer realm="http://{}/token""#, header("host").unwrap())
+        } else {
+            r#"Basic realm="registry""#.to_owned()
+        };
+        unauthorized
+            .headers_mut()
+            .insert("www-authenticate", challenge.parse().unwrap());
         return unauthorized;
     }
     let mut body = reply.body.clone();
@@ -314,13 +318,17 @@ impl Node {
 
     fn relay_from(&self, max_size: u64, images: Listed, fetcher: Fetcher) -> Relay {
         let cache = Cache::open(self.dir.path().join("blobs"), max_size).unwrap();
+        // One client for both, as in the agent.
+        let client = Arc::new(Client::new());
         Relay::new(
             cache,
             fetcher,
             Arc::clone(&self.config) as Arc<dyn Registries>,
+            Arc::clone(&client),
             Arc::new(images),
             Arc::new(Clearance::new(
                 Arc::clone(&self.config) as Arc<dyn Registries>,
+                client,
                 String::new(),
             )),
         )
@@ -1807,7 +1815,20 @@ async fn a_tag_from_peers_that_upstream_does_not_name_comes_from_upstream() {
         headers: vec![("docker-content-digest".to_owned(), String::new())],
         ..Reply::ok(moved.clone())
     };
-    for reply in [Reply::ok(moved.clone()), unnamed] {
+    // The token of the check serves the pull.
+    let guarded = Reply {
+        requires: Some("Bearer t"),
+        ..Reply::ok(moved.clone())
+    };
+    node.registry.put("/token", Reply::ok(r#"{"token":"t"}"#));
+    let (check, fetch) = (format!("HEAD {tag_path}"), format!("GET {tag_path}"));
+    let bare = vec![check.clone(), fetch.clone()];
+    let with_token = vec![check.clone(), "GET /token".to_owned(), check, fetch];
+    for (reply, asked) in [
+        (Reply::ok(moved.clone()), bare.clone()),
+        (unnamed, bare),
+        (guarded, with_token),
+    ] {
         node.registry.put(tag_path, reply);
         node.registry.log.lock().unwrap().clear();
         let relay = node.relay_from(
@@ -1824,10 +1845,7 @@ async fn a_tag_from_peers_that_upstream_does_not_name_comes_from_upstream() {
         .unwrap();
         assert_eq!(got.source, metrics::Source::Upstream);
         assert!(got.body == moved.as_ref(), "upstream's index");
-        assert_eq!(
-            node.registry.requests(),
-            [format!("HEAD {tag_path}"), format!("GET {tag_path}")]
-        );
+        assert_eq!(node.registry.requests(), asked);
         assert!(
             !relay.cache().contains(&sha(&held)),
             "the peer's is not kept"
