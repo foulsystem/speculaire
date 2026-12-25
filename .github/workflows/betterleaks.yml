@@ -20,4 +20,4 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: foulsystem/.github/.github/workflows/betterleaks.yml@19c9912961c07d5926290d97913e890ea9bad84b # main
+    uses: foulsystem/.github/.github/workflows/betterleaks.yml@d12657e42747559bf5921a1956014cc47153b453 # main
