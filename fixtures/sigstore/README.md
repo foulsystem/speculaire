@@ -19,6 +19,9 @@ Tests read them through the `testing` feature of `speculaire-artifacts`; `e2e` p
 
 ## Re-recording
 
+The recorded signer is `spnngl/speculaire`, the repository's name at the time, so the tests name it; a new recording is
+signed as `foulsystem/speculaire`, and the identities in the tests change with it (D362).
+
 Run `fixtures` by hand (`gh workflow run fixtures.yml`), only when a test cannot pin its verification time against an
 expired certificate or TUF metadata (D139). Each run writes permanent entries to the public Rekor log and changes every
 digest and certificate. Replace this directory with the run's artifact (`gh run download <run> -n fixtures`), update

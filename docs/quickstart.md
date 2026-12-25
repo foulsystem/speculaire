@@ -36,7 +36,7 @@ for node in $(kind get nodes --name speculaire); do docker exec "$node" chmod 07
 [`examples/quickstart-values.yaml`](examples/quickstart-values.yaml) leaves the gate in `audit`, which lets every container start and logs what `enforce` would refuse, turns audit events on, exempts the cluster's own namespaces, and points the agents at the reflector on the control-plane node, at its address:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/spnngl/speculaire/v0.2.1/docs/examples/quickstart-values.yaml
+curl -fsSLO https://raw.githubusercontent.com/foulsystem/speculaire/v0.2.1/docs/examples/quickstart-values.yaml
 ```
 
 ```sh
