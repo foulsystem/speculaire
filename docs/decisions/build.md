@@ -1106,7 +1106,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - D42's listener has no authentication: while on, anyone who reaches it can make the agent sample itself for up to two minutes at a time, and read its function names (`docs/security.md`).
 - **Revisit when:** a user needs heap, lock or wall-clock profiles, or the status listener gets authentication.
 
-## D239: The mixed-version suite runs on `main`, with the previous release's agent on one worker (amends D197, D228; amended by D256, D263)
+## D239: The mixed-version suite runs on `main`, with the previous release's agent on one worker (amends D197, D228; amended by D256, D263, D377)
 
 - **Decision:**
   - `e2e/tests/previous.rs` runs the agent of `e2e::node::PREVIOUS`, the image of spnngl/images for the latest release pinned by digest, on the second worker, beside the agents and reflectors under test. It checks that each of the two versions fetches from the other an image the other announced, nothing from upstream, that a prewarm the reflectors push reaches the previous agent, and that it runs with a table it does not know and warns about it (D241).
@@ -1839,7 +1839,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** an answer whose evidence moves has to be changed in the file and saved again on the site.
 - **Revisit when:** Passing is reached, for Silver; a second maintainer joins, which Gold needs.
 
-## D374: Pull requests run the jobs their changes need, never e2e, and `gungraun` runs on main (amends D48, D113, D208, D272, D314, D344; amended by D376)
+## D374: Pull requests run the jobs their changes need, never e2e, and `gungraun` runs on main (amends D48, D113, D208, D272, D314, D344; amended by D376, D377)
 
 - **Decision:**
   - **e2e runs on `main` alone,** its unit and DaemonSet legs on both architectures, and by hand on a branch: `gh workflow run ci.yml --ref <branch>` runs every job.
@@ -1878,6 +1878,21 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - One failed nightly job marks the whole run failed, so `just ci-streak` counts the four as one, from its first run.
   - A pull request may lower coverage down to 80 %, as before.
 - **Revisit when:** `main` breaks twice in a milestone on one of these.
+
+## D377: Pull requests run one e2e leg, and there is no merge queue (amends D239, D374)
+
+- **Decision (the user, 2026-12-25):**
+  - A pull request runs `ci.yml`'s `e2e` on one leg, the unit install on the newest containerd, x86_64, with the suites `main`'s unit legs run, `previous.rs` among them. `required` needs it. The other unit legs and the DaemonSet legs stay on `main`.
+  - `build/ci-skip.sh` skips it, with `musl`, unless the pull request changes the binary, `e2e/` or `e2e.yml`.
+  - No merge queue.
+- **Because:**
+  - e2e broke on `main` twice on the day of D374, its condition to revisit. #689 changed the format of `cache.bin`, which `previous.rs` still expected to load: all 14 unit legs failed, so any one of them would have stopped it. #687 left two tests racing with a save in the background.
+  - A merge queue runs its checks once per pull request, not once per batch: about 296 more runner-minutes for each merge, with every leg.
+- **Measured (2026-12-25):** the leg takes 12 minutes, after 8.5 of `musl`. Of the last 80 merged pull requests, 74 would run it, 7 of which did not need `musl` before.
+- **Cost:**
+  - The checks of such a pull request take about 21 minutes at least, and a flaky e2e test can hold it back.
+  - A break on CRI-O, on aarch64, with an older containerd or Kubernetes, or in the chart's pods still shows after the merge.
+- **Revisit when:** e2e breaks on `main` twice in a milestone on legs pull requests do not run, or the leg fails more often for itself than for the change.
 
 ## D353: One local action installs `just` and `protoc` in the workflows (amends D61)
 
