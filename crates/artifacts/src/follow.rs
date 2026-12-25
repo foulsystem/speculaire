@@ -103,7 +103,7 @@ impl Lane {
             let Some(names) = listed.get(&root).or_else(|| fetched.get(&root)).cloned() else {
                 continue;
             };
-            if discovery.store().recorded(&root).is_some() {
+            if discovery.store().is_recorded(&root) {
                 done.insert(root.clone(), Done::Discovered);
                 // Nobody verifies when the receiver is gone.
                 let _ = found.send(Found::Ended {

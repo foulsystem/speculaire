@@ -408,6 +408,11 @@ impl Store {
         self.roots().get(root).cloned()
     }
 
+    /// Whether discovery recorded `root`, without a copy of its record.
+    pub fn is_recorded(&self, root: &Digest) -> bool {
+        self.roots().contains_key(root)
+    }
+
     /// Marks `root`, which the mirror was asked for, as fetched now: a collection keeps it for a grace (D153).
     ///
     /// # Errors
