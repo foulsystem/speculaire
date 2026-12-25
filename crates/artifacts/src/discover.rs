@@ -337,10 +337,10 @@ impl Discovery {
         Some((platform.clone(), attestations))
     }
 
-    /// The first source, of each name in order, that serves the root's manifest, and the manifest when it is an index:
-    /// `held` when given.
+    /// The first source, of each name in order, that serves the root's manifest, and the manifest: `held` when given,
+    /// else only when it is an index.
     ///
-    /// The root is asked by `HEAD`, and fetched only when its media type is an index's and it is not held: Docker Hub
+    /// The root is asked by `HEAD`, and fetched only when it is not held and its media type is an index's: Docker Hub
     /// counts each `GET` of a manifest against its pull limit, and an image manifest names no target (D49). A source
     /// whose hosts are all paused is passed; when no source serves, the earliest pause met is the error.
     async fn root(
@@ -392,7 +392,8 @@ impl Discovery {
         Err(limited.map_or_else(unreachable, Error::from))
     }
 
-    /// Whether `upstream` serves the root's manifest at `path`, and the manifest when it is an index: `held` when given.
+    /// Whether `upstream` serves the root's manifest at `path`, and the manifest: `held` when given, else only when
+    /// upstream's media type is an index's.
     async fn index(
         &self,
         upstream: &Upstream,
@@ -411,6 +412,9 @@ impl Discovery {
         if result != Outcome::Ok {
             return Ok(Fetched::Failed);
         }
+        if let Some(bytes) = held {
+            return Ok(Fetched::Got(Some(bytes.clone())));
+        }
         let index = response
             .headers
             .get(CONTENT_TYPE)
@@ -419,9 +423,6 @@ impl Discovery {
             .is_some_and(|media_type| INDEXES.contains(&media_type.trim()));
         if !index {
             return Ok(Fetched::Got(None));
-        }
-        if let Some(bytes) = held {
-            return Ok(Fetched::Got(Some(bytes.clone())));
         }
         Ok(match self.manifest(upstream, path, Some(root)).await? {
             Fetched::Got(bytes) => Fetched::Got(Some(bytes)),
