@@ -306,13 +306,13 @@ pub fn load(
     })
 }
 
-/// Puts `bytes` at `path` whole: written to a temporary file of mode 0600 beside it, synced, renamed over it, and the
-/// rename synced. It blocks.
+/// Puts `bytes` at `path`: written to a temporary file of mode 0600 beside it, then renamed over it. It blocks, but
+/// syncs nothing (D375): [`load`] refuses a file a crash tore.
 ///
 /// # Errors
 ///
-/// When `path` names no parent directory (`InvalidInput`), when the temporary file cannot be made, written or renamed,
-/// or when the directory cannot be synced.
+/// When `path` names no parent directory (`InvalidInput`), or when the temporary file cannot be made, written or
+/// renamed.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path
         .parent()
@@ -325,9 +325,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         })?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(bytes)?;
-    file.as_file().sync_all()?;
-    file.persist(path).map_err(|e| e.error)?;
-    std::fs::File::open(dir)?.sync_all()
+    file.persist(path).map(drop).map_err(|e| e.error)
 }
 
 impl Hash {
