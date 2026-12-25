@@ -52,6 +52,22 @@ async fn a_signed_spdx_cyclonedx_or_github_attestation_passes_with_its_packages(
     }
 }
 
+/// The packages are kept beside the signature's result: a later check reads no bundle (D370).
+#[tokio::test]
+async fn an_sbom_checked_again_is_not_read_again() {
+    let fixture = Fixture::load("spdx").await;
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let empty = Store::open(dir.path()).expect("the store opens");
+    let (signatures, policy, trust) = (Signatures::new(MAX_SIZE), required(SAN), pinned());
+
+    for store in [&*fixture.store, &empty] {
+        let result = signatures
+            .sbom(store, &fixture.root, &fixture.artifacts, &policy, &trust)
+            .await;
+        assert_eq!(result, Ok(Ok(listed(1))));
+    }
+}
+
 #[tokio::test]
 async fn an_sbom_attestation_by_another_signer_is_unsigned() {
     let fixture = Fixture::load("spdx").await;

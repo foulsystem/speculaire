@@ -10,8 +10,8 @@ mod sbom;
 use std::path::Path;
 
 use recorded::{Recorded, expired, pinned};
-use speculaire_artifacts::Kind;
 use speculaire_artifacts::testing::{FIXTURES, Fixture, GITHUB_PRIVATE};
+use speculaire_artifacts::{Kind, Store};
 use speculaire_verify::signature::{AuthorityResult, Failure, Signatures, Signed, Unmet};
 use speculaire_verify::{Policies, Policy, TrustRoot};
 

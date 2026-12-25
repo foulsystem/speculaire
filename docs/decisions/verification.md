@@ -361,7 +361,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - D144 forgot the holds only once no discovery ran. With D146's backlog lane busy, the pulled lane's holds outlived its discovery, and the collection after `crictl rmi` skipped the root. On main's run 44430760175, arm64 containerd 2.4 k1.36, worker2 discovered `e2e/signed:1` at 00:54:55.280, containerd removed it at 00:54:55.796 while backlog discoveries ran until 00:54:56.549, and its bundle was deleted only at the agent's restart, 00:55:06.038; the e2e suite allows 2 s.
 - **Revisit when:** a discovery spawns tasks that keep blobs without its guard.
 
-## D149: An authority that requires attestations passes on bundles attesting each predicate type by its signer (amends D11, D43)
+## D149: An authority that requires attestations passes on bundles attesting each predicate type by its signer (amends D11, D43; amended by D370)
 
 - **Decision:**
   - An attestation is a bundle naming the image (D145) whose DSSE envelope signs an in-toto statement, `_type` `https://in-toto.io/Statement/v1` or `v0.1`, of the required `predicateType`, compared exactly: cosign's short names, such as `slsaprovenance1`, are not read. The predicate type of a cosign signature, `https://sigstore.dev/cosign/sign/v1`, is never an attestation; a `.sig` layer never is.
@@ -484,7 +484,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** the agent serves its verdicts over the status listener, or peers hold artifacts upstream lacks.
 
 
-## D165: `cache.bin` is a checksummed binary of sorted entries; a verdict saved under other policies loads stale under the current ones (amends D31)
+## D165: `cache.bin` is a checksummed binary of sorted entries; a verdict saved under other policies loads stale under the current ones (amends D31; amended by D370)
 
 - **Decision:**
   - **Layout:** `speculaire_verify::cache` writes an 85-byte header (format version, file size, the hash of all the policies held, the signature results' trust root, both counts), the `Allow` and `Rejected` verdicts, the signature results, and the SHA-256 of all before it. Integers are little-endian; fixed-size parts are `zerocopy` structs read in place (D107). A digest is saved as its text and parsed again at load. Both caches are saved sorted, so the same caches save the same bytes.
@@ -593,3 +593,16 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - A manifest fetched before the first listing comes with nothing listed, which says nothing of the images `cache.bin` holds.
 - **Cost:** an image pulled again after it left is verified again, 1.2 ms a bundle (D145).
 - **Revisit when:** nodes often pull again an image they just removed, and its verification shows in `gate.wait`.
+
+## D370: An SBOM attestation's packages are counted at its verification and kept with the result (amends D149, D165)
+
+- **Decision:**
+  - A bundle whose signature verifies and that attests an SBOM predicate type has its packages counted from the statement just parsed. The count, or where the SBOM fails to parse, is kept beside the signature's result, and `Attested` gives it in place of the bundle's digest. The predicate itself is still never kept (D149).
+  - `cache.bin` saves the count with each signature result: `VERSION` is `2`, and a file of version `1` is discarded at the upgrade (D165, D262).
+- **Because:**
+  - The SBOM check read, hashed and parsed the bundle a second time after its verification, and again for each image at each policy change, though the signature's result was kept.
+  - Measured on arm64, release build, medians of 30 runs: that second pass was 9 % of the check for the recorded 16 kB bundle, 21 % at 109 kB and 34 % to 36 % from 1 MB to 5 MB, where it took 3.8 ms to 40 ms. Above 16 kB the bundles were synthetic and failed at the signature; the one step after it was timed apart and added.
+- **Cost:**
+  - A bundle that attests an SBOM is counted once under a policy that requires none too, since the result is kept for every policy.
+  - Each node verifies its images again once, at the upgrade to version `2`.
+- **Revisit when:** a policy needs more of an SBOM than its count.
