@@ -250,7 +250,7 @@ impl Relay {
             }
             if let Some(bytes) = self.fetcher.whole(Kind::Manifest, digest).await
                 && let Some(media_type) = media_type(&bytes)
-                && let Some(answer) = self.peer_manifest(pull, digest, &bytes, media_type).await
+                && let Some(answer) = self.peer_manifest(pull, digest, &bytes, media_type)
             {
                 return answer;
             }
@@ -270,9 +270,8 @@ impl Relay {
                     |resolved| Some(&resolved.digest),
                 )
                 .await
-            && let Some(answer) = self
-                .peer_manifest(pull, &resolved.digest, &resolved.bytes, resolved.media_type)
-                .await
+            && let Some(answer) =
+                self.peer_manifest(pull, &resolved.digest, &resolved.bytes, resolved.media_type)
         {
             return answer;
         }
@@ -349,7 +348,7 @@ impl Relay {
             .and_then(header_value)
             .or_else(|| media_type(&bytes))
             .ok_or(Miss::Absent)?;
-        self.hold(pull.name, &digest, &bytes, &children).await;
+        self.hold(pull.name, &digest, &bytes, &children);
         Ok(Answer::Served(
             metrics::Source::Upstream,
             manifest_response(&bytes, &digest, media_type, pull.head),
@@ -358,7 +357,7 @@ impl Relay {
 
     /// Serves manifest `bytes`, which peers sent, as the relay serves one from upstream; `None` when it is of a kind
     /// the relay does not read.
-    async fn peer_manifest(
+    fn peer_manifest(
         &self,
         pull: &Pull<'_>,
         digest: &Digest,
@@ -368,32 +367,23 @@ impl Relay {
         let children = manifest::descriptors(bytes)
             .map_err(|err| debug!(error = %err, name = pull.name, "a peer's manifest is of a kind the relay does not read"))
             .ok()?;
-        self.hold(pull.name, digest, bytes, &children).await;
+        self.hold(pull.name, digest, bytes, &children);
         Some(Answer::Served(
             metrics::Source::Peer,
             manifest_response(bytes, digest, media_type, pull.head),
         ))
     }
 
-    /// Learns what is below a manifest served for `name`, and keeps it in the cache.
-    async fn hold(&self, name: &str, digest: &Digest, bytes: &[u8], children: &[Descriptor]) {
+    /// Learns what is below a manifest served for `name`, and keeps it in the cache on a task of its own: CRI-O gets it
+    /// without waiting for the sync (D367).
+    fn hold(&self, name: &str, digest: &Digest, bytes: &Bytes, children: &[Descriptor]) {
         self.known.learn(name, digest, children);
-        // A manifest kept already is only served again, which moves it in the eviction order as a write would. One of
-        // another size, torn by a crash, is written again.
-        if let Ok(Some(blob)) = self.cache.open(digest).await
-            && blob.size() == bytes.len() as u64
-        {
-            return;
-        }
-        if let Err(err) = self.keep(digest, bytes).await {
-            warn!(error = %err, digest = %digest, "the blob cache could not keep a manifest");
-        }
-    }
-
-    async fn keep(&self, digest: &Digest, bytes: &[u8]) -> io::Result<()> {
-        let mut writer = self.cache.writer(Some(bytes.len() as u64)).await?;
-        writer.write(bytes).await?;
-        writer.commit(&self.cache, digest).await
+        let (cache, digest, bytes) = (Arc::clone(&self.cache), digest.clone(), bytes.clone());
+        tokio::spawn(async move {
+            if let Err(err) = keep(&cache, &digest, &bytes).await {
+                warn!(error = %err, digest = %digest, "the blob cache could not keep a manifest");
+            }
+        });
     }
 
     async fn blob(&self, pull: &Pull<'_>, digest: &Digest) -> Answer {
@@ -557,6 +547,20 @@ impl Relay {
         }
         Err(Miss::Refused(Refusal::Failed))
     }
+}
+
+/// Keeps a manifest in `cache`. One kept already is only served again, which moves it in the eviction order as a write
+/// would; one of another size, torn by a crash, is written again.
+async fn keep(cache: &Cache, digest: &Digest, bytes: &[u8]) -> io::Result<()> {
+    let size = bytes.len() as u64;
+    if let Ok(Some(blob)) = cache.open(digest).await
+        && blob.size() == size
+    {
+        return Ok(());
+    }
+    let mut writer = cache.writer(Some(size)).await?;
+    writer.write(bytes).await?;
+    writer.commit(cache, digest).await
 }
 
 /// Why a source served nothing. Of all sources', the runtime gets the worst.

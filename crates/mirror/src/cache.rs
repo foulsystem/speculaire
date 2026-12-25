@@ -2,10 +2,10 @@
 //!
 //! `<directory>/blobs/<algorithm>/<hex>` holds what is kept; `<directory>/tmp/` holds what is being written. A file
 //! enters `blobs/` by rename once its digest matches and its bytes are on disk, so no file there is partial or wrong.
-//! The relay commits on a task of its own, so CRI-O gets a blob's end without waiting for the disk, and a pull meanwhile
-//! finds the blob absent (D337). `blob_cache.max_size` bounds what is kept and what is in flight together (D205): above
-//! it, the cache evicts down to 95 % of it (D366), the least recently served blobs first, and the blobs of the images
-//! CRI-O lists last.
+//! The relay commits on a task of its own, so CRI-O gets a manifest or a blob's end without waiting for the disk, and a
+//! pull meanwhile finds it absent (D337, D367). `blob_cache.max_size` bounds what is kept and what is in flight
+//! together (D205): above it, the cache evicts down to 95 % of it (D366), the least recently served blobs first, and
+//! the blobs of the images CRI-O lists last.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
