@@ -201,8 +201,7 @@ mutants *args:
 # Mutation testing in two passes, with the result of one over the workspace's tests (D293, D342), of the mutants
 # cargo-mutants' arguments choose (`--in-diff`, `--shard`, `-f`): each against its own package's tests, then those it
 # missed or timed out on against every package's. The second pass skips the baseline, which the first ran or skipped
-# on the same tree. The counts of both passes go to target/mutants/outcomes.json. Exit 2 is missed mutants, 3
-# timeouts; with `--list`, only lists.
+# on the same tree. Exit 2 is missed mutants, 3 timeouts; with `--list`, only lists.
 [positional-arguments]
 mutants-twice *args:
     #!/usr/bin/env bash
@@ -214,16 +213,11 @@ mutants-twice *args:
     first="$out/mutants.out"
     # A filter without mutants leaves no `mutants.out`, and a first pass no `mutants.out.old`: none may be left from an
     # earlier run.
-    rm -rf "$first" "$first.old" "$out/outcomes.json"
+    rm -rf "$first" "$first.old"
     status=0
     {{ just_executable() }} mutants --test-workspace=false "$@" || status=$?
     case $status in
-    0)
-        if [[ -d "$first" ]]; then
-            jq '{total_mutants, caught, missed, timeout, unviable}' "$first/outcomes.json" > "$out/outcomes.json"
-        fi
-        exit 0
-        ;;
+    0) exit 0 ;;
     2 | 3) ;;
     *) exit "$status" ;;
     esac
@@ -233,16 +227,7 @@ mutants-twice *args:
     {{ just_executable() }} mutants --list --colors=never \
         | { grep -vxF -f <(cat "$first/missed.txt" "$first/timeout.txt") || [[ $? -eq 1 ]]; } \
         > "$first/previously_caught.txt"
-    status=0
-    {{ just_executable() }} mutants --iterate --baseline=skip || status=$?
-    case $status in
-    0 | 2 | 3) ;;
-    *) exit "$status" ;;
-    esac
-    jq -s '.[0] as $a | .[1] as $b | {total_mutants: $a.total_mutants, caught: ($a.caught + $b.caught),
-        missed: $b.missed, timeout: $b.timeout, unviable: ($a.unviable + $b.unviable)}' \
-        "$out/mutants.out.old/outcomes.json" "$first/outcomes.json" > "$out/outcomes.json"
-    exit "$status"
+    {{ just_executable() }} mutants --iterate --baseline=skip
 
 # Mutation testing of the code changed since the branch left `base` (`--in-diff`), in `mutants-twice`'s two passes:
 # minutes, where `just mutants` takes longer. `args` as for `just mutants`.
