@@ -394,6 +394,31 @@ async fn asked_again_upstream_adds_what_it_serves_now_to_the_record() {
 }
 
 #[tokio::test]
+async fn asked_again_a_manifest_the_store_holds_is_not_fetched_again() {
+    let test = Test::start().await;
+    let root = test.root();
+    let (bundle, listed) = test.bundle(&root, BUNDLE, b"bundle");
+    test.referrers(&format!("/app/referrers/{root}"), &[listed], None);
+    let first = test.discover(&root).await.unwrap();
+
+    let again = test
+        .discovery
+        .again(&root, &[NAME.to_owned()])
+        .await
+        .unwrap();
+
+    assert_eq!(kinds(&first), [(Kind::Bundle, bundle.clone())]);
+    assert_eq!(again, first);
+    let fetch = format!("GET /app/manifests/{bundle}");
+    let requests = test.registry.requests();
+    assert_eq!(
+        requests.iter().filter(|r| **r == fetch).count(),
+        1,
+        "{requests:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_tag_that_is_not_there_is_never_fetched() {
     let test = Test::start().await;
     let root = test.root();
