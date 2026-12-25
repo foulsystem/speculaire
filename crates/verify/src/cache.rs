@@ -22,7 +22,7 @@ use crate::signature::{self, Cache, Entry, Failure, Signatures, Signed, Source};
 use crate::trust::RootHash;
 
 /// The format's version. A file of another is refused whole.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// The size of the trailing SHA-256.
 const CHECKSUM: usize = 32;
@@ -348,7 +348,7 @@ impl Hash {
     }
 }
 
-/// Writes a signature result: its entry, then its result, then what it attests.
+/// Writes a signature result: its entry, then its result, then what it attests, then the packages it lists.
 fn put_signature(out: &mut Vec<u8>, entry: &Entry, kept: &signature::Kept) {
     put_digest(out, &entry.target);
     match &entry.source {
@@ -398,6 +398,18 @@ fn put_signature(out: &mut Vec<u8>, entry: &Entry, kept: &signature::Kept) {
         Some(predicate_type) => {
             out.push(1);
             put_text(out, predicate_type);
+        }
+    }
+    match &kept.packages {
+        None => out.push(0),
+        Some(Ok(packages)) => {
+            out.push(1);
+            let packages = u64::try_from(*packages).expect("a usize fits in a u64");
+            out.extend_from_slice(U64::new(packages).as_bytes());
+        }
+        Some(Err(unparsable)) => {
+            out.push(2);
+            put_text(out, unparsable);
         }
     }
 }
@@ -515,13 +527,24 @@ impl<'a> Reader<'a> {
             1 => Some(self.text("signature attestation")?.to_owned()),
             _ => return Err(Refused::Malformed("signature attestation")),
         };
+        let packages = match self.byte("signature packages")? {
+            0 => None,
+            1 => Some(Ok(usize::try_from(self.u64("signature packages")?)
+                .map_err(|_| Refused::Malformed("signature packages"))?)),
+            2 => Some(Err(self.text("signature packages")?.to_owned())),
+            _ => return Err(Refused::Malformed("signature packages")),
+        };
         Ok((
             Entry {
                 target,
                 source,
                 public_key,
             },
-            signature::Kept { signed, attests },
+            signature::Kept {
+                signed,
+                attests,
+                packages,
+            },
         ))
     }
 }
@@ -575,7 +598,7 @@ mod tests {
         }
     }
 
-    /// A result of each kind, from each source, with and without a key and an attestation.
+    /// A result of each kind, from each source, with and without a key, an attestation and packages.
     fn results() -> HashMap<Entry, signature::Kept> {
         let certificate = Signed::Certificate {
             subject: "https://subject.test".into(),
@@ -611,7 +634,17 @@ mod tests {
                 public_key: (n % 3 == 0).then_some([7; 32]),
             };
             let attests = (n % 2 == 1).then(|| "https://slsa.dev/provenance/v1".to_owned());
-            (entry, signature::Kept { signed, attests })
+            let packages = match n % 3 {
+                0 => None,
+                1 => Some(Ok(n)),
+                _ => Some(Err("not SPDX JSON".to_owned())),
+            };
+            let kept = signature::Kept {
+                signed,
+                attests,
+                packages,
+            };
+            (entry, kept)
         })
         .collect()
     }
@@ -741,8 +774,10 @@ mod tests {
 
         let mut flipped = bytes.clone();
         flipped[bytes.len() / 2] ^= 1;
+        let mut earlier = bytes.clone();
+        earlier[0] = 1;
         let mut later = bytes.clone();
-        later[0] = 2;
+        later[0] = 3;
         let mut longer = bytes.clone();
         longer.push(0);
         let mut no_checksum = bytes[..size_of::<Header>()].to_vec();
@@ -767,7 +802,8 @@ mod tests {
                     expected: size,
                 },
             ),
-            (later, Refused::Version(2)),
+            (earlier, Refused::Version(1)),
+            (later, Refused::Version(3)),
             (vec![2, 0], short(2)),
             (bytes[..40].to_vec(), short(40)),
             (no_checksum, short(85)),
@@ -777,8 +813,8 @@ mod tests {
             assert_eq!(saved(&kept, &signed, now), bytes);
         }
         assert_eq!(
-            Refused::Version(2).to_string(),
-            "format version 2, where this agent reads 1"
+            Refused::Version(3).to_string(),
+            "format version 3, where this agent reads 2"
         );
         assert_eq!(short(1).to_string(), "1 bytes, where 117 are expected");
     }
@@ -843,6 +879,7 @@ mod tests {
         let result = signature::Kept {
             signed: Ok(Signed::Key),
             attests: None,
+            packages: None,
         };
         signatures
             .cache
@@ -851,16 +888,19 @@ mod tests {
             .results
             .insert(entry, result);
         let bytes = saved(&verdicts, &signatures, now);
-        // The header, the target, the source's tag and digests, the key, the result's tag and signer, the attestation.
+        // The header, the target, the source's tag and digests, the key, the result's tag and signer, the attestation, the
+        // packages.
         let source = size_of::<Header>() + 72;
         let key = source + 1 + 2 * 72;
         let (result, signer, attests) = (key + 33, key + 34, key + 35);
+        let packages = attests + 1;
         for (bytes, what) in [
             (tampered(&bytes, source, 2), "signature source"),
             (tampered(&bytes, key, 2), "signature key"),
             (tampered(&bytes, result, 6), "signature result"),
             (tampered(&bytes, signer, 2), "signer"),
             (tampered(&bytes, attests, 2), "signature attestation"),
+            (tampered(&bytes, packages, 3), "signature packages"),
             (twice(&bytes, 81), "signature result saved twice"),
         ] {
             assert_eq!(loaded(&bytes, now).err(), Some(Refused::Malformed(what)));
@@ -1051,7 +1091,17 @@ mod tests {
             public_key: rng.bool().then(|| [rng.u8(..); 32]),
         };
         let attests = rng.bool().then(|| any_text(rng));
-        (entry, signature::Kept { signed, attests })
+        let packages = match rng.u8(0..3) {
+            0 => None,
+            1 => Some(Ok(rng.usize(..))),
+            _ => Some(Err(any_text(rng))),
+        };
+        let kept = signature::Kept {
+            signed,
+            attests,
+            packages,
+        };
+        (entry, kept)
     }
 
     #[test]

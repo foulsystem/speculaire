@@ -21,10 +21,10 @@ use speculaire_artifacts::{Artifact, Kind, Store};
 use speculaire_oci::reference::Digest;
 use speculaire_oci::referrers::Referrer;
 
-use crate::legacy;
 use crate::policy::{Authority, PublicKey, Signer, sha256};
 use crate::statement::Statement;
 use crate::trust::{Absent, RootHash, TrustRoot, chain};
+use crate::{legacy, sbom};
 
 /// The signature results kept at most: past it the cache starts over, and each signature is verified again once.
 const LIMIT: usize = 16_384;
@@ -138,8 +138,8 @@ impl std::error::Error for Unmet {}
 pub(crate) struct Attested {
     /// Who signed it.
     pub(crate) signed: Signed,
-    /// The bundle, in the artifact store: [`Statement::of`] reads its statement.
-    pub(crate) bundle: Digest,
+    /// The packages it lists, when it attests an SBOM.
+    pub(crate) packages: Option<sbom::Count>,
 }
 
 /// Why no check ran: no trust root, or a bundle the artifact store cannot give. Retried, never final (D20).
@@ -169,6 +169,8 @@ pub(crate) struct Kept {
     pub(crate) signed: SignatureResult,
     /// Read whether or not the signature verifies, so that a bundle that fails names the attestation it fails.
     pub(crate) attests: Option<String>,
+    /// The packages listed by the SBOM it attests, counted once the signature verifies.
+    pub(crate) packages: Option<sbom::Count>,
 }
 
 /// One signature of one image, verified by the key of a key authority or else by its certificate.
@@ -314,10 +316,10 @@ impl Signatures {
     ) -> Result<Result<Attested, Failure>, Unverifiable> {
         let mut closest = Failure::Missing;
         // A `.sig` layer signs a simple signing payload, never a statement.
-        for (source, bundle) in sources.iter().filter_map(|source| match source {
-            Source::Bundle { bundle, .. } => Some((source, bundle)),
-            Source::Layer { .. } => None,
-        }) {
+        for source in sources
+            .iter()
+            .filter(|source| matches!(source, Source::Bundle { .. }))
+        {
             let kept = self
                 .signed(store, root, entry(target, source.clone(), signer), signer)
                 .await?;
@@ -328,7 +330,7 @@ impl Signatures {
                 Ok(by) => {
                     return Ok(Ok(Attested {
                         signed: by,
-                        bundle: bundle.clone(),
+                        packages: kept.packages,
                     }));
                 }
                 Err(failure) => closest = closer(closest, failure),
@@ -363,13 +365,24 @@ impl Signatures {
             Source::Bundle { manifest, bundle } => {
                 match blob(store, manifest, bundle, self.max_size).await? {
                     Blob::Kept(bytes) => match parse(&bytes) {
-                        Ok(bundle) => Kept {
-                            signed: verified(root, artifact(&entry.target), &bundle, public_key),
-                            attests: attests(&bundle),
-                        },
+                        Ok(bundle) => {
+                            let result =
+                                verified(root, artifact(&entry.target), &bundle, public_key);
+                            let statement = attests(&bundle);
+                            Kept {
+                                packages: statement
+                                    .as_ref()
+                                    .filter(|_| result.is_ok())
+                                    .and_then(sbom::count),
+                                attests: statement
+                                    .map(|statement| statement.predicate_type().to_owned()),
+                                signed: result,
+                            }
+                        }
                         Err(failure) => Kept {
                             signed: Err(failure),
                             attests: None,
+                            packages: None,
                         },
                     },
                     // Read only to pick the reason, as the predicate type of a bundle that fails (D149).
@@ -380,6 +393,7 @@ impl Signatures {
                         signed: Err(Failure::Oversize(size)),
                         attests: predicate_type
                             .filter(|predicate_type| predicate_type != COSIGN_SIGNATURE),
+                        packages: None,
                     },
                 }
             }
@@ -400,6 +414,7 @@ impl Signatures {
                     Blob::Oversize { size, .. } => Err(Failure::Oversize(size)),
                 },
                 attests: None,
+                packages: None,
             },
         };
         self.keep(root.hash(), entry, kept.clone());
@@ -448,10 +463,9 @@ pub(crate) fn closer(closest: Failure, failure: Failure) -> Failure {
     std::cmp::max_by_key(closest, failure, Failure::closeness)
 }
 
-/// The predicate type of the in-toto statement `bundle` signs, unless it signs none or is a cosign signature (D149).
-fn attests(bundle: &Bundle) -> Option<String> {
-    let statement = Statement::of(bundle)?;
-    (statement.predicate_type() != COSIGN_SIGNATURE).then(|| statement.predicate_type().to_owned())
+/// The in-toto statement `bundle` signs, unless it signs none or is a cosign signature (D149).
+fn attests(bundle: &Bundle) -> Option<Statement<'_>> {
+    Statement::of(bundle).filter(|statement| statement.predicate_type() != COSIGN_SIGNATURE)
 }
 
 /// Verifies `bundle`, the JSON of a Sigstore bundle, as a signature of `target` against `root`, with a transparency log

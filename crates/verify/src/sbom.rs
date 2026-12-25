@@ -11,7 +11,6 @@ use std::num::NonZeroUsize;
 
 use serde::Deserialize;
 use serde::de::IgnoredAny;
-use sigstore_verify::types::Bundle;
 use speculaire_artifacts::{Artifact, Kind, Store};
 use speculaire_oci::reference::Digest;
 use speculaire_oci::referrers::{self, Referrer};
@@ -101,6 +100,23 @@ fn closer(closest: Failure, failure: Failure) -> Failure {
     std::cmp::max_by_key(failure, closest, Failure::closeness)
 }
 
+/// The packages an SBOM lists, or where it fails to parse.
+pub(crate) type Count = Result<usize, String>;
+
+/// The packages of an SBOM counted, [`Failure::Empty`] when it lists none.
+fn listed(count: Count) -> Result<NonZeroUsize, Failure> {
+    NonZeroUsize::new(count.map_err(Failure::Unparsable)?).ok_or(Failure::Empty)
+}
+
+/// The packages of the SBOM `statement` holds, `None` when its predicate type is no SBOM's.
+pub(crate) fn count(statement: &Statement<'_>) -> Option<Count> {
+    let format = Format::of(statement.predicate_type())?;
+    Some(match statement.predicate() {
+        Some(predicate) => format.count(predicate),
+        None => Err("the statement holds no predicate".to_owned()),
+    })
+}
+
 /// An SBOM format, as an SBOM's predicate type names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -128,11 +144,14 @@ impl Format {
     /// [`Failure::Unparsable`] when `document` is not of the format, or of another version, and [`Failure::Empty`]
     /// when it lists no package.
     pub fn packages(self, document: &str) -> Result<NonZeroUsize, Failure> {
-        let count = match self {
-            Self::Spdx => spdx(document)?,
-            Self::CycloneDx => cyclonedx(document)?,
-        };
-        NonZeroUsize::new(count).ok_or(Failure::Empty)
+        listed(self.count(document))
+    }
+
+    fn count(self, document: &str) -> Count {
+        match self {
+            Self::Spdx => spdx(document),
+            Self::CycloneDx => cyclonedx(document),
+        }
     }
 }
 
@@ -166,12 +185,10 @@ struct Relationship<'a> {
 }
 
 /// The packages of the SPDX 2.3 JSON `document` that it does not describe.
-fn spdx(document: &str) -> Result<usize, Failure> {
+fn spdx(document: &str) -> Count {
     let spdx: Spdx<'_> = serde_json::from_str(document).map_err(|e| unparsable("SPDX", &e))?;
     if spdx.version != "SPDX-2.3" {
-        return Err(Failure::Unparsable(
-            "spdxVersion is not SPDX-2.3".to_owned(),
-        ));
+        return Err("spdxVersion is not SPDX-2.3".to_owned());
     }
     let mut described: HashSet<&str> = spdx.describes.iter().map(AsRef::as_ref).collect();
     for relationship in &spdx.relationships {
@@ -205,7 +222,7 @@ struct CycloneDx<'a> {
 }
 
 /// The top-level components of the CycloneDX ≥ 1.4 JSON `document`.
-fn cyclonedx(document: &str) -> Result<usize, Failure> {
+fn cyclonedx(document: &str) -> Count {
     let bom: CycloneDx<'_> =
         serde_json::from_str(document).map_err(|e| unparsable("CycloneDX", &e))?;
     let minor = bom
@@ -213,20 +230,18 @@ fn cyclonedx(document: &str) -> Result<usize, Failure> {
         .strip_prefix("1.")
         .and_then(|minor| minor.parse::<u32>().ok());
     if bom.bom_format != "CycloneDX" || minor.is_none_or(|minor| minor < 4) {
-        return Err(Failure::Unparsable(
-            "bomFormat is not CycloneDX, or specVersion below 1.4".to_owned(),
-        ));
+        return Err("bomFormat is not CycloneDX, or specVersion below 1.4".to_owned());
     }
     Ok(bom.components.len())
 }
 
 /// Where `format` JSON fails to parse, without the document's text.
-fn unparsable(format: &str, e: &serde_json::Error) -> Failure {
-    Failure::Unparsable(format!(
+fn unparsable(format: &str, e: &serde_json::Error) -> String {
+    format!(
         "not {format} JSON at line {} column {}",
         e.line(),
         e.column()
-    ))
+    )
 }
 
 impl Signatures {
@@ -249,28 +264,28 @@ impl Signatures {
         let sources = sources(target, artifacts);
         let mut closest = Failure::Missing;
         for authority in policy.authorities() {
-            for (predicate_type, format) in PREDICATE_TYPES {
-                let result = match self
-                    .attests(
-                        store,
-                        root,
-                        target,
-                        &sources,
-                        &authority.signer,
-                        predicate_type,
-                    )
-                    .await?
-                {
-                    Ok(attested) => {
-                        attestation(store, &attested.bundle, format)
-                            .await?
+            for (predicate_type, _) in PREDICATE_TYPES {
+                let result =
+                    match self
+                        .attests(
+                            store,
+                            root,
+                            target,
+                            &sources,
+                            &authority.signer,
+                            predicate_type,
+                        )
+                        .await?
+                    {
+                        Ok(attested) => attested
+                            .packages
+                            .map_or(Err(Failure::Missing), listed)
                             .map(|packages| Listed {
                                 signed: attested.signed,
                                 packages,
-                            })
-                    }
-                    Err(failure) => Err(Failure::of_attestation(failure)),
-                };
+                            }),
+                        Err(failure) => Err(Failure::of_attestation(failure)),
+                    };
                 match result {
                     Ok(listed) => return Ok(Ok(listed)),
                     Err(failure) => closest = closer(closest, failure),
@@ -357,42 +372,12 @@ async fn layers(
     Ok(Err(closest))
 }
 
-/// The packages of the `format` SBOM the verified bundle `bundle` attests.
-async fn attestation(
-    store: &Store,
-    bundle: &Digest,
-    format: Format,
-) -> Result<Result<NonZeroUsize, Failure>, Unverifiable> {
-    let bytes = read(store, bundle).await?;
-    let bundle = std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|text| Bundle::from_json(text).ok());
-    let predicate = bundle
-        .as_ref()
-        .and_then(Statement::of)
-        .and_then(|statement| statement.predicate());
-    Ok(match predicate {
-        Some(predicate) => format.packages(predicate),
-        None => Err(Failure::Unparsable(
-            "the attestation holds no predicate".to_owned(),
-        )),
-    })
-}
-
 /// The packages of the SBOM the in-toto statement `bytes` holds, [`Failure::Missing`] when it holds none.
 fn statement(bytes: &[u8]) -> Result<NonZeroUsize, Failure> {
-    let Some(statement) = Statement::parse(bytes) else {
-        return Err(Failure::Missing);
-    };
-    let Some(format) = Format::of(statement.predicate_type()) else {
-        return Err(Failure::Missing);
-    };
-    match statement.predicate() {
-        Some(predicate) => format.packages(predicate),
-        None => Err(Failure::Unparsable(
-            "the statement holds no predicate".to_owned(),
-        )),
-    }
+    Statement::parse(bytes)
+        .as_ref()
+        .and_then(count)
+        .map_or(Err(Failure::Missing), listed)
 }
 
 #[cfg(test)]
