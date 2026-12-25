@@ -321,7 +321,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Measured (M6 step 10, kind on arm64, Kubernetes 1.37):** the cold-node pod met `verification pending` twice on containerd 2.3 before the change, 20 s of back-off, and started at its first try after it, counted under `gate_miss`. `speculaire_gate_seconds` p99 under `enforce`, over seven decisions, across runs: `image_id` 40–61 µs on CRI-O 1.37, `nri` 0.07–20 ms on containerd 2.4, `annotation` 0.35–20 ms on containerd 2.3, under the 150 ms bound, half of `gate.wait`. The enforce cases take 44–47 s per leg.
 - **Revisit when:** `cache.bin` (step 12) keeps verdicts over a restart: a cold node then starts from them.
 
-## D175: The containers of NRI `Synchronize` become discovery roots under `trigger="synchronize"`, and the gate warns of each one a verdict does not allow (amends D22, D155, D172; amended by D176)
+## D175: The containers of NRI `Synchronize` become discovery roots under `trigger="synchronize"`, and the gate warns of each one a verdict does not allow (amends D22, D155, D172; amended by D176, D378)
 
 - **Decision:**
   - **Roots:** the gate keeps the containers of the latest `Synchronize`, created, running or paused. It reads each one's identity as for `CreateContainer` (D169, D170), and sends each manifest to the engine as `Asked { by: Asking::Synchronize }`, which discovers it at once, as any root no list named yet. An identity read before the image list (`Identified::Unlisted`) or containerd's image store (`image name not in containerd's image store`) loaded is read again every 100 ms for 5 s, and at each verdict or list kept. A container in an exempt namespace is skipped.
@@ -569,3 +569,13 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
   - Only `Identified::Image` is checked against a config digest, and only CRI-O's path makes one. On containerd each root a policy matches cost a read, a hash and a parse of its index and of its platform manifest, and a root whose platform manifest the node lacks cost them again at every change of the image list.
   - `NodeIdentity` and `node.runtime()` come from the same `Kind`, and the gate refuses a `Configure` naming another runtime, so CRI-O's path never meets an engine that skipped the read. An unrecorded config digest passes the check, so skipping is what a caller asks for, not the default.
 - **Revisit when:** a containerd identity path compares an image with a config digest.
+
+## D378: A running container's root the image list named first is verified under `trigger="synchronize"` too (amends D175)
+
+- **Decision:** when the gate asks for a running container's root that the engine already knows from the image list, and whose discovery has not ended, the root takes the trigger `synchronize`. The list's discovery goes on; the engine starts no second one.
+- **Because:**
+  - D175 holds the list until the gate has asked, but the engine takes in the gate's asks and the list from two channels, in no set order when both are ready, and the hold ends after 5 s. An ask that came second was dropped, and the verification counted under `event`.
+  - `a_pod_running_before_the_agent_starts_…` failed so once on CRI-O 1.36: the agent's one verification counted under `event`, though the gate registers within 15 ms on that node. What delayed the ask was not seen.
+  - D175 found relabelling alone not enough, as a discovery served by the store ends before the ask: the hold stays, and relabelling covers what it lets through.
+- **Cost:** a root whose discovery ended before the ask still counts under `event`. The verdict and the gate's warning are the same under both triggers.
+- **Revisit when:** a running container's first verification counts under `event` again.
