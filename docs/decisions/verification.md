@@ -306,7 +306,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Limit:** the artifacts of a root removed while its own discovery runs stay until that discovery ends.
 - **Revisit when:** discoveries of different roots run in parallel, or a root's own discovery outlasts the 2 s often.
 
-## D145: A bundle is verified once per trust root, with any identity, then matched to each authority (amends D8, D20, D43, D143; amended by D147, D323)
+## D145: A bundle is verified once per trust root, with any identity, then matched to each authority (amends D8, D20, D43, D143; amended by D147, D323, D358)
 
 - **Decision:**
   - `speculaire_verify::Signatures::check` reads each `Kind::Bundle` artifact whose subject is the image, its bundle the manifest's last blob, and returns one result per authority of the policy: who signed the bundle that satisfies it, or why none does. The policy's signature check passes when one authority passes (D11).
@@ -583,3 +583,13 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - The fetcher gives no reason: no holder, no answer, a cut body or a mismatch all mean peers did not give what they named, which upstream settles.
 - **Cost:** a peer that lists a digest no peer gives, or an index naming an attestation upstream lacks, sends each node's discovery of that root upstream, and keeps the root `Unverifiable` while upstream is unreachable; a lister hid only that artifact before.
 - **Revisit when:** peers often name artifacts they cannot give, and the upstream load shows.
+
+## D358: What is kept of an image leaves with it, once a listing says so (amends D145)
+
+- **Decision:** each change of the roots drops the verdicts, config digests and signature results of every image that is neither listed nor fetched, those loaded from `cache.bin` included. While no image is listed, only those of a root the engine knew leave.
+- **Because:**
+  - A verdict loaded for an image removed while the agent was stopped was no root of the engine's: it stayed until the caches were lost, was saved again each time, and counted in `speculaire_verdicts`.
+  - Signature results left only at a new trust root or at 16 384, so a node that churns images encoded and synced those of images long gone at each save (D176).
+  - A manifest fetched before the first listing comes with nothing listed, which says nothing of the images `cache.bin` holds.
+- **Cost:** an image pulled again after it left is verified again, 1.2 ms a bundle (D145).
+- **Revisit when:** nodes often pull again an image they just removed, and its verification shows in `gate.wait`.
