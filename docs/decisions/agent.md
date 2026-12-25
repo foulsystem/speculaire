@@ -423,7 +423,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - One `PrewarmList` and an outbox's 64 waiting images bound what a member pushes (D183). A reference that does not parse would only fail at each agent's pull.
 - **Revisit when:** an operator needs more than 64 images prewarmed.
 
-## D204: The agent raises its open-file limit and makes its run directory private itself (amends D31, D53, D69)
+## D204: The agent raises its open-file limit and makes its run directory private itself (amends D31, D53, D69; amended by D364)
 
 - **Decision:**
   - **Open files:** at start, right after its logs install, the agent raises its soft `RLIMIT_NOFILE` to its hard limit and logs both values once, at `info`. A failure warns and the agent starts. The unit keeps `LimitNOFILE=524288` (D53).
@@ -624,7 +624,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Cost:** a client that holds every slot delays new connections, the kubelet's probes on the status listener included, by up to 10 s per round; it no longer exhausts the agent.
 - **Revisit when:** a cluster's agents need more than 1024 handshakes in flight on one reflector, or the probes time out behind held connections.
 
-## D308: The caches are private, and a path the agent removes lies deep enough (amends D53, D88, D276)
+## D308: The caches are private, and a path the agent removes lies deep enough (amends D53, D88, D276; amended by D364)
 
 - **Decision:**
   - **Modes:** the blob cache and the artifact store make their directory, and its missing parents, 0700, and narrow it to 0700 when it exists (`speculaire_runtime::files::make_private`); the blob cache writes its blobs 0600. The unit sets `StateDirectoryMode=0700` beside `RuntimeDirectoryMode=0700` (D31).
@@ -649,3 +649,11 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - A restart of CRI-O costs a read, and a poll that falls while it is down logs one error and counts one `speculaire_config_reload_failures_total`.
   - CRI-O listens before it restores its containers and answers after (v1.37.5 `cmd/crio/main.go:369,402`): a poll that falls between, more than the read's 5 s limit before the answer, fails, and the next change or SIGHUP reads again.
 - **Revisit when:** a node's CRI-O takes long enough to start that the second cost is met.
+
+## D364: One rule makes the agent's directories private (amends D204, D308)
+
+- **Decision:** the directory of `verify.cache`, the blob cache and the artifact store go through one function, `speculaire_runtime::files::make_private`. It makes a missing directory and its missing parents 0700, and sets an existing one to 0700 when group or others have any access or a special bit is set. A narrower mode stays, also for the caches, which D308 set back to 0700. Anything other than a directory at the path is an error, and keeps its mode.
+- **Because:**
+  - A narrower mode is the admin's choice, and opens the directory to no one else (the user, 2026-12-24).
+  - The agent's own version made one level only: a `verify.cache` two missing levels deep kept its directory missing, so no verdict was ever saved.
+- **Revisit when:** one of the directories needs a mode of its own.

@@ -1,15 +1,14 @@
 //! `cache.bin` (D31, D165, D176): the verdicts and the signature results, loaded before the gate registers, saved at
 //! most once a second while the verdicts change, and once more at stop.
 
-use std::fs::{self, DirBuilder, Permissions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use metrics::counter;
+use speculaire_runtime::files::{Made, make_private};
 use speculaire_verify::cache::{self, Current, Refused};
 use speculaire_verify::{Held, MatchHash, Policies, Signatures, Verdicts};
 use tokio::sync::futures::Notified;
@@ -22,9 +21,6 @@ use crate::telemetry::CACHE_LOADS;
 
 /// The least time between two saves (D31).
 const PERIOD: Duration = Duration::from_secs(1);
-
-/// The mode of the directory of `cache.bin`: the agent's alone (D31, D204).
-const PRIVATE: u32 = 0o700;
 
 /// The caches `cache.bin` holds, where it is, and what keys its verdicts.
 #[derive(Debug, Clone)]
@@ -159,17 +155,6 @@ impl Caches {
     }
 }
 
-/// What [`make_private`] did to a directory.
-#[derive(Debug, PartialEq, Eq)]
-enum Made {
-    /// It was private already.
-    Kept,
-    /// It was missing, and is made private.
-    Created,
-    /// It had this mode, wider than [`PRIVATE`], and is set to it.
-    Narrowed(u32),
-}
-
 /// Makes `dir` private, as systemd's `RuntimeDirectoryMode=0700` did under the unit and a `hostPath` volume does not
 /// (D204); logs what it changed, and warns of a failure, which the next save meets again.
 fn private(dir: &Path) {
@@ -186,22 +171,6 @@ fn private(dir: &Path) {
             warn!(directory = %shown, %error, "the cache directory cannot be made private");
         }
     }
-}
-
-/// Creates `dir` with mode [`PRIVATE`] when it is missing, and sets it to that mode when group or others have any
-/// access, or a special bit is set. A narrower mode is the admin's, and stays.
-fn make_private(dir: &Path) -> io::Result<Made> {
-    // Another error of `stat`, such as a denied search, fails the creation as well.
-    let Ok(metadata) = fs::metadata(dir) else {
-        DirBuilder::new().mode(PRIVATE).create(dir)?;
-        return Ok(Made::Created);
-    };
-    let mode = metadata.permissions().mode() & 0o7777;
-    if mode & !PRIVATE == 0 {
-        return Ok(Made::Kept);
-    }
-    fs::set_permissions(dir, Permissions::from_mode(PRIVATE))?;
-    Ok(Made::Narrowed(mode))
 }
 
 /// When to save: at a change of the verdicts, a [`PERIOD`] at least after the last save, and once more at the stop.

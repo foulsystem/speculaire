@@ -91,18 +91,42 @@ pub fn write_keeping_mode(
     write(path, contents, mode)
 }
 
-/// Makes `dir` and its missing parents with mode 0700, and sets `dir` to 0700 when it existed: a store of what
-/// private images hold, which no other user of the node may read (D308).
+/// What [`make_private`] did to a directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made {
+    /// It was private already.
+    Kept,
+    /// It was missing, and is made with mode 0700.
+    Created,
+    /// It had this wider mode, and is set to 0700.
+    Narrowed(u32),
+}
+
+/// Makes `dir` and its missing parents with mode 0700, or sets `dir` to 0700 when group or others have any access or a
+/// special bit is set: no other user of the node may read what private images hold, nor write the saved verdicts
+/// (D364). A narrower mode is the admin's, and stays.
 ///
 /// # Errors
 ///
-/// When a directory cannot be made or set.
-pub fn make_private(dir: &Path) -> io::Result<()> {
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+/// When a directory cannot be made or set, or `dir` is not a directory.
+pub fn make_private(dir: &Path) -> io::Result<Made> {
+    let existing = std::fs::metadata(dir)
+        .ok()
+        .filter(std::fs::Metadata::is_dir);
+    // A file in the way, or another error of `stat`, such as a denied search, fails the creation as well.
+    let Some(meta) = existing else {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        return Ok(Made::Created);
+    };
+    let mode = meta.mode() & 0o7777;
+    if mode & !0o700 == 0 {
+        return Ok(Made::Kept);
+    }
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    Ok(Made::Narrowed(mode))
 }
 
 /// Makes `dir` and its missing parents, with mode 0755 whatever the umask says.
@@ -187,17 +211,29 @@ mod tests {
     }
 
     #[test]
-    fn a_private_directory_is_made_or_narrowed_to_0700() {
+    fn a_directory_is_made_or_narrowed_to_0700_and_a_narrower_one_stays() {
         let dir = tempfile::tempdir().unwrap();
-        let new = dir.path().join("a/b");
-        make_private(&new).unwrap();
-        assert_eq!(mode(&new), 0o700);
+        let private = dir.path().join("a/b");
+        assert_eq!(make_private(&private).unwrap(), Made::Created);
+        assert_eq!(mode(&private), 0o700);
         assert_eq!(mode(&dir.path().join("a")), 0o700);
-        let old = dir.path().join("c");
-        std::fs::create_dir(&old).unwrap();
-        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
-        make_private(&old).unwrap();
-        assert_eq!(mode(&old), 0o700);
+        for (before, made, after) in [
+            (0o700, Made::Kept, 0o700),
+            (0o500, Made::Kept, 0o500),
+            (0o755, Made::Narrowed(0o755), 0o700),
+            (0o710, Made::Narrowed(0o710), 0o700),
+            (0o701, Made::Narrowed(0o701), 0o700),
+            (0o1700, Made::Narrowed(0o1700), 0o700),
+        ] {
+            std::fs::set_permissions(&private, std::fs::Permissions::from_mode(before)).unwrap();
+            assert_eq!(make_private(&private).unwrap(), made);
+            assert_eq!(mode(&private), after);
+        }
+        let file = dir.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(make_private(&file).is_err());
+        assert_eq!(mode(&file), 0o644);
     }
 
     #[test]
