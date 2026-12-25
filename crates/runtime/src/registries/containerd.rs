@@ -181,7 +181,7 @@ impl Registries for ContainerdRegistries {
             Reference::Digest(_) => Capabilities::PULL,
         };
         Ok(tree
-            .resolve(host, None)
+            .resolve(host)
             .into_iter()
             .filter(|endpoint| {
                 endpoint.capabilities.contains(wanted)
