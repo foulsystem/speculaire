@@ -263,9 +263,11 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - Tokens per host and scope are what registries scope them by; a token kept past `expires_in` fails a pull in the middle, so the client stops using it a tenth early.
   - A relay that served any blob it could fetch would be an open proxy for the registry's credentials; the set of served manifests bounds it to what CRI-O was told to pull.
   - A blob is the only thing that must be whole and right before CRI-O sees its end (D67); holding the last chunk back turns a wrong body into a failed pull that kubelet retries.
-- **Cost:** a second HTTP client stack in the binary (hyper, shared with the mirror), a TLS 1.2 build of rustls in the client, and the aws-lc-rs digest dependency.
+- **Cost:**
+  - A second HTTP client stack in the binary (hyper, shared with the mirror), a TLS 1.2 build of rustls in the client, and the aws-lc-rs digest dependency.
+  - Each request to a registry that challenges with `Basic` goes out twice, first without the login, where containerd sends the login at once to a host that challenged before (v2.4.3 `core/remotes/docker/authorizer.go:121-144`, `:195-209`). The client does not remember the challenge (the user, 2026-12-24): such registries are few and self-hosted, and the password goes only where a 401 asked for it.
 - **Measured (M2 step 06):** the relay spent 3.4, 4.2 and 7.2 ms of CPU per MB (three cold pulls of `nginx:alpine`, 26.3 MB cached, `on_crio_the_relay_costs_at_most_18_ms_of_cpu_per_mb`, CRI-O 1.37 kind node on arm64), inside D67's 10–18 ms. `just fuzz www_authenticate 60`: 263,775 runs, `just fuzz manifest 60`: 182,123 runs, no crash. `just e2e crio 1.37` and `just e2e containerd 2.4` pass, the nine `relay` tests of each. The planted corrupt upstream (a proxy flipping the 100th byte of every blob) leaves the cache empty of that blob and CRI-O without the whole blob.
-- **Revisit when:** `oci-client` streams a body through a hasher with a TLS config per host, or M4's referrers need a client feature this one lacks.
+- **Revisit when:** `oci-client` streams a body through a hasher with a TLS config per host, or M4's referrers need a client feature this one lacks; or pulls from a registry with `Basic` are seen slowed by the second request.
 
 ## D89: A `Registries` trait gives the relay its sources; CRI-O's auth file is the one its own config names (amends D17, D80; amended by D91, D92)
 
