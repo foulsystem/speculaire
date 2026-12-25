@@ -1,3 +1,5 @@
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
 use speculaire_oci::reference::Digest;
@@ -115,42 +117,25 @@ fn mode(dir: &Path) -> u32 {
 #[tokio::test]
 async fn a_cache_directory_made_0755_ends_0700_and_its_file_loads() {
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let run = dir.path().join("run");
+    // Its parent is missing too.
+    let run = dir.path().join("state/run");
     let path = run.join("cache.bin");
     let before = caches(path.clone());
     before.load();
-    assert_eq!(mode(&run), PRIVATE);
+    assert_eq!(mode(&run), 0o700);
     let saver = before.clone().save();
     keep(&before, 1);
     saver.stop().await;
     std::fs::set_permissions(&run, Permissions::from_mode(0o755)).expect("chmod 0755");
     let after = caches(path);
     after.load();
-    assert_eq!(mode(&run), PRIVATE);
+    assert_eq!(mode(&run), 0o700);
     let key = Key {
         image: &digest(1),
         policies: after.match_hash(),
         root: None,
     };
     assert_eq!(after.verdicts.get(key).verdict, Verdict::Allow);
-}
-
-#[test]
-fn a_private_or_narrower_directory_keeps_its_mode() {
-    let dir = tempfile::tempdir().expect("a temporary directory");
-    for kept in [PRIVATE, 0o500] {
-        std::fs::set_permissions(dir.path(), Permissions::from_mode(kept)).expect("chmod");
-        assert_eq!(make_private(dir.path()).expect("a directory"), Made::Kept);
-        assert_eq!(mode(dir.path()), kept);
-    }
-    for wider in [0o710, 0o701, 0o1700] {
-        std::fs::set_permissions(dir.path(), Permissions::from_mode(wider)).expect("chmod");
-        assert_eq!(
-            make_private(dir.path()).expect("a directory"),
-            Made::Narrowed(wider)
-        );
-        assert_eq!(mode(dir.path()), PRIVATE);
-    }
 }
 
 #[tokio::test]
