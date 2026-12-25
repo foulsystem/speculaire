@@ -50,7 +50,10 @@ repository:
     assessments:
       self:
         name: Threat model
-        comment: Who can attack a node that runs speculaire, through what, and which boundary stops it or accepts the risk.
+        comment: |
+          Who can attack a node that runs speculaire, through what, and which boundary stops it or accepts the risk.
+          The OpenSSF Best Practices self-certification, against the Passing criteria, is in progress:
+          https://www.bestpractices.dev/projects/18696
         evidence: https://github.com/foulsystem/speculaire/blob/main/docs/security.md
     # Pull requests and `main` (`just check` in ci.yml, D27, D48), the slow checks of pull requests (deep.yml) and the
     # scheduled runs alert.yml watches (D314).
