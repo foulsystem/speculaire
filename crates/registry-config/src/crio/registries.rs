@@ -315,6 +315,15 @@ fn parse_location(input: &str) -> Result<String, ParseError> {
     Ok(trimmed.to_owned())
 }
 
+/// The location of `registry`; a wildcard entry may have none, so its prefix stands for it.
+fn location_or_prefix(registry: &Registry) -> &str {
+    if registry.endpoint.location.is_empty() {
+        &registry.prefix
+    } else {
+        &registry.endpoint.location
+    }
+}
+
 /// `postProcessRegistries`: prefixes default to locations, entries are checked, the first entry of a prefix wins,
 /// and the result is sorted by prefix.
 fn post_process(
@@ -380,19 +389,12 @@ fn post_process(
             mirror_by_digest_only: entry.mirror_by_digest_only,
         });
     }
-    // Entries of one location may not disagree on `insecure` or `blocked`; a wildcard entry has no location, so
-    // its prefix stands for it.
-    let key = |registry: &Registry| {
-        if registry.endpoint.location.is_empty() {
-            registry.prefix.clone()
-        } else {
-            registry.endpoint.location.clone()
-        }
-    };
+    // Entries of one location may not disagree on `insecure` or `blocked`.
     for registry in &registries {
+        let location = location_or_prefix(registry);
         for other in registries
             .iter()
-            .filter(|other| key(other) == key(registry))
+            .filter(|other| location_or_prefix(other) == location)
         {
             if registry.endpoint.insecure != other.endpoint.insecure {
                 return Err(invalid(format!(
