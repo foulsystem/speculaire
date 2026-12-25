@@ -1,0 +1,7 @@
+crates/registry-config/src/containerd/config.rs:63:5: replace empty -> SecretString with Default::default()
+crates/registry-config/src/containerd/config.rs:917:9: delete match arm "cri" in v1_plugin_name
+crates/registry-config/src/go.rs:212:52: replace | with ^ in unescape
+crates/registry-config/src/go.rs:346:21: replace > with >= in parse_duration
+crates/registry/src/connect.rs:178:9: replace <impl tower::Service<Uri> for Connector>::poll_ready -> Poll<io::Result<()>> with Poll::from(Ok(()))
+crates/registry/src/connect.rs:249:9: replace <impl AsyncWrite for Stream>::poll_flush -> Poll<io::Result<()>> with Poll::from(Ok(()))
+crates/registry/src/connect.rs:256:9: replace <impl AsyncWrite for Stream>::poll_shutdown -> Poll<io::Result<()>> with Poll::from(Ok(()))
