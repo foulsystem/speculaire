@@ -1652,7 +1652,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a mutant that legitimately needs more than 12 GB counts as caught. The variables a test reads must be listed in the step. `sudo` and `systemd-run` are those of GitHub's hosted Ubuntu runners; a self-hosted runner without them fails the shard.
 - **Revisit when:** the runners change size, or a test of the unmutated tree nears the cap.
 
-## D342: Each mutants shard runs two passes, the second without the shard's filter (amends D74, D293)
+## D342: Each mutants shard runs two passes, the second without the shard's filter (amends D74, D293; amended by D359)
 
 - **Decision:** `just mutants-twice`, which `mutants.yml`'s shards and `just mutants-diff` run, tests each mutant its arguments choose against its own package's tests (`--test-workspace=false`), then, when some were missed or timed out, those against every package's. The second pass runs `--iterate` with no filter and no baseline: its `previously_caught.txt` is the tree's whole list (`--list --colors=never`) less the first pass's `missed.txt` and `timeout.txt`, so it tests exactly those. `target/mutants/outcomes.json` holds both passes' counts: the caught and unviable of both, the missed and timed out of the second. It is foulwaf's recipe (its D96), at v0.2.0.
 - **Because:**
@@ -1824,6 +1824,12 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - The same steps, versions and Renovate comments were copied into 14 workflows.
   - The copied comments gave a reason that is gone: `metrics-exporter-prometheus` 0.19.0 compiles its `.proto` with `protox`. `containerd-client`, `crates/nri` and `crates/reflect` are what need `protoc` now.
 - **Revisit when:** no crate runs `protoc` at build time: drop the input.
+
+## D359: `just mutants-twice` leaves cargo-mutants' own files alone (amends D342)
+
+- **Decision:** `just mutants-twice` no longer writes `target/mutants/outcomes.json`, the counts of both passes (the user, 2026-12-24). Its exit code is unchanged, and each pass's `outcomes.json` stays in `mutants.out.old` and `mutants.out`.
+- **Because:** nothing read the file. `mutants.yml` uploads `mutants.out`, and `mutants-nightly.yml` counts from cargo-mutants' files, which exist too when its time limit ends a pass.
+- **Revisit when:** a second reader needs the counts of both passes: move `mutants-nightly.yml`'s count into the recipe.
 
 ## D360: The nightly's e2e legs have 45 minutes, and every leg stops itself three minutes before its limit (amends D272, D350)
 
