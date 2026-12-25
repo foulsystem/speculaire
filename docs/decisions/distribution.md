@@ -468,7 +468,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - `unconfigure` deletes the certificates before CRI-O's 200 ms debounce ends. A pull in that window fails its handshake with the mirror, and CRI-O takes its next source, as with a stopped mirror (D66).
 - **Revisit when:** CRI-O turns `auto_reload_registries` on by default, or drops the watcher.
 
-## D205: On containerd, a peer blob's head goes out at once and its body once checked; blobs in flight count against `blob_cache.max_size` (amends D67, D102; amended by D244, D306)
+## D205: On containerd, a peer blob's head goes out at once and its body once checked; blobs in flight count against `blob_cache.max_size` (amends D67, D102; amended by D244, D306, D366)
 
 - **Decision:**
   - **Head first (containerd):** a `GET` without `Range` of a blob the node lacks is answered `200`, with the size the first peer gave as `Content-Length`, as soon as a peer answers and the space below holds that size. The body waits until the blob is whole in `staging/` and matches its digest, as in D102, then streams from the staging file. When no peer sends it right, D102's 3 rounds over, the body fails before its first byte: hyper resets the connection.
@@ -692,3 +692,11 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - In the client, one bound serves every caller, and the next one.
 - **Cost:** a registry silent for over 30 s in a body that it would have finished fails that pull, which the kubelet retries.
 - **Revisit when:** a registry is seen pausing for longer in a body it finishes.
+
+## D366: A blob cache over its bound evicts to 95 % of it (amends D205)
+
+- **Decision:** a blob kept that takes what is kept and in flight over `blob_cache.max_size` starts an eviction, as before, which now stops at 95 % of the bound instead of at the bound (the user, 2026-12-24). The order of eviction is D67's.
+- **Because:** an eviction first reads and parses the cached manifests of every image CRI-O lists, to evict their blobs last. Stopping at the bound left a full cache full, so each blob kept started another eviction and read them all again. 5 % of the bound, 1 GiB at the default, now takes the next blobs without one.
+- **Cost:** a full cache holds up to 5 % less after an eviction.
+- **Measured:** a bound of 1000 bytes and blobs of 10: after an eviction the next 4 blobs start none, where the first one did (`an_eviction_leaves_room_for_the_next_blobs`, `crates/mirror/src/cache/tests.rs`).
+- **Revisit when:** evictions still follow each other during one pull, or the protected set is kept between evictions.

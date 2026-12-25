@@ -119,8 +119,8 @@
 #zones = "prefer"
 
 [blob_cache]
-# On CRI-O, the bound of the blobs the mirror writes and keeps in directory, the least recently served evicted first
-# (D67, D205, D244).
+# On CRI-O, the bound of the blobs the mirror writes and keeps in directory, the least recently served evicted first,
+# down to 95 % of it (D67, D205, D244, D366).
 #max_size = "20GiB"
 # Where the blob cache keeps the blobs and the manifests the mirror served on CRI-O (D67, D88). Restart.
 # The agent deletes it as it stops after `speculaire unconfigure` (D276), so it lies two directories below `/` at least,
