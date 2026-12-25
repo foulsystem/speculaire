@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/foulsystem/speculaire/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/foulsystem/speculaire/actions/workflows/ci.yml?query=branch%3Amain)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/foulsystem/speculaire/badge)](https://scorecard.dev/viewer/?uri=github.com/foulsystem/speculaire)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18696/badge)](https://www.bestpractices.dev/projects/18696)
 [![Mutants caught](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ffoulsystem%2Fspeculaire%2Fbadges%2Fmutants.json)](https://github.com/foulsystem/speculaire/actions/workflows/mutants-nightly.yml)
 [![License](https://img.shields.io/github/license/foulsystem/speculaire)](LICENSE)
 
@@ -40,6 +41,7 @@ It is inspired by [Spegel](https://github.com/spegel-org/spegel), which it is be
 - [`docs/support.md`](docs/support.md): which versions get fixes and upgrade to which, the supported runtimes and Kubernetes, and the known limits.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md): how it works, and the words it uses.
 - [`docs/decisions/`](docs/decisions/README.md): every design choice and its reason.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): reporting a bug and contributing a change.
 - [`SECURITY.md`](SECURITY.md): reporting a vulnerability.
 
 ## License
