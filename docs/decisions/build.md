@@ -1585,7 +1585,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** D122 or D120 is.
 
 
-## D338: OpenSSF Scorecard scores `main` after each push and weekly, and the README shows the score (amends D27)
+## D338: OpenSSF Scorecard scores `main` after each push and weekly, and the README shows the score (amends D27; amended by D363)
 
 - **Decision:**
   - `scorecard.yml` runs ossf/scorecard-action v2.6.0 on `main` after each push, every Monday at 07:27 UTC and when a branch protection rule changes. It publishes the results to api.scorecard.dev, and a rejected publication fails the run; it uploads the SARIF to code scanning and as an artifact (5 days). It is foulwaf's `scorecard.yml` (foulwaf's D76).
@@ -1828,6 +1828,16 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - The `gh attestation verify --repo` command in the docs of 0.2.0 and 0.2.1 no longer works.
   - A policy that names this repository's `release.yml` as signer has to name both repositories while it covers 0.2 releases.
 - **Revisit when:** spnngl/images or spnngl/charts moves too, or `spnngl/speculaire` is created again, which ends the redirects.
+
+## D363: The project answers the OpenSSF Best Practices criteria from `.bestpractices.json` (amends D338)
+
+- **Decision:**
+  - The project is [18696](https://www.bestpractices.dev/projects/18696) on the OpenSSF Best Practices site and aims at its Passing level, as foulwaf does (foulwaf's D76). The README shows its badge, and `security-insights.yml` names the self-certification.
+  - `.bestpractices.json` holds the proposed answers, each with its evidence; the site reads it from `main`, and the maintainer reviews and saves them there. It leaves out what only the maintainer can answer: what they know of secure design and common errors, and how reports are answered.
+  - `CONTRIBUTING.md` says how to report a bug and contribute a change, which Passing requires; the rules themselves stay in `AGENTS.md`.
+- **Because:** Scorecard's CII-Best-Practices check scores 0 without a registration, and answers kept in the repository are reviewed like code and can be proposed again after a change.
+- **Cost:** an answer whose evidence moves has to be changed in the file and saved again on the site.
+- **Revisit when:** Passing is reached, for Silver; a second maintainer joins, which Gold needs.
 
 ## D353: One local action installs `just` and `protoc` in the workflows (amends D61)
 
