@@ -21,6 +21,8 @@ on:
       - build/Containerfile
       - .github/actions/tools/action.yml
       - .github/workflows/deep.yml
+      # Test code that needs a cluster (D374).
+      - "!e2e/**"
 
 # A new push cancels the running check.
 concurrency:

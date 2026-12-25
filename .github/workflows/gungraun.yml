@@ -2,10 +2,9 @@
 name: gungraun
 
 # The micro-benchmarks' instruction counts and heap allocations (D344): `just bench-micro-diff` runs them on the base,
-# then on the head, in one job on one runner, and writes the table of their difference to the job's summary. On a pull
-# request the base is the tip of the base branch that the merge commit is built on; on main, the commit before the
-# push; by hand, main. On a change to what the benchmarks build or measure. Informational: outside `required`, and the
-# job never fails the run. Wall-clock times are `just bench`'s and `just load`'s (D33, D35).
+# then on the head, in one job on one runner, and writes the table of their difference to the job's summary. On a push
+# to main that changes what the benchmarks build or measure, against the commit before the push; by hand on a branch,
+# against where it left main (D374). Informational: the job never fails the run. Wall-clock times are `just bench`'s and `just load`'s (D33, D35).
 on:
   push:
     branches:
@@ -20,24 +19,12 @@ on:
       - build/bench-micro-diff.jq
       - .github/actions/tools/action.yml
       - .github/workflows/gungraun.yml
-  pull_request:
-    # As `push`'s.
-    paths:
-      - "crates/**"
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - justfile
-      - build/Containerfile
-      - build/bench-micro-diff.jq
-      - .github/actions/tools/action.yml
-      - .github/workflows/gungraun.yml
   workflow_dispatch:
 
-# A new push cancels the running check.
+# One run per commit: a newer push replacing a waiting run would lose its comparison.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
 
 # Each job grants only what it needs.
 permissions: {}
@@ -65,12 +52,13 @@ jobs:
           protoc: ""
       - shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.before }}
         run: |
+          base=${BASE:-$(git merge-base origin/main HEAD)}
           {
-            echo "## Instructions and allocations against ${BASE:-origin/main}"
+            echo "## Instructions and allocations against $base"
             echo
-            just bench-micro-diff "${BASE:-origin/main}"
+            just bench-micro-diff "$base"
           } >> "$GITHUB_STEP_SUMMARY"
       # gungraun's results, Callgrind's and DHAT's files included, for a closer look.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -292,9 +292,9 @@ Histograms are native and served only over protobuf, so Prometheus must have nat
 For contributors. `dependency-review`, a check the `main` ruleset requires, blocks the network but for the GitHub API, the Scorecard API and deps.dev. For a dependency whose repository the GitHub API does not know, it asks deps.dev, and fails with `fetch failed` when deps.dev does not answer. It says nothing about the dependency: rerun the job (`gh run rerun <run-id> --failed`). RustSec advisories against crates already in `Cargo.lock` come from the daily `advisories` run and its issue, outside the required checks (D339).
 
 
-## Pull requests: reading `gungraun`'s table
+## Contributors: reading `gungraun`'s table
 
-For contributors. On a pull request that changes `crates/` or the build, the `gungraun` job runs the micro-benchmarks of the base, then of the head, on one runner, and writes their table to the job's summary: instructions (Callgrind), then bytes and blocks allocated (DHAT), each with its change against the base (D344). It fails nothing.
+On a push to `main` that changes `crates/` or the build, the `gungraun` job runs the micro-benchmarks of the commit before, then of the new one, on one runner, and writes their table to the job's summary: instructions (Callgrind), then bytes and blocks allocated (DHAT), each with its change against the base (D344). It fails nothing. Pull requests do not run it (D374): for a change about speed or memory, run `gh workflow run gungraun.yml --ref <branch>`, which compares the branch with where it left `main`.
 
 - A count compares only with one from the same runner and Valgrind: the table's own base, not another run's numbers, nor a laptop's. `just bench-micro-diff` on a Mac runs arm64, whose counts are not compared.
 - How much a row's instructions move on its own depends on its kind (D344): `decide_annotation` and `identity_check` up to about 0.3 % (their count holds a gRPC round trip to the fake containerd's thread); `save_10k` up to about 0.15 % (it sorts a `HashMap`'s entries, whose order changes each run); every other row under 0.1 %. Bytes and blocks do not move. A change past that is the code's.
