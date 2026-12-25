@@ -1,12 +1,14 @@
 name: ci
 
-# The check (`just check`), the musl binaries, the dependency checks, the oracle and e2e, on each pull request and
-# each push to main; `required` is the one check the ruleset requires (D27, D48). Jobs ported from dedens `.github/workflows/ci.yml` at v0.1.0-131-gfd00747.
+# The check (`just check`), the musl binaries, the dependency checks, the oracle and e2e, on each push to main, and by
+# hand on a branch; a pull request runs the jobs its changes need, never e2e (D374). `required` is the one check the
+# ruleset requires (D27, D48). Jobs ported from dedens `.github/workflows/ci.yml` at v0.1.0-131-gfd00747.
 on:
   push:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
 
 # A new push to a pull request cancels its running checks. On main one run goes on and the newest push waits behind
 # it; a newer push replaces the waiting one (D160).
@@ -21,6 +23,35 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The jobs to skip: none, but on a pull request (D374).
+  changes:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.skip.outputs.skip }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its parents, the first of which is the base.
+          fetch-depth: 2
+      - id: skip
+        shell: bash
+        run: |
+          skip='[]'
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # A moved file counts at both paths.
+            skip=$(git diff --name-only --no-renames HEAD^1 HEAD | build/ci-skip.sh)
+          fi
+          echo "skip=$skip" | tee -a "$GITHUB_OUTPUT"
+
   # On the runner, with prebuilt tools at build/Containerfile's versions (D58).
   check:
     runs-on: ubuntu-26.04
@@ -67,6 +98,8 @@ jobs:
   # (D289). It uploads the report as an artifact; `coverage-upload` sends it, so the job that runs the repository's code
   # holds no write permission (D72).
   coverage:
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip), 'coverage') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -131,6 +164,8 @@ jobs:
 
   # The static-PIE binaries we ship (musl.yml). Later jobs take the artifacts.
   musl:
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip), 'musl') }}
     permissions:
       contents: read
     uses: ./.github/workflows/musl.yml
@@ -138,7 +173,8 @@ jobs:
   # The distribution-spec conformance suite against the mirror of each binary `musl` built (D85), apart from `musl`, so
   # that e2e does not wait for it.
   conformance:
-    needs: musl
+    needs: [changes, musl]
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip), 'conformance') }}
     strategy:
       fail-fast: false
       matrix:
@@ -175,12 +211,13 @@ jobs:
       - run: just conformance
 
   # Build matrix and dependency checks: platform-independent, Linux only. `deny` checks licenses, bans and sources;
-  # advisories.yml checks RustSec advisories, outside `required` (D339).
+  # advisories.yml checks RustSec advisories, outside `required` (D339). `deny` always runs, the others with `coverage`.
   deps:
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
-        recipe: [hack, msrv, minimal-versions, deny]
+        recipe: ${{ fromJSON(contains(fromJSON(needs.changes.outputs.skip), 'coverage') && '["deny"]' || '["hack", "msrv", "minimal-versions", "deny"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -222,36 +259,37 @@ jobs:
         run: just vet
 
   # The suites on a kind cluster per leg of D63's matrix (e2e.yml), with the binary this run built (D27), in the IPv4
-  # pass. Pull requests keep the newest containerd and the newest CRI-O (D113); main adds the suite of the previous
-  # release's agent (D239). The prewarm and zones suites and the dual-stack pass run nightly (e2e-nightly.yml), to keep
-  # each leg under 18 minutes (D272).
+  # pass, not on pull requests (D374). The prewarm and zones suites and the dual-stack pass run nightly
+  # (e2e-nightly.yml), to keep each leg under 18 minutes (D272).
   e2e:
-    needs: musl
+    needs: [changes, musl]
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip), 'e2e') }}
     permissions:
       contents: read
     uses: ./.github/workflows/e2e.yml
     with:
       install: unit
-      skip: ${{ github.event_name == 'pull_request' && 'previous prewarm zones' || 'prewarm zones' }}
-      exclude: ${{ github.event_name == 'pull_request' && '[{"leg":{"newest":false}}]' || '[]' }}
+      skip: prewarm zones
 
-  # The same suites with the agents as the chart's pods (D208): the newest containerd on x86_64 for pull requests, the
-  # newest containerd and CRI-O on both architectures on main. e2e-nightly.yml runs every leg and every suite. The
-  # zones, prewarm, verify and relay suites run nightly, the unit legs running verify and relay, to keep each leg under
-  # 21 minutes (D272).
+  # The same suites with the agents as the chart's pods (D208): the newest containerd and CRI-O on both architectures,
+  # not on pull requests (D374). e2e-nightly.yml runs every leg and every suite. The zones, prewarm, verify and relay
+  # suites run nightly, the unit legs running verify and relay, to keep each leg under 21 minutes (D272).
   e2e-daemonset:
-    needs: musl
+    needs: [changes, musl]
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip), 'e2e-daemonset') }}
     permissions:
       contents: read
     uses: ./.github/workflows/e2e.yml
     with:
       install: daemonset
       skip: zones prewarm verify relay
-      exclude: ${{ github.event_name == 'pull_request' && '[{"leg":{"newest":false}},{"leg":{"runtime":"crio"}},{"platform":{"os":"ubuntu-26.04-arm"}}]' || '[{"leg":{"newest":false}}]' }}
+      exclude: '[{"leg":{"newest":false}}]'
 
   # The Go test oracle (D29): built, vetted and tested in the pinned Go image, then the Rust differential tests that ask
   # it (D70) on the runner.
   oracle:
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip), 'oracle') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -273,10 +311,10 @@ jobs:
       - run: just oracle
 
   # The one check the ruleset requires (D48): matrix legs are named after their values, so requiring them would break
-  # whenever a matrix changes.
+  # whenever a matrix changes. A skipped job passes only if `changes` skipped it (D374).
   required:
     if: always()
-    needs: [check, coverage, coverage-upload, musl, conformance, deps, oracle, e2e, e2e-daemonset]
+    needs: [changes, check, coverage, coverage-upload, musl, conformance, deps, oracle, e2e, e2e-daemonset]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
@@ -286,9 +324,11 @@ jobs:
         with:
           egress-policy: audit
 
-      - name: Every job passed
+      - name: Every job passed or was not needed
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          failed=$(jq -r 'to_entries[] | select(.value.result != "success") | "::error::\(.key): \(.value.result)"' <<< "$NEEDS")
+          failed=$(jq -r '(.changes.outputs.skip // "[]" | fromjson) as $skip | to_entries[]
+            | select(.value.result != "success" and (.value.result != "skipped" or all($skip[] != .key; .)))
+            | "::error::\(.key): \(.value.result)"' <<< "$NEEDS")
           [ -z "$failed" ] || { echo "$failed"; exit 1; }

@@ -2,13 +2,14 @@
 # `betterleaks-github`, `e2e-nightly`, `fuzz`, `load`, `mutants-nightly`, `next-runtimes`, `rapx`, `scale` or
 # `scorecard` opens it, or comments on it, and the next passing scheduled run closes it. The run's page links its
 # artifacts, the crashing inputs of `fuzz` among them. It reads the run's metadata only and checks out nothing. A new
-# scheduled workflow joins the list below.
+# scheduled workflow joins the list below. `ci` is watched on its pushes to main, where alone e2e runs (D374).
 name: alert
 
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] runs no code and reads no artifact of the run it follows
-    workflows: [advisories, bench, betterleaks-github, e2e-nightly, fuzz, load, mutants-nightly, next-runtimes, rapx, scale, scorecard]
+    workflows: [advisories, bench, betterleaks-github, ci, e2e-nightly, fuzz, load, mutants-nightly, next-runtimes, rapx, scale, scorecard]
     types: [completed]
+    branches: [main]
 
 # One update at a time per workflow, so two runs never open two issues; none is cancelled.
 concurrency:
@@ -21,7 +22,7 @@ jobs:
   issue:
     # A cancelled or skipped run says nothing about the code.
     if: >-
-      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.event == (github.event.workflow_run.name == 'ci' && 'push' || 'schedule') &&
       contains(fromJSON('["success", "failure", "timed_out"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -31,6 +32,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       WORKFLOW: ${{ github.event.workflow_run.name }}
+      KIND: ${{ github.event.workflow_run.event == 'push' && 'Pushed' || 'Scheduled' }}
       CONCLUSION: ${{ github.event.workflow_run.conclusion }}
       RUN_URL: ${{ github.event.workflow_run.html_url }}
     steps:
@@ -40,7 +42,7 @@ jobs:
           egress-policy: audit
 
       - run: |
-          title="Scheduled $WORKFLOW fails"
+          title="$KIND $WORKFLOW fails"
           issue="$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
             | jq -r --arg title "$title" 'map(select(.title == $title)) | first | .number // empty')"
           if [ "$CONCLUSION" = success ]; then
@@ -48,5 +50,5 @@ jobs:
           elif [ -n "$issue" ]; then
             gh issue comment "$issue" --body "Fails again ($CONCLUSION): $RUN_URL"
           else
-            gh issue create --title "$title" --body "The scheduled run fails ($CONCLUSION): $RUN_URL"
+            gh issue create --title "$title" --body "The run on main fails ($CONCLUSION): $RUN_URL"
           fi

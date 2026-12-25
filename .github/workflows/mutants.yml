@@ -15,6 +15,8 @@ on:
       - .github/actions/tools/action.yml
       - .github/workflows/mutants.yml
       - justfile
+      # Test code that needs a cluster (D374).
+      - "!e2e/**"
 
 # A new push cancels the running check.
 concurrency:
