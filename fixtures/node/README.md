@@ -28,3 +28,4 @@ Recorded from:
 - `0.1.3`: `ghcr.io/spnngl/images/speculaire:0.1.3@sha256:c4ad3b3b72d34b4b592a0cdb7f3e3282752346fcb3efdc477516ac3bb9fde4fb`
 - `0.2.0`: `ghcr.io/spnngl/images/speculaire:0.2.0@sha256:ee9d28eb850fb7ca8edb45931f06e6fc88533513994e7b2ff241864f7b421850`
 - `0.2.1`: `ghcr.io/spnngl/images/speculaire:0.2.1@sha256:c4572b135633f9314d2e99d7e81b89e4c3c44c751f6b71abed2f7e7ad0aa06b9`
+- `0.3.0`: `ghcr.io/spnngl/images/speculaire:0.3.0@sha256:31d223fb6bc107fe055937bfb0ec463d25b4b7103423c801802d7362db81d17c`

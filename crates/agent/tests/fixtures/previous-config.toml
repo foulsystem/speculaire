@@ -58,7 +58,8 @@
 # The TUF repository of the root, when none is pinned (D143). Restart.
 #tuf_url = "https://tuf-repo-cdn.sigstore.dev"
 # Where the TUF metadata is kept, served when the repository cannot be reached until it expires (D143). Restart.
-# The agent deletes it as it stops after `speculaire unconfigure` (D276).
+# The agent deletes it as it stops after `speculaire unconfigure` (D276), so it lies two directories below `/` at least,
+# three below `/etc`, `/usr` and `/var` (D308).
 #tuf_cache = "/var/lib/speculaire/tuf"
 # How often the TUF metadata is refreshed, in seconds (D143). Restart.
 #tuf_refresh = 21600
@@ -66,18 +67,20 @@
 #stale_max = 3600
 # Where the verdicts and the signature results are saved across a restart, on a tmpfs cleared at reboot. The agent
 # creates the directory, or narrows it to 0700 (D31, D176, D204). Restart.
-# The agent deletes it as it stops after `speculaire unconfigure` (D276).
+# The agent deletes it as it stops after `speculaire unconfigure` (D276), so it lies two directories below `/` at least,
+# three below `/etc`, `/usr` and `/var` (D308).
 #cache = "/run/speculaire/cache.bin"
 
 [sbom]
 # The largest SBOM, or other artifact blob, the agent fetches and reads; a larger one is rejected by its listed size
-# (D12, D150).
+# (D12, D150). Restart.
 #max_size = "64MiB"
 
 [artifacts]
 # Where the artifact store keeps the signatures and attestations discovery fetched, laid out as the blob cache is
 # (D121), while their images are listed (D131). Restart.
-# The agent deletes it as it stops after `speculaire unconfigure` (D276).
+# The agent deletes it as it stops after `speculaire unconfigure` (D276), so it lies two directories below `/` at least,
+# three below `/etc`, `/usr` and `/var` (D308).
 #directory = "/var/lib/speculaire/artifacts"
 # How long after a manifest is fetched through the mirror the store keeps what it names, unless an image listed names it,
 # in seconds (D153). Restart.
@@ -90,8 +93,13 @@
 #registries = ["docker.io", "registry.k8s.io", "quay.io", "ghcr.io"]
 # Where `speculaire configure` puts the mirror's CA and certificates, and the agent reads them (D14, D82). Restart.
 #directory = "/var/lib/speculaire/mirror"
-# Whether a tag pull asks the peers that hold the tag before upstream; any node can name any image for a tag (D123).
+# Whether a tag pull asks the peers that hold the tag before upstream; served only when upstream's check names the
+# digest they resolve it to, unless check_access is off (D123, D331).
 #resolve_tags = true
+# Whether a manifest from the node or from peers is served only when upstream gives it to the node's own credentials.
+# Off, any pod runs any image another pod pulled with a pull secret, and any node can name any image for a tag: only
+# where every pod may pull every image (D298, D310, D331).
+#check_access = true
 
 [peer]
 # "auto" is the local IP of the reflector connection on port 7481; or an ip:port (D36, D56). Restart.
@@ -111,11 +119,12 @@
 #zones = "prefer"
 
 [blob_cache]
-# On CRI-O, the bound of the blobs the mirror writes and keeps in directory, the least recently served evicted first
-# (D67, D205, D244).
+# On CRI-O, the bound of the blobs the mirror writes and keeps in directory, the least recently served evicted first,
+# down to 95 % of it (D67, D205, D244, D366).
 #max_size = "20GiB"
 # Where the blob cache keeps the blobs and the manifests the mirror served on CRI-O (D67, D88). Restart.
-# The agent deletes it as it stops after `speculaire unconfigure` (D276).
+# The agent deletes it as it stops after `speculaire unconfigure` (D276), so it lies two directories below `/` at least,
+# three below `/etc`, `/usr` and `/var` (D308).
 #directory = "/var/lib/speculaire/blobs"
 
 [metrics]

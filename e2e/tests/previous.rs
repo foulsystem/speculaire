@@ -1,7 +1,7 @@
 //! The previous release's agent among the agents and reflectors under test (D197, D239): A, the second worker, runs
 //! [`PREVIOUS`]'s. B fetches from A an image A announced, A fetches from B one B announced, a prewarm the reflectors
 //! push reaches A, and A warns about a table it does not know. Then the agent under test starts on the state A's
-//! left, and keeps the store (D262). On the IPv4 pass of the unit only: D197 asks for one pass, and the chart's pods run one
+//! left, and keeps the store and the verdicts (D262). On the IPv4 pass of the unit only: D197 asks for one pass, and the chart's pods run one
 //! image.
 //!
 //! [`PREVIOUS`]: e2e::node::PREVIOUS
@@ -57,7 +57,7 @@ fn with_previous(test: impl FnOnce(&Nodes)) {
 
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
-fn the_release_under_test_keeps_the_store_the_previous_release_left_and_discards_its_verdicts() {
+fn the_release_under_test_keeps_the_store_and_the_verdicts_the_previous_release_left() {
     let Some(nodes) = nodes() else {
         return;
     };
@@ -87,8 +87,7 @@ fn the_release_under_test_keeps_the_store_the_previous_release_left_and_discards
     drop(previous);
 
     let loads = LOADS.map(|series| nodes.metric(&nodes.a, series));
-    // 0.2.1 writes `cache.bin` in format 1, which format 2 discards (D370): both load once `PREVIOUS` writes format 2.
-    assert_eq!(loads, [1.0, 0.0, 0.0, 1.0], "{LOADS:?} on {}", nodes.a);
+    assert_eq!(loads, [1.0, 0.0, 1.0, 0.0], "{LOADS:?} on {}", nodes.a);
     assert_eq!(
         nodes.sh(&nodes.a, &stat),
         inode,
