@@ -161,7 +161,7 @@ A reflector ends an agent's `Announce` stream with a `Refused` frame naming the 
 | `identity` | The `Hello` names another node than the TLS certificate's (D16) | Find the node: a bug, or a node forging announcements |
 | `version` | The agent speaks a protocol version the reflector does not accept: below the floor, 2, or above the reflector's own (D263) | Upgrade the reflectors first |
 | `address` | The peer address is not an IP literal with a port | Report a bug |
-| `size` | A frame's length is over 4 MiB | Report a bug |
+| `size` | A frame's length is over 64 KiB, 19 times the largest an agent sends (D372) | Report a bug |
 | `digests` | The node announces more than 100k digests | Prune the node's images, or report it if it holds that many legitimately |
 | `malformed` | A frame does not decode, or holds a message the protocol does not allow there, such as a second `Hello`, a string that is not a digest, or a zone that is not a label value | Report a bug |
 
