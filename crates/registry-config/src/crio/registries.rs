@@ -19,7 +19,7 @@ use toml::de::{DeTable, DeValue};
 use super::Context;
 use super::configfile::{self, Wanted};
 use crate::ParseError;
-use crate::error::from_toml;
+use crate::error::{from_toml, without_userinfo};
 use crate::fold::{equal_fold, fold_fields, table_at};
 
 /// The credential helper that stands for the credential files.
@@ -308,7 +308,8 @@ fn parse_location(input: &str) -> Result<String, ParseError> {
     let trimmed = input.trim_end_matches('/');
     if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         return Err(invalid(format!(
-            "invalid location '{input}': URI schemes are not supported"
+            "invalid location '{}': URI schemes are not supported",
+            without_userinfo(input)
         )));
     }
     Ok(trimmed.to_owned())

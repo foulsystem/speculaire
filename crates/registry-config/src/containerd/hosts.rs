@@ -18,7 +18,7 @@ use serde::Deserialize;
 use toml::de::DeTable;
 
 use crate::ParseError;
-use crate::error::from_toml;
+use crate::error::{from_toml, without_userinfo};
 use crate::fold::{fold_fields, go_toml, table_at, tables_in};
 use crate::go::{clean_path, is_localhost, parse_duration, parse_url, split_host_port};
 use crate::header::{HeaderValue, Headers};
@@ -324,6 +324,7 @@ fn host_config(
             format!("https://{server}")
         };
         let url = parse_url(&url).map_err(|e| {
+            let url = without_userinfo(&url);
             ParseError::new(at("server"), format!("unable to parse server {url}: {e}"))
         })?;
         host.scheme = url.scheme;

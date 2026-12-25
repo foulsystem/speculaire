@@ -35,7 +35,7 @@ enum Mode {
     Fragment,
 }
 
-/// Go's `url.Parse`.
+/// Go's `url.Parse`. An error quotes no part of `raw`, unlike Go's: it may be one of a password (D37).
 pub(crate) fn parse_url(raw: &str) -> Result<Url, Refused> {
     let (without_fragment, fragment) = match raw.split_once('#') {
         Some((url, fragment)) => (url, Some(fragment)),
@@ -141,9 +141,8 @@ fn parse_host(scheme: &str, host: &str) -> Result<String, Refused> {
         } else {
             last
         };
-        let colon_port = &host[i..];
-        if !valid_optional_port(colon_port) {
-            return Err(refuse(format!("invalid port {colon_port:?} after host")));
+        if !valid_optional_port(&host[i..]) {
+            return Err(refuse("invalid port after host"));
         }
     }
     unescape(host, Mode::Host)
@@ -156,7 +155,7 @@ fn parse_ip_literal(host: &str) -> Result<String, Refused> {
     };
     let colon_port = &host[close + 1..];
     if !valid_optional_port(colon_port) {
-        return Err(refuse(format!("invalid port {colon_port:?} after host")));
+        return Err(refuse("invalid port after host"));
     }
     let colon_port = unescape(colon_port, Mode::Host)?;
     let hostname = &host[1..close];
@@ -204,12 +203,11 @@ fn unescape(s: &str, mode: Mode) -> Result<String, Refused> {
                     .and_then(hex)
                     .zip(bytes.get(i + 2).copied().and_then(hex));
                 let Some((high, low)) = digits else {
-                    let escape: String = s[i..].chars().take(3).collect();
-                    return Err(refuse(format!("invalid URL escape {escape:?}")));
+                    return Err(refuse("invalid URL escape"));
                 };
                 let escape = &s[i..i + 3];
                 if mode == Mode::Host && high < 8 && escape != "%25" {
-                    return Err(refuse(format!("invalid URL escape {escape:?}")));
+                    return Err(refuse("invalid URL escape"));
                 }
                 let value = u8::try_from(high << 4 | low).unwrap_or_default();
                 if mode == Mode::Zone
@@ -217,17 +215,14 @@ fn unescape(s: &str, mode: Mode) -> Result<String, Refused> {
                     && value != b' '
                     && host_byte_refused(value)
                 {
-                    return Err(refuse(format!("invalid URL escape {escape:?}")));
+                    return Err(refuse("invalid URL escape"));
                 }
                 out.push(value);
                 i += 3;
             }
             c => {
                 if matches!(mode, Mode::Host | Mode::Zone) && c < 0x80 && host_byte_refused(c) {
-                    return Err(refuse(format!(
-                        "invalid character {:?} in host name",
-                        char::from(c)
-                    )));
+                    return Err(refuse("invalid character in host name"));
                 }
                 out.push(c);
                 i += 1;
