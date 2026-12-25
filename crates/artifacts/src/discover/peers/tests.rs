@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use futures_util::future::BoxFuture;
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
-use serde_json::{Value, json};
+use serde_json::json;
 use speculaire_mirror::fetch::{Fetcher, Holder, Lookup};
 use speculaire_mirror::listed::Listed;
 use speculaire_mirror::peer::{Uploads, serve};
@@ -22,7 +22,7 @@ use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
 
-use super::super::tests::{NAME, SETTINGS, Test};
+use super::super::tests::{NAME, SETTINGS, Test, descriptor, digest_of};
 use super::*;
 use crate::discover::{Error, Limits, Reason};
 use crate::store::{Artifact, Kind, Store};
@@ -80,14 +80,6 @@ impl Lookup for Script {
         };
         Box::pin(std::future::ready(holders))
     }
-}
-
-fn digest_of(bytes: &[u8]) -> Digest {
-    speculaire_oci::hash::of("sha256", bytes).unwrap()
-}
-
-fn descriptor(media_type: &str, digest: &Digest, size: usize) -> Value {
-    json!({"mediaType": media_type, "digest": digest.to_string(), "size": size})
 }
 
 /// A cluster whose nodes serve peer APIs until the test ends.

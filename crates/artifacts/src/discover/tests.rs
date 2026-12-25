@@ -178,11 +178,11 @@ impl Content for Nothing {
     }
 }
 
-fn digest_of(bytes: &[u8]) -> Digest {
+pub(super) fn digest_of(bytes: &[u8]) -> Digest {
     speculaire_oci::hash::of("sha256", bytes).unwrap()
 }
 
-fn descriptor(media_type: &str, digest: &Digest, size: usize) -> Value {
+pub(super) fn descriptor(media_type: &str, digest: &Digest, size: usize) -> Value {
     json!({"mediaType": media_type, "digest": digest.to_string(), "size": size})
 }
 
