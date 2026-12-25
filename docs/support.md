@@ -1,6 +1,6 @@
 # Support
 
-Which speculaire releases get fixes, which upgrade to which, and which runtimes and Kubernetes each runs on (D40, D266). The README, `SECURITY.md` and `docs/operations.md` point here and state no version of their own. Releases are the [GitHub releases](https://github.com/spnngl/speculaire/releases), the first 0.1.0 (D228).
+Which speculaire releases get fixes, which upgrade to which, and which runtimes and Kubernetes each runs on (D40, D266). The README, `SECURITY.md` and `docs/operations.md` point here and state no version of their own. Releases are the [GitHub releases](https://github.com/foulsystem/speculaire/releases), the first 0.1.0 (D228).
 
 ## Releases
 

@@ -31,19 +31,21 @@ A chart minor follows a speculaire minor, and its `appVersion` names the specula
 
 The chart's [README](https://github.com/spnngl/charts/tree/main/charts/speculaire#install) names every value. A live key, the policy included, reaches the agents without a restart, a restart key with `kubectl rollout restart` of both DaemonSets ([`operations.md` § Changing the config and the policy](operations.md#changing-the-config-and-the-policy)).
 
-speculaire's image is `ghcr.io/spnngl/images/speculaire`, which spnngl/images builds, signs and attests (D194). To check one before you run it, add a policy naming its signer to the file `verify.policy` names (D142), such as spnngl/images's own [`containers/speculaire/policy.yaml`](https://github.com/spnngl/images/blob/main/containers/speculaire/policy.yaml) (its build workflow, its provenance and an SBOM; D199), and run `speculaire verify ghcr.io/spnngl/images/speculaire@<digest>` (D156). On a node, the agent applies the same policy to each pull of that image. With the chart, put it in `config.policy`: under `enforce` the agents gate the uninstall hook's pods, which run that image (D212). `ghcr.io/spnngl/speculaire` holds unsigned `dev-<commit>` images, for development and tests only.
+speculaire's image is `ghcr.io/spnngl/images/speculaire`, which spnngl/images builds, signs and attests (D194). To check one before you run it, add a policy naming its signer to the file `verify.policy` names (D142), such as spnngl/images's own [`containers/speculaire/policy.yaml`](https://github.com/spnngl/images/blob/main/containers/speculaire/policy.yaml) (its build workflow, its provenance and an SBOM; D199), and run `speculaire verify ghcr.io/spnngl/images/speculaire@<digest>` (D156). On a node, the agent applies the same policy to each pull of that image. With the chart, put it in `config.policy`: under `enforce` the agents gate the uninstall hook's pods, which run that image (D212). `ghcr.io/foulsystem/speculaire` holds unsigned `dev-<commit>` images, for development and tests only.
 
 ## systemd unit
 
-1. Download the assets of the version's [GitHub release](https://github.com/spnngl/speculaire/releases) (D252): `speculaire-<version>-<arch>-unknown-linux-musl` for the node's `x86_64` or `aarch64`, `speculaire.service` and `SHA256SUMS`, and check them:
+1. Download the assets of the version's [GitHub release](https://github.com/foulsystem/speculaire/releases) (D252): `speculaire-<version>-<arch>-unknown-linux-musl` for the node's `x86_64` or `aarch64`, `speculaire.service` and `SHA256SUMS`, and check them:
 
    ```sh
    sha256sum --check --ignore-missing SHA256SUMS
    for asset in speculaire-<version>-<arch>-unknown-linux-musl speculaire.service; do
-     gh attestation verify "$asset" --repo spnngl/speculaire \
-       --signer-workflow spnngl/speculaire/.github/workflows/release.yml --source-ref refs/tags/v<version>
+     gh attestation verify "$asset" --owner foulsystem \
+       --signer-workflow foulsystem/speculaire/.github/workflows/release.yml --source-ref refs/tags/v<version>
    done
    ```
+
+   0.2.0 and 0.2.1 were released from `spnngl/speculaire`, before the repository moved (D362): for them, write `spnngl` for `foulsystem` in both options.
 
    The binary is also the one the signed image `ghcr.io/spnngl/images/speculaire:<version>` runs: `cmp` it with the image's `/usr/bin/speculaire` to tie the two. Install the binary as `/usr/bin/speculaire` (mode 0755) and the unit as `/usr/lib/systemd/system/speculaire.service` (mode 0644), then run `systemctl daemon-reload`. `/etc/speculaire/config.toml` holds your settings; `packaging/config.toml` at the version's tag lists each with its default. Installing touches no runtime config (D55).
 2. Run `speculaire configure` as root, with the runtime running. It finds the runtime by its socket (D84), creates the mirror certificates in `/var/lib/speculaire/mirror/`, and adds the mirror entry first in each `hosts.toml` under containerd's `config_path`, creating `_default/hosts.toml` (D82). On CRI-O it writes `/etc/containers/registries.conf.d/99-speculaire.conf`, which copies your entry of each registry in `mirror.registries` and each prefix of your `registries.conf` with the mirror first, and the certificates in `/etc/containers/certs.d/127.0.0.1:7480/`, then runs `systemctl reload crio` (D66, D83). With `auto_reload_registries = true` under `[crio.image]`, CRI-O reads the drop-in when it changes, and `configure` runs no `systemctl` (D201). It prints each file it changes and any registry or directory it leaves alone, and running it again changes nothing. It changes nothing, naming the file, when a `hosts.toml` is not TOML, has a table of yours named like the mirror, a `host` key in another case, or a `[host.""]` as its first host table, which containerd ignores there and would read after the mirror's: remove that table (D82, D101). `--runtime containerd` or `--runtime cri-o` skips the socket probe, for an image build. Then `speculaire check-config` checks the config and the node as the agent will at start, and prints which way the node reloads its registry config, on a `reload:` line.

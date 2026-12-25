@@ -637,19 +637,24 @@ musl target:
         sh "{{ target }}"
 
 # Checks a release's assets (D252): SHA256SUMS, the build provenance of release.yml on each file, and each binary
-# against `/usr/bin/speculaire` of spnngl/images's image of that version, per platform. Needs gh and the container
-# engine. Check the assets of a release: just release-check 0.2.0
+# against `/usr/bin/speculaire` of spnngl/images's image of that version, per platform. 0.2.0 and 0.2.1 are signed as
+# spnngl/speculaire, and their attestations stayed with that account (D362). Needs gh and the container engine.
+# Check the assets of a release: just release-check 0.2.0
 release-check version:
     #!/usr/bin/env bash
     set -euo pipefail
     dir="target/release-check/{{ version }}"
     rm -rf "$dir"
     mkdir -p "$dir"
-    gh release download "v{{ version }}" --repo spnngl/speculaire --dir "$dir"
+    case '{{ version }}' in
+        0.2.0 | 0.2.1) owner=spnngl ;;
+        *) owner=foulsystem ;;
+    esac
+    gh release download "v{{ version }}" --repo foulsystem/speculaire --dir "$dir"
     (cd "$dir" && sha256sum -c SHA256SUMS)
     for asset in "$dir"/*; do
-        gh attestation verify "$asset" --repo spnngl/speculaire \
-            --signer-workflow spnngl/speculaire/.github/workflows/release.yml --source-ref "refs/tags/v{{ version }}"
+        gh attestation verify "$asset" --owner "$owner" \
+            --signer-workflow "$owner/speculaire/.github/workflows/release.yml" --source-ref "refs/tags/v{{ version }}"
     done
     for platform in amd64:x86_64 arm64:aarch64; do
         image="$dir/image-${platform%%:*}"
