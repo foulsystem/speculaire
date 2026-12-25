@@ -643,7 +643,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Measured:** not benchmarked: the honest path reads one header of the `HEAD` D310 already sends and compares two digests.
 - **Revisit when:** a registry in use sends no `Docker-Content-Digest`, or the `HEAD`'s form differs from the runtime's; or CRI-O nodes holding images of a shared config fail pulls by tag during upstream outages.
 
-## D337: The blob cache syncs a blob's data before its rename, off CRI-O's path, and not the directory after it (amends D67)
+## D337: The blob cache syncs a blob's data before its rename, off CRI-O's path, and not the directory after it (amends D67; amended by D367)
 
 - **Decision:**
   - `Writer::commit` syncs the temporary file's data (`sync_data`) after its flush and before the rename into `blobs/`. The directory is not synced after the rename.
@@ -700,3 +700,11 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** a full cache holds up to 5 % less after an eviction.
 - **Measured:** a bound of 1000 bytes and blobs of 10: after an eviction the next 4 blobs start none, where the first one did (`an_eviction_leaves_room_for_the_next_blobs`, `crates/mirror/src/cache/tests.rs`).
 - **Revisit when:** evictions still follow each other during one pull, or the protected set is kept between evictions.
+
+## D367: On CRI-O, a manifest is kept off CRI-O's path, as a blob is (amends D337)
+
+- **Decision:** the relay answers a manifest from upstream or a peer at once, and writes and syncs it to the blob cache on a task of its own. What is below it is learnt before the answer, so the blobs CRI-O asks for next are served whether the manifest is kept yet or not. D337's rules for a commit that fails, or that shutdown cuts, hold for it.
+- **Because:** each manifest not kept yet, two in a pull of an index, made CRI-O wait for a file's creation, sync and rename. One pull asks for each manifest once: CRI-O's copy keeps the manifests it read (v1.37.5 `vendor/go.podman.io/image/v5/internal/image/unparsed.go`, `Manifest`), so it does not wait for the relay's.
+- **Cost:** a second request for the manifest before its commit ends goes to peers or upstream again. CRI-O makes one when it retries a failed image pull as an artifact (v1.37.5 `internal/storage/image.go:1013-1046`).
+- **Measured:** not the gain: no bench pulls through the CRI-O relay (D337).
+- **Revisit when:** a pull is seen fetching one manifest twice.

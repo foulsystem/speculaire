@@ -473,7 +473,7 @@ async fn read(answer: Answer) -> Option<Got> {
     Some(got)
 }
 
-/// Whether the cache keeps `digest` within 5 s: the relay keeps a blob on a task of its own once its body ended (D337).
+/// Whether the cache keeps `digest` within 5 s: the relay keeps what it serves on a task of its own (D337, D367).
 async fn keeps(relay: &Relay, digest: &Digest) -> bool {
     for _ in 0..5000 {
         if relay.cache().contains(digest) {
@@ -655,13 +655,15 @@ async fn a_manifest_by_tag_is_resolved_upstream_served_with_its_digest_and_kept(
     let node = Node::new().await;
     let image = Image::new(&node.registry, &[1000, 2000]);
     let relay = node.relay(1 << 30);
-    let got = read(
-        relay
-            .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
-            .await,
-    )
-    .await
-    .unwrap();
+    let answer = relay
+        .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
+        .await;
+    // On the test's one thread, the task that keeps the manifest runs only once the test yields (D367).
+    assert!(
+        !relay.cache().contains(&image.manifest_digest),
+        "the answer waited for the manifest to be kept"
+    );
+    let got = read(answer).await.unwrap();
     assert_eq!(got.status, StatusCode::OK);
     assert_eq!(got.body, image.manifest);
     assert_eq!(
@@ -677,7 +679,7 @@ async fn a_manifest_by_tag_is_resolved_upstream_served_with_its_digest_and_kept(
         image.manifest.len().to_string()
     );
     assert!(got.error.is_none());
-    assert!(relay.cache().contains(&image.manifest_digest));
+    assert!(keeps(&relay, &image.manifest_digest).await);
     // Upstream was asked with the Accept CRI-O sent.
     assert_eq!(node.registry.requests(), ["GET /v2/app/web/manifests/1.0"]);
     // By digest, the relay serves its own copy: nothing more goes upstream.
@@ -738,7 +740,14 @@ async fn a_kept_manifest_of_another_size_is_written_again_when_served() {
     .await
     .unwrap();
     assert_eq!(got.body, image.manifest);
-    assert_eq!(std::fs::read(&kept).unwrap(), image.manifest);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::fs::read(&kept).unwrap() != image.manifest {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the torn manifest stayed"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
 }
 
 #[tokio::test]
@@ -796,6 +805,7 @@ async fn a_blob_is_served_only_below_a_manifest_the_relay_served_and_is_fetched_
     )
     .await
     .unwrap();
+    assert!(keeps(&relay, &image.manifest_digest).await);
     // The manifest, its config and its 2 layers (D273).
     crate::fetch::tests::assert_counted(&handle, &["speculaire_relay_known_digests 4"]);
     // A blob that no manifest points to is not served, though it exists upstream.
@@ -927,6 +937,7 @@ async fn the_blobs_below_a_manifest_served_from_the_cache_are_served_too() {
             metrics::Source::Upstream
         };
         assert_eq!(got.source, from);
+        assert!(keeps(&relay, &image.manifest_digest).await);
         let got = read(
             relay
                 .pull(pull(Kind::Blob, &by(&config), false, None))
@@ -950,6 +961,7 @@ async fn a_blob_whose_bytes_are_not_its_digest_is_never_sent_whole_and_never_kep
     )
     .await
     .unwrap();
+    assert!(keeps(&relay, &image.manifest_digest).await);
     let layer = sha(&image.layers[0]);
     // A proxy flips a byte in the middle.
     let mut flipped = image.layers[0].to_vec();
@@ -1028,6 +1040,7 @@ async fn a_blob_cut_short_by_upstream_is_not_kept() {
     )
     .await
     .unwrap();
+    assert!(keeps(&relay, &image.manifest_digest).await);
     let layer = sha(&image.layers[0]);
     let mut reply = Reply::ok(image.layers[0].clone());
     reply.cut = true;
@@ -1190,8 +1203,8 @@ async fn a_tag_and_the_manifests_below_it_come_from_peers_before_upstream() {
         .unwrap();
     assert_eq!(got.source, metrics::Source::Peer);
     assert!(got.body == image.manifest.as_ref(), "the manifest differs");
-    assert!(relay.cache().contains(&index_digest));
-    assert!(relay.cache().contains(&image.manifest_digest));
+    assert!(keeps(&relay, &index_digest).await);
+    assert!(keeps(&relay, &image.manifest_digest).await);
     let got = read(relay.pull(pull(Kind::Blob, &by(&layer), false, None)).await)
         .await
         .unwrap();
@@ -1585,6 +1598,7 @@ async fn a_listed_image_protects_its_config_and_every_layer_below_its_manifest()
     )
     .await
     .unwrap();
+    assert!(keeps(&relay, &image.manifest_digest).await);
     relay.listed().read().await;
     let want: HashSet<Digest> = std::iter::once(&image.config)
         .chain(&image.layers)
@@ -1612,6 +1626,7 @@ async fn above_the_bound_the_blobs_of_unlisted_images_go_before_those_of_listed_
         )
         .await
         .unwrap();
+        assert!(keeps(&relay, &image.manifest_digest).await);
         for blob in std::iter::once(&image.config).chain(&image.layers) {
             read(
                 relay
@@ -1655,6 +1670,7 @@ async fn above_the_bound_the_blobs_of_unlisted_images_go_before_those_of_listed_
     )
     .await
     .unwrap();
+    assert!(keeps(&relay, &sha(&other_manifest)).await);
     for blob in [&other_config, &other_layer] {
         read(
             relay
@@ -1711,6 +1727,7 @@ async fn the_blobs_of_listed_images_go_least_recently_served_first() {
     )
     .await
     .unwrap();
+    assert!(keeps(&relay, &image.manifest_digest).await);
     // Served in the order of the manifest, the last layer last.
     for blob in std::iter::once(&image.config).chain(&image.layers) {
         read(
@@ -1818,6 +1835,7 @@ async fn a_blob_that_runs_past_its_manifests_size_is_cut_and_not_kept() {
     )
     .await
     .unwrap();
+    assert!(keeps(&relay, &image.manifest_digest).await);
     let got = read(relay.pull(pull(Kind::Blob, &by(&layer), false, None)).await)
         .await
         .unwrap();
@@ -1886,6 +1904,7 @@ async fn a_tag_from_peers_that_upstream_does_not_name_comes_from_upstream() {
         assert_eq!(got.source, metrics::Source::Upstream);
         assert!(got.body == moved.as_ref(), "upstream's index");
         assert_eq!(node.registry.requests(), asked);
+        assert!(keeps(&relay, &sha(&moved)).await);
         assert!(
             !relay.cache().contains(&sha(&held)),
             "the peer's is not kept"
