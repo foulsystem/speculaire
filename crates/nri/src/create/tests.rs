@@ -54,6 +54,14 @@ fn container(rng: &mut fastrand::Rng) -> api::Container {
         state: rng.i32(0..5),
         labels: map(rng),
         annotations: map(rng),
+        mounts: (0..rng.usize(0..4))
+            .map(|_| api::Mount {
+                destination: word(rng),
+                r#type: word(rng),
+                source: word(rng),
+                options: (0..rng.usize(0..4)).map(|_| word(rng)).collect(),
+            })
+            .collect(),
         image: rng.bool().then(|| api::Image {
             name: word(rng),
             digest: word(rng),
@@ -89,7 +97,7 @@ fn request(rng: &mut fastrand::Rng) -> Vec<u8> {
         }
         if rng.bool() {
             let mut container = container(rng).encode_to_vec();
-            container.extend(unknown(rng, 7));
+            container.extend(unknown(rng, 10));
             prost::encoding::bytes::encode(CONTAINER, &container, &mut bytes);
         }
         bytes.extend(unknown(rng, 3));
@@ -145,12 +153,19 @@ fn a_field_read_refuses_what_prost_refuses() {
     // An annotation, field 6, of the pod and of the container, whose key is not UTF-8.
     let pod_annotation = [0x0a, 5, 0x32, 3, 0x0a, 1, 0xff];
     let container_annotation = [0x12, 5, 0x32, 3, 0x0a, 1, 0xff];
+    // A container's mount, field 9: its source, field 3, then an option, field 4, not UTF-8; and the mount a varint.
+    let mount_source = [0x12, 5, 0x4a, 3, 0x1a, 1, 0xff];
+    let mount_option = [0x12, 5, 0x4a, 3, 0x22, 1, 0xff];
+    let mount_varint = [0x12, 2, 0x48, 1];
     for bytes in [
         &namespace[..],
         &name,
         &image,
         &pod_annotation,
         &container_annotation,
+        &mount_source,
+        &mount_option,
+        &mount_varint,
     ] {
         assert!(Request::read(bytes).is_err(), "{bytes:?}");
         assert!(CreateContainerRequest::decode(bytes).is_err(), "{bytes:?}");

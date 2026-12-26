@@ -205,6 +205,18 @@ pub fn agrees(read: &create::Request<'_>, decoded: &api::CreateContainerRequest)
                 .iter()
                 .all(|(key, value)| annotations.get(key) == Some(value.as_str()))
     }
+    fn same_mounts(mounts: create::Mounts<'_>, decoded: &[api::Mount]) -> bool {
+        mounts.iter().count() == decoded.len()
+            && mounts.iter().zip(decoded).all(|(mount, decoded)| {
+                mount.destination == decoded.destination
+                    && mount.kind == decoded.r#type
+                    && mount.source == decoded.source
+                    && mount
+                        .options
+                        .iter()
+                        .eq(decoded.options.iter().map(String::as_str))
+            })
+    }
     let pods = match (read.pod, &decoded.pod) {
         (None, None) => true,
         (Some(pod), Some(decoded)) => {
@@ -221,6 +233,7 @@ pub fn agrees(read: &create::Request<'_>, decoded: &api::CreateContainerRequest)
             container.id == decoded.id
                 && container.name == decoded.name
                 && same(container.annotations, &decoded.annotations)
+                && same_mounts(container.mounts, &decoded.mounts)
                 && container.image == create::Container::from(decoded).image
         }
         _ => false,
