@@ -672,3 +672,34 @@ async fn a_manifest_the_node_holds_and_does_not_clear_is_checked_once() {
     assert!(matches!(local.pull(pull).await, Answer::Missing));
     assert_eq!(upstream.seen().len(), 1, "one check upstream");
 }
+
+/// An index however long opens [`MAX_VOUCHED`] of the manifests it lists, so that one pull does not fill the checks kept
+/// and empty them of every other image's verdict (D387).
+#[tokio::test]
+async fn a_long_index_leaves_the_checks_of_other_images_kept() {
+    let upstream = Upstream::new(401);
+    upstream.answer(TAG, 200);
+    let clearance = checking(&upstream).await;
+    assert!(clearance.open(NAME, Reference::Tag("1")).await);
+    upstream.seen();
+    let child = |at: usize| format!("sha256:{at:064x}");
+    let listed: Vec<String> = (0..=MAX_SEEN)
+        .map(|at| format!(r#"{{"digest":"{}","size":1}}"#, child(at)))
+        .collect();
+    let index = format!(
+        r#"{{"schemaVersion":2,"manifests":[{}]}}"#,
+        listed.join(",")
+    );
+    let long = "reg.test/app/long";
+    clearance.vouch(long, &Digest::parse(DIGEST).unwrap(), index.as_bytes());
+    // The other image's verdict is still kept: no check.
+    assert!(clearance.open(NAME, Reference::Tag("1")).await);
+    assert_eq!(upstream.seen(), Vec::<String>::new());
+    // The first manifests listed are open, the next ones checked when asked.
+    let last = child(MAX_VOUCHED - 1);
+    assert!(clearance.open(long, Reference::Digest(&last)).await);
+    assert_eq!(upstream.seen(), Vec::<String>::new());
+    let next = child(MAX_VOUCHED);
+    assert!(!clearance.open(long, Reference::Digest(&next)).await);
+    assert_eq!(upstream.seen().len(), 1);
+}
