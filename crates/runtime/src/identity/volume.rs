@@ -69,20 +69,32 @@ fn is_hex(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// The layer whose mount `path` is bound from, in `mountinfo` (`proc_pid_mountinfo(5)`): the one mounted from the same
-/// device, as each overlay is a device of its own. None when the mount is out of the agent's sight, as in a pod.
+/// The top layer of the image that `path` is bound from, in `mountinfo` (`proc_pid_mountinfo(5)`): the first `lowerdir`
+/// of the overlay below the bind, `<root>/overlay/<layer>/diff` (go.podman.io/storage v1.63.0
+/// `drivers/overlay/overlay.go`). The image's own mount is not looked for: CRI-O's storage makes its directory a private
+/// mount, so the agent's unit does not see it. None when the bind is out of the agent's sight, as in a pod.
 pub(crate) fn bound_layer<'a>(mountinfo: &'a str, path: &str) -> Option<&'a str> {
-    // `<id> <parent> <major:minor> <root> <mount point> …`
-    let mounts = || {
-        mountinfo.lines().filter_map(|line| {
-            let mut fields = line.split(' ').skip(2);
-            Some((fields.next()?, fields.next()?, fields.next()?))
-        })
-    };
-    let (bound, ..) = mounts().rfind(|&(.., point)| point == path)?;
-    mounts()
-        .filter(|&(device, root, _)| device == bound && root == "/")
-        .find_map(|(.., point)| layer(point))
+    // `<id> <parent> <major:minor> <root> <mount point> <options> … - <type> <source> <super options>`
+    let bind = mountinfo
+        .lines()
+        .rfind(|line| line.split(' ').nth(4) == Some(path))?;
+    let (_, filesystem) = bind.split_once(" - ")?;
+    let mut fields = filesystem.split(' ');
+    if fields.next() != Some("overlay") {
+        return None;
+    }
+    let top = fields
+        .nth(1)?
+        .split(',')
+        .find_map(|option| option.strip_prefix("lowerdir="))?
+        .split(':')
+        .next()?;
+    // Relative to the directory of layers when the options would not fit a page.
+    let directory = top.strip_suffix("/diff")?;
+    let layer = directory
+        .rsplit_once('/')
+        .map_or(directory, |(_, layer)| layer);
+    is_hex(layer).then_some(layer)
 }
 
 #[cfg(test)]
@@ -160,19 +172,33 @@ mod tests {
         }
     }
 
+    /// The lines are those the agent's unit saw on CRI-O 1.37.5: no line has the image's own mount.
     #[test]
-    fn a_bound_path_leads_to_the_layer_mounted_from_its_device() {
+    fn a_bound_path_leads_to_the_top_layer_of_the_overlay_below_it() {
         let root = "/var/lib/containers/storage/overlay";
-        let other = "9".repeat(64);
+        let lower = "9".repeat(64);
         let mountinfo = format!(
-            "1291 1290 0:180 / {root}/{other}/merged ro,relatime shared:319 - overlay overlay rw\n\
-             1300 1290 0:333 / {root}/{HEX}/merged ro,relatime shared:377 - overlay overlay ro\n\
-             1329 1278 0:333 /bin /run/userdata/subpath1 ro,relatime shared:378 - overlay overlay ro\n\
-             1330 1278 254:1 /srv /run/userdata/subpath2 ro,relatime - ext4 /dev/vda1 rw\n"
+            "1191 1190 254:1 {root} {root} ro,nosuid,relatime shared:318 - ext4 /dev/vda1 rw,discard\n\
+             1075 1179 0:348 /bin /run/userdata/one ro,relatime shared:372 master:371 - overlay overlay \
+             ro,lowerdir={root}/{HEX}/diff:{root}/{HEX}/empty,redirect_dir=on,nouserxattr\n\
+             1076 1179 0:349 /etc /run/userdata/two ro,relatime shared:373 - overlay overlay \
+             ro,lowerdir={root}/{HEX}/diff:{root}/{lower}/diff,redirect_dir=on\n\
+             1077 1179 0:350 /etc /run/userdata/relative ro,relatime - overlay overlay \
+             ro,lowerdir={HEX}/diff:{lower}/diff\n\
+             1078 1179 0:351 / /run/userdata/other ro,relatime - overlay overlay ro,lowerdir=/srv/{HEX}/data\n\
+             1079 1179 254:1 /srv /run/userdata/disk ro,relatime - ext4 /dev/vda1 rw,lowerdir={root}/{HEX}/diff\n"
         );
-        assert_eq!(bound_layer(&mountinfo, "/run/userdata/subpath1"), Some(HEX));
-        assert_eq!(bound_layer(&mountinfo, "/run/userdata/subpath2"), None);
-        assert_eq!(bound_layer(&mountinfo, "/run/userdata/subpath3"), None);
-        assert_eq!(bound_layer("", "/run/userdata/subpath1"), None);
+        for (path, layer) in [
+            ("one", Some(HEX)),
+            ("two", Some(HEX)),
+            ("relative", Some(HEX)),
+            ("other", None),
+            ("disk", None),
+            ("missing", None),
+        ] {
+            let path = format!("/run/userdata/{path}");
+            assert_eq!(bound_layer(&mountinfo, &path), layer, "{path}");
+        }
+        assert_eq!(bound_layer("", "/run/userdata/one"), None);
     }
 }
