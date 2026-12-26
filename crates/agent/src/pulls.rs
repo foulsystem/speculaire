@@ -2,7 +2,8 @@
 //! through the mirror like any pull (D51, D188).
 //!
 //! One pull runs at a time, fresh pushes first, in the order they came. A push of an image the runtime lists, or that
-//! is queued, pulling, waiting for a retry or pulled within [`RELIST`], is dropped. No pull starts while the image
+//! is queued, pulling, waiting for a retry or pulled within [`RELIST`], is dropped, and so is one past [`MAX_QUEUED`]
+//! queued (D389). No pull starts while the image
 //! filesystem is fuller than `prewarm.max_disk_percent`. A failed or skipped pull is retried after a backoff from 30 s
 //! to 10 minutes, or at once on a member's next `PrewarmList`, while some member's latest list names the image.
 //!
@@ -23,7 +24,7 @@ use std::time::Duration;
 use metrics::counter;
 use speculaire_oci::reference::Reference;
 use speculaire_reflect::client::Pushed;
-use speculaire_reflect::push::{PrewarmList, Push};
+use speculaire_reflect::push::{LIST_CAP, PrewarmList, Push};
 use speculaire_runtime::cri;
 use speculaire_runtime::images::RELIST;
 use speculaire_runtime::pull::Pull;
@@ -39,6 +40,8 @@ use crate::telemetry::PREWARM_PULLS;
 const FIRST_BACKOFF: Duration = Duration::from_secs(30);
 /// The longest wait between retries.
 const MAX_BACKOFF: Duration = Duration::from_mins(10);
+/// How many pushed images wait for their pull at most: four lists' worth (D389).
+const MAX_QUEUED: usize = 4 * LIST_CAP;
 
 /// What runs once a pull of the image went through, before the next pull starts.
 pub(crate) type Then =
@@ -266,6 +269,9 @@ impl State {
                     if held && !self.pinned.contains(&image) && named(&self.lists, &image) {
                         return vec![Pinning::Pin(image)];
                     }
+                } else if self.queue.len() >= MAX_QUEUED {
+                    counter!(PREWARM_PULLS, "result" => "dropped").increment(1);
+                    debug!(%image, member, "dropped a prewarm past the queue's bound");
                 } else {
                     self.queue.push_back(image);
                 }

@@ -250,7 +250,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - Docker Hub counts manifest `GET`s against its pull limit, and not `HEAD`s; a tag that moved upstream would otherwise stay cold until the list changed.
 - **Revisit when:** a list grows past what one resolution a second per entry can follow, or an agent's restart mid-wave shows in upstream pulls.
 
-## D188: An agent pulls what members push through its runtime's CRI, one image at a time, below a disk limit (amends D34, D39, D47, D51, D90, D184; amended by D191, D195)
+## D188: An agent pulls what members push through its runtime's CRI, one image at a time, below a disk limit (amends D34, D39, D47, D51, D90, D184; amended by D191, D195, D389)
 
 - **Decision:**
   - **Pull:** the agent pulls a pushed image with CRI `PullImage` on the runtime's socket, the same call on containerd and CRI-O, behind the `Pull` trait a `Node` hands out (D90). The request carries no credentials: a registry that needs them is prewarmed only where the registry config holds them (D17). A pull is cut after 30 minutes.
@@ -549,3 +549,10 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - An empty digest is 2 bytes on the wire and a 24-byte `String` once decoded: at 4 MiB, one frame of one node became 50 MB, and each connection could hold 4 MiB of an unfinished frame for 40 s, against D206's goal of 384 MiB. At 64 KiB a decode stays under 1 MB.
 - **Cost:** a release that raises `SNAPSHOT_CHUNK` must stay under the limit of the reflectors it meets; a test keeps a chunk under an eighth of it.
 - **Revisit when:** an agent must send a message over 8 KiB.
+
+## D389: An agent queues at most 256 pushed images (amends D188)
+
+- **Decision:** the prewarm worker keeps at most 256 pushed images waiting for their pull, four times the 64 of a `PrewarmList` (D183). A `Prewarm` that comes while 256 wait counts `dropped`, as one of an image listed or in flight does (D188), and is not retried: it comes again with the image's next wave, or when the agent's stream to a member opens again (D186).
+- **Because:** the worker reads the channel while a pull runs, for up to 30 minutes, so that a push never holds a stream (D184, D188), and its queue had no bound: a member, or whoever holds a control-plane node's key, could grow the memory of every agent without end, each push also scanning the whole queue, until the kernel killed the agent and with it the node's gate (review of 2026-12-26, `the_queue_is_bounded_and_a_push_past_it_is_dropped`). `docs/security.md` accepts that a member makes every agent pull, at the cost of link and disk; it did not accept memory. Members push the images of their `prewarm.images`, at most 64 each and the same on every member but during a change of it, so 256 is not met.
+- **Cost:** an agent that 256 images wait on loses the pushes past them until the image's next wave or its next stream (D186).
+- **Revisit when:** `LIST_CAP` grows, or a cluster's members hold more than four different lists at once.
