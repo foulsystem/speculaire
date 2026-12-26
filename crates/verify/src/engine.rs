@@ -654,7 +654,7 @@ impl<D: Discover> Engine<D> {
             .get(&digest)
             .is_some_and(|root| root.trigger == Trigger::Reverify)
         {
-            self.verify(&digest).await;
+            self.verify(&digest, None).await;
         }
     }
 
@@ -721,7 +721,7 @@ impl<D: Discover> Engine<D> {
             }
         }
         for digest in changed {
-            self.verify(&digest).await;
+            self.verify(&digest, None).await;
         }
     }
 
@@ -796,7 +796,7 @@ impl<D: Discover> Engine<D> {
         match discovered {
             Ok(()) => {
                 root.discovered = true;
-                self.verify(digest).await;
+                self.verify(digest, None).await;
             }
             // The engine's own retries pace those of a root it waits on.
             Err(e) if !root.discovered && !root.asking && root.retry_at.is_none() => {
@@ -819,14 +819,15 @@ impl<D: Discover> Engine<D> {
             }
             (Ask::Discover, _) => {
                 root.discovered = true;
-                self.verify(digest).await;
+                self.verify(digest, None).await;
             }
             // Upstream adding nothing leaves the rejection as the store's artifacts give it.
-            (Ask::Again, answer) => {
-                if let Err(e) = answer {
-                    info!("discovery of {digest} upstream once more: {e}");
-                }
-                self.verify(digest).await;
+            (Ask::Again, Ok(())) => self.verify(digest, None).await,
+            // Upstream failing has not answered: it is asked at the next try (D382).
+            (Ask::Again, Err(e)) => {
+                info!("discovery of {digest} upstream once more: {e}");
+                root.asked_again = false;
+                self.verify(digest, Some(&e)).await;
             }
         }
     }
@@ -853,20 +854,13 @@ impl<D: Discover> Engine<D> {
             }
         }
         for digest in due {
-            self.verify(&digest).await;
+            self.verify(&digest, None).await;
         }
     }
 
     /// Keeps each key of `digest` unverifiable as its discovery failed, and schedules the next try.
     fn unverified(&mut self, digest: &Digest, error: &Error) {
-        let at = match error {
-            // A rate limit is upstream's to set (D38).
-            Error::Unverifiable {
-                reason: Reason::RateLimited { .. },
-                retry_at,
-            } => Some(*retry_at),
-            _ => None,
-        };
+        let at = floor(error);
         let started = Instant::now();
         let Some(root) = self.roots.get_mut(digest) else {
             return;
@@ -915,24 +909,17 @@ impl<D: Discover> Engine<D> {
             .ok_or_else(|| "artifacts not recorded".to_owned())
     }
 
-    /// Verifies each key of `digest` over its recorded artifacts, and keeps what it came to. While discovery runs for
-    /// the engine it does nothing: the answer verifies.
-    #[instrument(name = "verification", level = "debug", skip_all, fields(image = %digest))]
-    async fn verify(&mut self, digest: &Digest) {
-        let Some(root) = self
-            .roots
-            .get(digest)
-            .filter(|root| !root.keys.is_empty() && !root.asking)
-        else {
-            return;
-        };
-        let started = Instant::now();
-        let held = self.held.clone();
-        let trust = self.trust_hash();
+    /// What the policies of each of `groups` come to over the artifacts recorded for `digest`. With `outage`, the
+    /// failure of upstream asked once more, a policy that fails is unverifiable for it (D382).
+    async fn outcomes(
+        &self,
+        digest: &Digest,
+        groups: &[Group<'_>],
+        outage: Option<&Error>,
+    ) -> Vec<Outcome> {
         let artifacts = self.recorded(digest).await;
-        let groups = groups(&self.policies, &root.names);
         let mut outcomes = Vec::with_capacity(groups.len());
-        for group in &groups {
+        for group in groups {
             let outcome = match &artifacts {
                 Ok(artifacts) => {
                     let store = self.discovery.store();
@@ -942,14 +929,35 @@ impl<D: Discover> Engine<D> {
                         digest,
                         artifacts,
                         &group.policies,
-                        held.as_deref(),
+                        self.held.as_deref(),
                     )
                     .await
                 }
                 Err(reason) => Outcome::Unverifiable(reason.clone()),
             };
-            outcomes.push(outcome);
+            outcomes.push(match (outcome, outage) {
+                (Outcome::Fail(_), Some(error)) => Outcome::Unverifiable(undiscovered(error)),
+                (outcome, _) => outcome,
+            });
         }
+        outcomes
+    }
+
+    /// Verifies each key of `digest` over its recorded artifacts, and keeps what it came to. While discovery runs for
+    /// the engine it does nothing: the answer verifies. `outage` is the failure of upstream asked once more.
+    #[instrument(name = "verification", level = "debug", skip_all, fields(image = %digest))]
+    async fn verify(&mut self, digest: &Digest, outage: Option<&Error>) {
+        let Some(root) = self
+            .roots
+            .get(digest)
+            .filter(|root| !root.keys.is_empty() && !root.asking)
+        else {
+            return;
+        };
+        let started = Instant::now();
+        let trust = self.trust_hash();
+        let groups = groups(&self.policies, &root.names);
+        let outcomes = self.outcomes(digest, &groups, outage).await;
         let failed = outcomes
             .iter()
             .any(|outcome| matches!(outcome, Outcome::Fail(_)));
@@ -977,9 +985,12 @@ impl<D: Discover> Engine<D> {
             ));
         }
         let retry_at = if unverifiable {
-            retry(root, None)
+            retry(root, outage.and_then(floor))
         } else {
-            root.failures = 0;
+            // An outage's tries back off until upstream answers.
+            if !asking_again {
+                root.failures = 0;
+            }
             root.retry_at = None;
             None
         };
@@ -1030,6 +1041,17 @@ impl<D: Discover> Engine<D> {
         for (state, count) in self.verdicts.counts() {
             metrics::verdicts(state, count);
         }
+    }
+}
+
+/// The time upstream's rate limit sets for the next try (D38), when `error` is one.
+fn floor(error: &Error) -> Option<Instant> {
+    match error {
+        Error::Unverifiable {
+            reason: Reason::RateLimited { .. },
+            retry_at,
+        } => Some(*retry_at),
+        _ => None,
     }
 }
 

@@ -393,7 +393,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** SPDX 3 or CycloneDX 2 JSON shows up in attestations, or content rules (D12's later) need the packages themselves.
 
 
-## D151: The engine keeps verdicts in memory, per listed root, retried 10 s doubling to 5 min by its own discovery (amends D20, D121, D126; amended by D152, D154, D323)
+## D151: The engine keeps verdicts in memory, per listed root, retried 10 s doubling to 5 min by its own discovery (amends D20, D121, D126; amended by D152, D154, D323, D382)
 
 - **Decision:**
   - **Feed:** `speculaire_artifacts::follow` tells the engine, on an unbounded channel, each change of the listed roots and their names (`Found::Listed`) and the end of each discovery or a root found recorded (`Found::Ended`). The engine in `speculaire_verify::engine` verifies one root at a time in its own task.
@@ -547,7 +547,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** a benchmark on a real cluster (D35) shows pulls slowed by start-up discovery despite this, or the backlog waiting long enough that verdicts of running containers come late (D155).
 
 
-## D322: An upstream request that fails mid-discovery ends it `artifacts unreachable`, nothing recorded (amends D121, D128; amended by D336, D356)
+## D322: An upstream request that fails mid-discovery ends it `artifacts unreachable`, nothing recorded (amends D121, D128; amended by D336, D356, D382)
 
 - **Decision:**
   - **Ends:** once a source serves the root, a request for a referrers page, a tag, a manifest or a blob ends the root's discovery when no candidate answers it, it answers a 5xx that is no refusal, or its body breaks off, or, for a manifest or a referrers index, passes 4 MiB. Nothing is recorded, and the outcome is `Unverifiable { reason: "artifacts unreachable", retry_at: now + 10 min }`, as when no source serves the root (D121, D128).
@@ -652,3 +652,13 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Cost:** an image over a cap loses the artifacts past it, and is rejected when its policy needs one of them. That changes a verdict in a patch release, which `docs/compatibility.md` rules out otherwise: a fix for this could not wait for a minor.
 - **Left open:** a pass has no deadline, so a registry that sends a few bytes at a time holds one; the store has no bound over all its images.
 - **Revisit when:** a real image meets a cap.
+
+## D382: Upstream failing when asked once more leaves the key `Unverifiable`, and is asked at each retry (amends D151, D322)
+
+- **Decision:** (proposed, 2026-12-26) when D151's `Discovery::again` fails, upstream has not answered: a policy that fails on the record is `Unverifiable` with discovery's reason, `artifacts unreachable` or `upstream rate limited: <host>`, not `Rejected`. The key is retried as D151 retries, a rate limit's `retry_at` a floor (D38), and each retry asks upstream once more. The wait keeps doubling over those retries. A key is `Rejected` once upstream answers and its policy still fails; a policy that passes is `Allow` at once.
+- **Because:**
+  - D20 keeps `Rejected` for what asking again does not change. A peer's outdated or junk bundle with one upstream error rejected a signed image until the node dropped it, by D151's "when upstream fails … the rejection stands". D336's Because names the same fault for a peer that fails a blob.
+  - `docs/security.md` already said that a peer withholding an artifact only delays a verdict while upstream is unreachable.
+  - D151 asks once per root to bound what bad artifacts make the node fetch. One ask per retry, 5 min apart at most and only while upstream fails, keeps a bound.
+- **Cost:** on a node cut off from upstream, or for an image pullable only with a pull secret (D17), an image whose signature really fails is `Unverifiable` instead of `Rejected`: denied all the same in `enforce`, under the other reason and metric label, and upstream is asked at each retry.
+- **Revisit when:** a peer's announcement can end the wait (D20), or the retries of a rejected image load a registry.
