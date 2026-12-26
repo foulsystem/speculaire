@@ -58,7 +58,7 @@ jobs:
           protoc: ""
       # The stable of rust-toolchain.toml: listing reads `cargo metadata`.
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }}
           fallback: none
@@ -106,7 +106,7 @@ jobs:
           protoc: ""
       # The stable of rust-toolchain.toml: listing reads `cargo metadata`.
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }},taplo@${{ env.TAPLO_VERSION }}
           fallback: none
@@ -143,7 +143,7 @@ jobs:
       - uses: ./.github/actions/tools
       # The stable of rust-toolchain.toml; the pinned nightly serves no mutant.
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
           fallback: none
