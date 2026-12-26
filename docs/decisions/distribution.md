@@ -248,7 +248,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - `crictl pull docker.io/library/busybox:1.36.0` sent the mirror a manifest request that counted as `fall_through`, and the pull succeeded, on containerd 2.4 and CRI-O 1.37; a client without the certificate, and one that did not trust the CA, were refused.
 - **Revisit when:** a node needs a mirror on TLS 1.2, or the suite's `results.yaml` panic is fixed upstream: then `check` reads `junit.xml`.
 
-## D88: The upstream client is our own on hyper; the relay on CRI-O keeps a blob cache and tokens per host and scope (amends D17, D53, D67, D83; amended by D111, D119, D123, D129, D218, D298, D308, D309, D356)
+## D88: The upstream client is our own on hyper; the relay on CRI-O keeps a blob cache and tokens per host and scope (amends D17, D53, D67, D83; amended by D111, D119, D123, D129, D218, D298, D308, D309, D356, D385)
 
 - **Decision:**
   - **Client:** crate `speculaire-registry`, our own on `hyper` 1 and `tokio-rustls`, not `oci-client`. It asks an *endpoint* (D89) for one `GET` or `HEAD` and returns the status, the headers and the body still to be read, so the relay streams a blob to CRI-O and to a temporary file while hashing it (D7, D67). TLS is built per endpoint from its own trust (the CA files, a client certificate, `insecure`), on the system's roots (`rustls-native-certs`) and aws-lc-rs; one connection pool per distinct trust. TLS 1.2 is enabled for the upstream client only: registries that a runtime reaches may speak nothing newer, and the mirror's server config still names 1.3 alone (D85).
@@ -737,3 +737,13 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - A cap on the names of one digest would stop serving a layer many images share for the oldest of them. Counting the pairs keeps every name until the whole is too large.
 - **Cost:** a node whose images share their layers forgets sooner, at 200 000 pairs of digest and name. Pulls in flight then fail and are retried, as before.
 - **Revisit when:** `speculaire_relay_known_digests` is seen falling to zero on a node under no attack.
+
+## D385: The token cache holds 1024 tokens of at most 16 KiB (amends D88)
+
+- **Decision:** (proposed, 2026-12-26) the upstream client keeps at most 1024 tokens (`speculaire_registry::token::MAX_HELD`), each of at most 16 KiB (`MAX_LENGTH`). A longer token is used for its request and not kept. When a token for a new host and scope comes and 1024 are held that have not expired, all are forgotten, and each is asked again at its next use.
+- **Because:**
+  - D88 kept a token until nine tenths of its `expires_in`, a number the registry names. A registry that answers each repository with a token of 1 MiB, the most the client reads, good for years, made the agent hold 1 MiB per repository name asked, for its life. On containerd the mirror covers every registry (D83), so a pod's author who runs a registry names it and the repositories.
+  - Registries give tokens of 1 to 4 KiB for 60 to 300 s, and a server refuses a header past 8 or 16 KiB, so a token over 16 KiB is one no request could send.
+  - Forgetting all, as the relay's known digests do (D273), over forgetting the token that expires soonest: tokens good for years would then stay and push out each honest one as it came.
+- **Cost:** a node that uses more than 1024 hosts and scopes within their tokens' lifetimes asks for them again, one request to the realm each. Whoever fills the cache makes every other pull ask for its token once more.
+- **Revisit when:** a node is seen asking realms for tokens it held.
