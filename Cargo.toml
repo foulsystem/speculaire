@@ -4,7 +4,7 @@ resolver = "3"
 members = ["apps/*", "crates/*", "e2e"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 # D57: the oldest stable `just msrv` checks; the build itself uses rust-toolchain.toml's pin.
 rust-version = "1.95"
