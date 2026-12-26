@@ -835,7 +835,7 @@ version = "0.26.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.toml_edit]]
-version = "0.25.21+spec-1.1.0"
+version = "0.25.22+spec-1.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.tonic]]
