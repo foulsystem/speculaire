@@ -579,3 +579,17 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
   - D175 found relabelling alone not enough, as a discovery served by the store ends before the ask: the hold stays, and relabelling covers what it lets through.
 - **Cost:** a root whose discovery ended before the ask still counts under `event`. The verdict and the gate's warning are the same under both triggers.
 - **Revisit when:** a running container's first verification counts under `event` again.
+
+## D390: The gate decides the image of each `image` volume as the container's own (amends D9, D172, D173, D175, D189)
+
+- **Decision:**
+  - A container starts only when its own image and the image of each `image` volume it mounts may. A volume's image has the same policies, `gate.unmatched`, exemptions and wait; an exemption of the container's image does not cover its volumes' (the user, 2026-12-26).
+  - The image is found from the mount NRI sends. containerd 2.3 and 2.4 bind `<state>/io.containerd.grpc.v1.cri/image-volumes/<sandbox>/<target digest>`, with the `subPath` below it. CRI-O 1.35 to 1.37 mount an overlay whose first `lowerdir` is `<root>/overlay/<layer>/merged`; `images.json` gives the images whose top layer it is, and each of them must pass. With a `subPath`, CRI-O binds the path to a temporary directory first, which `/proc/self/mountinfo` leads back to the layer.
+  - Every name of the image selects policies, as in D179 when no list confirms the pod's: no runtime says which name the volume was asked by.
+  - A mount that is an image volume and leads to no image is `Unverifiable("image volume without an image identity")`. A file of an OCI artifact on CRI-O is one.
+  - Each image has its own `gate` audit event, `image_volume` telling them apart; `speculaire_gate_total` still counts one decision a container. The images that running containers mount are verified under `synchronize` too, and warned of.
+- **Because:** the gate read `Container.image` alone. Under `enforce`, a pod whose image passed could mount any image and run its files: both runtimes mount it read-only, without `noexec`. `ImageVolume` is on by default from Kubernetes 1.35.
+- **Cost:**
+  - A container with an image volume leaves the gate's fast path (D189): on CRI-O it costs a `GET /config` and a read of `images.json`, plus `mountinfo` with a `subPath`. The others only have their mounts scanned, without allocating.
+  - Under `enforce`, pods that started before may be refused: a volume of an unsigned or unmatched image, any OCI artifact on CRI-O, and a `subPath` on CRI-O under the chart, whose pod does not see the node's mounts.
+- **Revisit when:** NRI's `Mount` names the image of a volume, or an OCI artifact needs a policy of its own.

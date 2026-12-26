@@ -5,6 +5,7 @@
 
 pub mod dropin;
 mod images;
+mod layers;
 mod settings;
 mod wiring;
 

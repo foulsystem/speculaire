@@ -10,6 +10,7 @@ use speculaire_runtime::containerd::Containerd;
 use speculaire_runtime::identity::annotation::{
     Annotation, IMAGE_NAME, NO_CHAIN, NO_SNAPSHOT, NOT_STORED,
 };
+use speculaire_runtime::identity::volume::UNIDENTIFIED;
 use speculaire_runtime::identity::{IMAGE_REF, MISMATCH, NOT_CONFIG};
 use speculaire_runtime::images::{Image, RepoDigest, Update};
 use speculaire_runtime::paths::Paths;
@@ -124,7 +125,15 @@ fn policy() -> String {
 fn the_reasons_of_a_missing_identity_are_rows_of_the_table() {
     let (verifier, _) = verifier(&policy());
     let reasons = reasons();
-    let unknown = [MISSING, NOT_CONFIG, NOT_STORED, NO_CHAIN, NO_SNAPSHOT].map(Identified::Unknown);
+    let unknown = [
+        MISSING,
+        NOT_CONFIG,
+        NOT_STORED,
+        NO_CHAIN,
+        NO_SNAPSHOT,
+        UNIDENTIFIED,
+    ]
+    .map(Identified::Unknown);
     for identified in unknown.iter().chain([&Identified::Mismatched]) {
         let Answer::Reject(reason) = verifier.decide(&enforce(), identified).answer(&enforce())
         else {
@@ -944,4 +953,153 @@ async fn a_rejection_loaded_from_the_cache_warns_of_a_running_container_once() {
     let reasons: Vec<&serde_json::Value> =
         warnings.iter().map(|fields| &fields["reason"]).collect();
     assert_eq!(reasons, ["rejected: no signature"]);
+}
+
+/// containerd's list: the test image as `LAX:1`, by the manifest of byte 0xa, and another as `STRICT:1`, by 0xb's.
+fn with_volume() -> List {
+    let image = |id: Digest, repository: &str, byte| Image {
+        id,
+        repo_digests: vec![RepoDigest {
+            repository: repository.to_owned(),
+            digest: digest(byte),
+        }],
+        tags: vec![Tagged::parse(&format!("{repository}:1")).expect("a tag")],
+    };
+    let own = Digest::parse(&format!("sha256:{ID}")).expect("a digest");
+    let mut list = List::default();
+    list.apply(Update::Listing(vec![
+        image(own, LAX, 0xa),
+        image(digest(0xc), STRICT, 0xb),
+    ]));
+    list
+}
+
+/// A `CreateContainer` of `LAX:1` on containerd, with an image volume mounted from `<sandbox>/<volume>`.
+fn mounting(volume: &str) -> CreateContainerRequest {
+    let mut request = asking(&format!("{LAX}:1"));
+    request.container.as_mut().expect("a container").mounts = vec![api::Mount {
+        destination: "/v".to_owned(),
+        r#type: "bind".to_owned(),
+        source: format!("/run/containerd/io.containerd.grpc.v1.cri/image-volumes/s/{volume}"),
+        options: vec!["rbind".to_owned(), "ro".to_owned()],
+    }];
+    request
+}
+
+/// Keeps `verdict` for the manifest of `byte` under the policies over `image`.
+fn keep_manifest(verifier: &Verifier, image: &str, byte: u8, verdict: Verdict) {
+    let policies = verifier.policies.borrow();
+    let reference = Reference::parse_normalized_named(image).expect("a name");
+    let key = Key {
+        image: &digest(byte),
+        policies: MatchHash::of(policies.matching(&reference)),
+        root: None,
+    };
+    verifier.verdicts.keep(key, verdict);
+}
+
+#[tokio::test]
+async fn an_image_volume_is_held_to_the_policies_and_exemptions_of_its_own_image() {
+    let volume = "0b".repeat(32);
+    let refused = Answer::Reject(format!("image volume {STRICT}: rejected: no signature"));
+    let exempt =
+        |image: &str| format!("mode = \"enforce\"\n[gate.exempt]\nimages = [\"{image}\"]\n");
+    for (verdict, text, expected) in [
+        (
+            Verdict::Allow,
+            "mode = \"enforce\"\n".to_owned(),
+            Answer::Allow,
+        ),
+        (
+            no_signature(),
+            "mode = \"enforce\"\n".to_owned(),
+            refused.clone(),
+        ),
+        (
+            no_signature(),
+            "mode = \"audit\"\n".to_owned(),
+            Answer::Allow,
+        ),
+        (no_signature(), exempt(STRICT), Answer::Allow),
+        (no_signature(), exempt(LAX), refused),
+    ] {
+        let (verifier, _asks) = verifier(&policies_over(&[LAX, STRICT]));
+        keep_manifest(&verifier, LAX, 0xa, Verdict::Allow);
+        keep_manifest(&verifier, STRICT, 0xb, verdict);
+        let settings = settings(&text);
+        let (decider, _dir) = on(false, verifier, settings.clone(), &with_volume());
+        for path in [volume.clone(), format!("{volume}/usr/bin")] {
+            let request = mounting(&path);
+            assert_eq!(
+                decider.decide_now(&(&request).into(), &settings),
+                None,
+                "a volume leaves the fast path"
+            );
+            let decision = decider.decide(&(&request).into(), &settings, far()).await;
+            assert_eq!(decision.answer(&settings), expected, "{text} {path}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_image_volume_that_leads_to_no_image_is_refused_and_each_image_has_its_event() {
+    let (verifier, _asks) = verifier(&policies_over(&[LAX]));
+    keep_manifest(&verifier, LAX, 0xa, Verdict::Allow);
+    let settings = enforce();
+    let (decider, _dir) = on(false, verifier, settings.clone(), &with_volume());
+    let capture = Capture::default();
+    let decision = {
+        let _guard = capture.install();
+        decider
+            .decide(&(&mounting("no-digest")).into(), &settings, far())
+            .await
+    };
+    let reason = format!("unverifiable: {UNIDENTIFIED}");
+    assert_eq!(
+        decision.answer(&settings),
+        Answer::Reject(format!("image volume: {reason}"))
+    );
+    assert_eq!(decision.result(), "unverifiable");
+    let events = capture.events();
+    let seen: Vec<(bool, &str, &str)> = events
+        .iter()
+        .filter_map(|event| {
+            Some((
+                event.get("image_volume")?.as_bool()?,
+                event.get("image_name")?.as_str()?,
+                event.get("reason")?.as_str()?,
+            ))
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [(false, &*format!("{LAX}:1"), ""), (true, "", &*reason)],
+        "{events:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_image_volume_without_a_verdict_is_asked_for_and_waited_for() {
+    let (verifier, mut asks) = verifier(&policies_over(&[LAX, STRICT]));
+    keep_manifest(&verifier, LAX, 0xa, Verdict::Allow);
+    let settings = settings("mode = \"enforce\"\nwait = 0.5\n");
+    let (decider, _dir) = on(false, verifier.clone(), settings.clone(), &with_volume());
+    let request = mounting(&"0b".repeat(32));
+    let pending = decider.decide(&(&request).into(), &settings, far()).await;
+    assert_eq!(
+        pending.answer(&settings),
+        Answer::Reject(format!("image volume {STRICT}: {PENDING}"))
+    );
+    assert_eq!(asks.recv().await.expect("an ask").root, digest(0xb));
+    assert!(
+        asks.try_recv().is_err(),
+        "asked once, and not for its own image"
+    );
+    let landing = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        keep_manifest(&verifier, STRICT, 0xb, Verdict::Allow);
+    };
+    let view = (&request).into();
+    let (decision, ()) = tokio::join!(decider.decide(&view, &settings, far()), landing);
+    assert_eq!(decision.answer(&settings), Answer::Allow);
 }

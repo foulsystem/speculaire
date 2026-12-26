@@ -234,7 +234,7 @@ impl Node {
             Kind::Containerd(containerd) => {
                 NodeIdentity::containerd(Annotation::new(containerd.clone(), Matcher::current()))
             }
-            Kind::CriO(_) => NodeIdentity::crio(),
+            Kind::CriO(crio) => NodeIdentity::crio_at(crio.clone()),
         }
     }
 

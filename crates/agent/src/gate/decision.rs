@@ -5,6 +5,8 @@
 //! a CRI-O image ID the list does not name yet, asks the engine to verify the image and waits up to `gate.wait` for it.
 //! `audit` allows every container; `enforce` rejects with the reason texts of `docs/operations.md`. Each decision is a
 //! `gate` audit event (D37, D173).
+//!
+//! An image the container mounts as a volume is decided as its own is, and the strictest decision wins (D390).
 
 pub mod running;
 
@@ -14,7 +16,7 @@ use std::time::Duration;
 
 use speculaire_nri::Answer;
 use speculaire_nri::create::{Container, Request};
-use speculaire_oci::reference::{Reference, Repository};
+use speculaire_oci::reference::{Digest, Reference, Repository};
 use speculaire_runtime::identity::{Identified, MISSING, NodeIdentity};
 use speculaire_runtime::images::List;
 use speculaire_verify::engine::{Asked, Asking};
@@ -100,6 +102,13 @@ pub enum Decision {
     Verdict(Lookup),
     /// The NRI plugin had too many requests in flight to decide it.
     Overloaded,
+    /// The refusal of an image the container mounts as a volume, by the names policies match (D390).
+    Volume {
+        /// The names, comma-separated; empty when the image has no identity.
+        names: String,
+        /// What the gate makes of that image.
+        decision: Box<Decision>,
+    },
 }
 
 impl Decision {
@@ -111,13 +120,18 @@ impl Decision {
             Self::Unmatched => "unmatched",
             Self::Verdict(lookup) => lookup.verdict.state(),
             Self::Overloaded => "overloaded",
+            Self::Volume { decision, .. } => decision.result(),
         }
     }
 
     /// Whether the verdict is stale (D21).
     #[must_use]
     pub fn stale(&self) -> bool {
-        matches!(self, Self::Verdict(Lookup { stale: true, .. }))
+        match self {
+            Self::Verdict(lookup) => lookup.stale,
+            Self::Volume { decision, .. } => decision.stale(),
+            Self::Exempt(_) | Self::Unmatched | Self::Overloaded => false,
+        }
     }
 
     /// Whether the gate waits for a verdict to land.
@@ -156,6 +170,14 @@ impl Decision {
                 Verdict::Pending => Some(PENDING.to_owned()),
             },
             Self::Overloaded => Some(PENDING.to_owned()),
+            Self::Volume { names, decision } => {
+                let reason = decision.reason(unmatched)?;
+                Some(if names.is_empty() {
+                    format!("image volume: {reason}")
+                } else {
+                    format!("image volume {names}: {reason}")
+                })
+            }
         }
     }
 
@@ -163,7 +185,7 @@ impl Decision {
     fn exemption(&self) -> Option<Exemption> {
         match self {
             Self::Exempt(exemption) => Some(*exemption),
-            Self::Unmatched | Self::Verdict(_) | Self::Overloaded => None,
+            Self::Unmatched | Self::Verdict(_) | Self::Overloaded | Self::Volume { .. } => None,
         }
     }
 }
@@ -237,6 +259,39 @@ impl Verifier {
 /// A decision, and the image identity it read: none when the namespace is exempt.
 type Read<'a> = (Decision, Option<Identified<'a>>);
 
+/// The decision on each image a container mounts as a volume, and the identity it read.
+type Volumes = Vec<(Decision, Identified<'static>)>;
+
+/// What a container gets whose own image got `own` and whose volumes' images got `volumes`: a refusal of any of them
+/// refuses it, a final one before a pending one, its own image's first (D390).
+fn strictest(own: Decision, volumes: Volumes, unmatched: Unmatched) -> Decision {
+    let refusal = |decision: &Decision| decision.reason(unmatched).is_some();
+    if refusal(&own) && !own.pending() {
+        return own;
+    }
+    let mut refused: Volumes = volumes
+        .into_iter()
+        .filter(|(decision, _)| refusal(decision))
+        .collect();
+    let last = refused.iter().position(|(decision, _)| !decision.pending());
+    if refusal(&own) && last.is_none() {
+        return own;
+    }
+    if refused.is_empty() {
+        return own;
+    }
+    let (decision, identified) = refused.swap_remove(last.unwrap_or_default());
+    Decision::Volume {
+        names: names(&identified),
+        decision: Box::new(decision),
+    }
+}
+
+/// The names policies match of `identified`, comma-separated.
+fn names(identified: &Identified<'_>) -> String {
+    identified.names().collect::<Vec<_>>().join(", ")
+}
+
 /// Decides each `CreateContainer` of the node's runtime.
 #[derive(Debug)]
 pub struct Decider {
@@ -282,25 +337,31 @@ impl Decider {
     }
 
     /// The decision on `request` under `settings`, waiting for a pending verdict until `gate.wait` has passed or
-    /// `deadline` comes; audited.
+    /// `deadline` comes; audited, with an event more for each image it mounts as a volume (D390).
     pub async fn decide(
         &self,
         request: &Request<'_>,
         settings: &Settings,
         deadline: Instant,
     ) -> Decision {
-        let (decision, identified) = self.read(request, settings, deadline).await;
-        self.audit(request, &decision, identified.as_ref(), settings);
-        decision
+        let ((decision, identified), volumes) = self.read(request, settings, deadline).await;
+        self.audit(request, &decision, identified.as_ref(), false, settings);
+        for (decision, identified) in &volumes {
+            self.audit(request, decision, Some(identified), true, settings);
+        }
+        strictest(decision, volumes, settings.unmatched)
     }
 
     /// The decision on `request` when it needs no wait, audited: of an exempt namespace, or of an identity known without
-    /// a call to the runtime whose verdict is not pending. None leaves `request` to [`Self::decide`], untouched. On a stored verdict, it
-    /// allocates nothing (D189).
+    /// a call to the runtime whose verdict is not pending. None leaves `request` to [`Self::decide`], untouched, as it
+    /// does a container with an image volume (D390). On a stored verdict, it allocates nothing (D189).
     pub fn decide_now(&self, request: &Request<'_>, settings: &Settings) -> Option<Decision> {
         let (decision, identified) = match self.container(request, settings) {
             Err(read) => read,
             Ok(container) => {
+                if self.identity.has_volumes(&container) {
+                    return None;
+                }
                 let pod = request.pod.unwrap_or_default();
                 let identified = self.identity.identify_now(&pod, &container)?;
                 let decision = self.verifier.decide(settings, &identified);
@@ -310,27 +371,28 @@ impl Decider {
                 (decision, Some(identified))
             }
         };
-        self.audit(request, &decision, identified.as_ref(), settings);
+        self.audit(request, &decision, identified.as_ref(), false, settings);
         Some(decision)
     }
 
     /// [`Decision::Overloaded`] on `request`, audited.
     pub fn overloaded(&self, request: &Request<'_>, settings: &Settings) -> Decision {
         let decision = Decision::Overloaded;
-        self.audit(request, &decision, None, settings);
+        self.audit(request, &decision, None, false, settings);
         decision
     }
 
-    /// The decision on `request`, and the image identity it read: none when the namespace is exempt.
+    /// The decision on `request`, and the image identity it read: none when the namespace is exempt. With them, those of
+    /// the images it mounts as volumes, each decided as a container's own (D390).
     async fn read<'a>(
         &'a self,
         request: &Request<'a>,
         settings: &Settings,
         deadline: Instant,
-    ) -> Read<'a> {
+    ) -> (Read<'a>, Volumes) {
         let container = match self.container(request, settings) {
             Ok(container) => container,
-            Err(read) => return read,
+            Err(read) => return (read, Volumes::new()),
         };
         // NRI always sends the pod; a missing one is on the default runtime handler, as an empty one.
         let pod = request.pod.unwrap_or_default();
@@ -339,7 +401,10 @@ impl Decider {
             .checked_add(settings.wait)
             .map_or(deadline, |until| until.min(deadline));
         let mut identified = None;
-        let mut asked = false;
+        let mut mounted: Option<Vec<Identified<'static>>> =
+            (!self.identity.has_volumes(&container)).then(Vec::new);
+        // The first manifest of each image asked for.
+        let mut asked: Vec<Digest> = Vec::new();
         loop {
             // Enabled before the lookup, so that no verdict or list kept after it is missed.
             let mut landed = pin!(self.verifier.verdicts.changed());
@@ -350,21 +415,41 @@ impl Decider {
                 None | Some(Identified::Unlisted) => self.identity.identify(&pod, &container).await,
                 Some(known) => known,
             };
+            let images = match mounted.take() {
+                Some(images) if !images.contains(&Identified::Unlisted) => images,
+                _ => self.identity.volumes(&container).await,
+            };
             let decision = self.verifier.decide(settings, &current);
-            if !decision.pending() || Instant::now() >= until {
-                return (decision, Some(current));
+            let decisions: Vec<Decision> = images
+                .iter()
+                .map(|image| self.verifier.decide(settings, image))
+                .collect();
+            let pending = decision.pending() || decisions.iter().any(Decision::pending);
+            if !pending || Instant::now() >= until {
+                let volumes = decisions.into_iter().zip(images).collect();
+                return ((decision, Some(current)), volumes);
             }
-            // An image ID no list names yet has no root to ask for: asked once one does.
-            if !asked && current.digests().next().is_some() {
-                self.verifier.ask(&current, Asking::GateMiss);
-                asked = true;
+            let own = std::iter::once((&decision, &current));
+            for (decision, image) in own.chain(decisions.iter().zip(&images)) {
+                // An image ID no list names yet has no root to ask for: asked once one does.
+                if decision.pending()
+                    && let Some(first) = image.digests().next()
+                    && !asked.contains(first)
+                {
+                    self.verifier.ask(image, Asking::GateMiss);
+                    asked.push(first.clone());
+                }
             }
             tokio::select! {
                 () = landed => {}
                 () = listed => {}
-                () = tokio::time::sleep_until(until) => return (decision, Some(current)),
+                () = tokio::time::sleep_until(until) => {
+                    let volumes = decisions.into_iter().zip(images).collect();
+                    return ((decision, Some(current)), volumes);
+                }
             }
             identified = Some(current);
+            mounted = Some(images);
         }
     }
 
@@ -396,13 +481,14 @@ impl Decider {
         })
     }
 
-    /// Writes the `gate` audit event of `decision` on `request`, whose image identity reads as `identified`; its fields
-    /// are those of `docs/operations.md` § Audit events (D37, D173).
+    /// Writes the `gate` audit event of `decision` on `request`, whose image identity reads as `identified`, or that of
+    /// an image it mounts as a `volume` (D390); its fields are those of `docs/operations.md` § Audit events (D37, D173).
     fn audit(
         &self,
         request: &Request<'_>,
         decision: &Decision,
         identified: Option<&Identified<'_>>,
+        volume: bool,
         settings: &Settings,
     ) {
         // Audit is off by default: the fields cost nothing then (D107).
@@ -412,13 +498,19 @@ impl Decider {
         let Request { pod, container } = request;
         let identity = identified.and_then(Identified::identity);
         let policies = identified.map(|identified| self.verifier.matched(identified));
+        let image_name = if volume {
+            identified.map(names)
+        } else {
+            container.map(|container| self.identity.image_name(&container, identified))
+        };
         info!(
             target: AUDIT_TARGET,
             event = "gate",
             namespace = pod.map_or("", |pod| pod.namespace),
             pod = pod.map_or("", |pod| pod.name),
             container = container.map_or("", |container| container.name),
-            image_name = container.map(|container| self.identity.image_name(&container, identified)).unwrap_or_default(),
+            image_name = image_name.unwrap_or_default(),
+            image_volume = volume,
             image_identity = identity.map(ToString::to_string).unwrap_or_default(),
             identity_path = self.identity.path(),
             matched_policies = policies.unwrap_or_default().join(", "),
