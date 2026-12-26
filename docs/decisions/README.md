@@ -310,8 +310,8 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D311 [build](build.md): rustix, not nix, sets D203's `PR_SET_THP_DISABLE`; nix 0.32 leaves the tree (amends D203)
 - D312 [build](build.md): Kani also proves ttrpc's header and the reflector's frame length, each refused over its limit before allocating; `just kani` runs every package with a proof (amends D163)
 - D313 [build](build.md): crossbeam, rayon, Prusti, Creusot, Aeneas with Charon, anneal and a direct fearless_simd evaluated on 2026-12-19 and rejected
-- D314 [build](build.md): `alert.yml` keeps one issue per scheduled workflow that fails, closes it on the next pass, and replaces the reports of `e2e-nightly.yml` and `next-runtimes.yml` (amends D208, D249, D250; amended by D350, D374, D376)
-- D315 [build](build.md): the shared workflows come from `foulsystem/.github`, pinned by commit SHA; Trivy, dependency review, the daily scan of pull requests and issues, and Security Insights join them (amends D27, D265; amended by D339)
+- D314 [build](build.md): `alert.yml` keeps one issue per scheduled workflow that fails, closes it on the next pass, and replaces the reports of `e2e-nightly.yml` and `next-runtimes.yml` (amends D208, D249, D250; amended by D350, D374, D376, D381)
+- D315 [build](build.md): the shared workflows come from `foulsystem/.github`, pinned by commit SHA; Trivy, dependency review, the daily scan of pull requests and issues, and Security Insights join them (amends D27, D265; amended by D339, D381)
 - D316 [build](build.md): every job of the repository's workflows starts with harden-runner in `audit` mode, and moves to `block` one workflow at a time with its listed endpoints (amends D27)
 - D317 [build](build.md): the coverage upload is the job `coverage-upload`, the only one with `code-quality: write`, and every `taiki-e/install-action` step has `fallback: none` (amends D58, D72; amended by D348, D376)
 - D318 [build](build.md): the runners' dockerd pulls Docker Hub's images through mirror.gcr.io and `public.ecr.aws` for every `docker pull` in CI, by a local action (amends D122; amended by D352)
@@ -368,3 +368,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D378 [gate](gate.md): a running container's root the image list named before the gate asked is verified under `trigger="synchronize"` too, while its discovery has not ended (amends D175)
 - D379 [verification](verification.md): one discovery pass over a root keeps at most 64 artifacts, of 64 layers each, and fetches at most 4 × `sbom.max_size` of blobs, the image's signatures first (amends D121)
 - D380 [distribution](distribution.md): a `401` from a redirect's target on another host, or in clear, is the answer: its challenge is not answered with a token or the login (amends D309)
+- D381 [build](build.md): `alert.yml` calls `foulsystem/.github`'s `alert.yml`, pinned by commit SHA, with `push: '["ci"]'`: same workflows and issue titles; the concurrency group is the called job's, egress is blocked, and a failed search of the open issues stops the step (amends D314, D315)
