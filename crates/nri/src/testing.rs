@@ -245,8 +245,8 @@ pub fn agrees(read: &create::Request<'_>, decoded: &api::CreateContainerRequest)
 pub const REJECTION: &str = "rejected";
 
 /// Records what it is given, and answers by container name: `now` at once with a rejection, `hold` never, `slow`
-/// after a second, `reject` with [`REJECTION`], any other with Allow. Configure answers `Reject` when
-/// `rejects_on_failure`.
+/// after a second, `reject` with [`REJECTION`], `verbose` with a rejection of 5 MiB, any other with Allow. Configure
+/// answers `Reject` when `rejects_on_failure`.
 #[derive(Debug, Default)]
 pub struct Recorder {
     /// Whether Configure answers `Reject`.
@@ -300,6 +300,7 @@ impl Handler for Recorder {
                     Answer::Allow
                 }
                 "reject" => Answer::Reject(REJECTION.to_owned()),
+                "verbose" => Answer::Reject("x".repeat(5 << 20)),
                 _ => Answer::Allow,
             }
         }
