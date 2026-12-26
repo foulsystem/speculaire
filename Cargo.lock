@@ -3056,6 +3056,7 @@ dependencies = [
  "bytes",
  "fastrand",
  "flate2",
+ "futures-util",
  "gungraun",
  "http",
  "http-body-util",

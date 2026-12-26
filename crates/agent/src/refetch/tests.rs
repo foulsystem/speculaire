@@ -30,13 +30,21 @@ fn digest(n: u8) -> Digest {
     Digest::parse(&format!("sha256:{}", format!("{n:02x}").repeat(32))).unwrap()
 }
 
-/// An image manifest with a layer per digest of `layers`.
+/// The layer of [`image`] whose digest is `n`'s.
+fn layer(n: u8) -> Descriptor {
+    Descriptor {
+        digest: digest(n),
+        size: Some(9),
+    }
+}
+
+/// An image manifest with a layer of 9 bytes per digest of `layers`.
 fn image(layers: &[u8]) -> String {
     let layers: Vec<String> = layers
         .iter()
         .map(|&n| {
             format!(
-                r#"{{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"{}","size":1}}"#,
+                r#"{{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"{}","size":9}}"#,
                 digest(n)
             )
         })
@@ -105,7 +113,7 @@ async fn the_layers_missing_are_those_of_the_image_manifest_held_without_a_blob_
         (0x11, String::new()),
     ]);
     let missing = missing(&held, &digest(1), &amd64()).await.unwrap();
-    assert_eq!(missing, [digest(0x10), digest(0x12), digest(0x13)]);
+    assert_eq!(missing, [layer(0x10), layer(0x12), layer(0x13)]);
 }
 
 #[tokio::test]
@@ -116,7 +124,7 @@ async fn an_index_leads_to_the_manifest_of_the_node_s_platform() {
         (3, image(&[0x30])),
     ]);
     let missing = missing(&held, &digest(1), &amd64()).await.unwrap();
-    assert_eq!(missing, [digest(0x30)]);
+    assert_eq!(missing, [layer(0x30)]);
 }
 
 #[tokio::test]
@@ -124,7 +132,7 @@ async fn a_node_holding_every_blob_misses_nothing() {
     let held = Held::of(&[(1, image(&[0x10])), (0x10, String::new())]);
     assert_eq!(
         missing(&held, &digest(1), &amd64()).await.unwrap(),
-        Vec::<Digest>::new()
+        Vec::<Descriptor>::new()
     );
 }
 
@@ -197,9 +205,9 @@ fn a_tag_the_runtime_does_not_list_leads_nowhere() {
 async fn each_layer_is_fetched_and_only_those_fetched_count() {
     let image = Reference::parse_docker_ref("app:1").unwrap();
     let asked = std::sync::Mutex::new(Vec::new());
-    let fetched = fetch_each(&image, vec![digest(1), digest(2), digest(3)], |layer| {
-        asked.lock().unwrap().push(layer.clone());
-        std::future::ready(if layer == digest(2) {
+    let fetched = fetch_each(&image, vec![layer(1), layer(2), layer(3)], |layer| {
+        asked.lock().unwrap().push(layer.digest.clone());
+        std::future::ready(if layer.digest == digest(2) {
             Err(Unfetched::Nowhere)
         } else {
             Ok(())
@@ -208,6 +216,62 @@ async fn each_layer_is_fetched_and_only_those_fetched_count() {
     .await;
     assert_eq!(fetched, 2);
     assert_eq!(*asked.lock().unwrap(), [digest(1), digest(2), digest(3)]);
+}
+
+#[tokio::test]
+async fn past_the_deadline_the_layers_left_are_not_asked_for() {
+    let image = Reference::parse_docker_ref("app:1").unwrap();
+    let asked = std::sync::Mutex::new(Vec::new());
+    let fetched = fetch_each(&image, vec![layer(1), layer(2), layer(3)], |layer| {
+        asked.lock().unwrap().push(layer.digest.clone());
+        std::future::ready(if layer.digest == digest(2) {
+            Err(Unfetched::Late)
+        } else {
+            Ok(())
+        })
+    })
+    .await;
+    assert_eq!(fetched, 1);
+    assert_eq!(*asked.lock().unwrap(), [digest(1), digest(2)]);
+}
+
+/// What `chunks` hold up to their end or first error, and that error.
+async fn drain(mut chunks: Chunks) -> (usize, Option<io::ErrorKind>) {
+    let mut read = 0;
+    while let Some(chunk) = chunks.next().await {
+        match chunk {
+            Ok(chunk) => read += chunk.len(),
+            Err(content::Error::Io(err)) => return (read, Some(err.kind())),
+            Err(err) => panic!("{err}"),
+        }
+    }
+    (read, None)
+}
+
+/// No silence is long enough for the stall timeouts, which are 30 s.
+#[tokio::test(start_paused = true)]
+async fn a_source_that_sends_a_byte_every_29_seconds_is_left_at_the_deadline() {
+    let drip = Box::pin(stream::unfold((), |()| async {
+        tokio::time::sleep(Duration::from_secs(29)).await;
+        Some((Ok(Bytes::from_static(b"x")), ()))
+    }));
+    let start = Instant::now();
+    let drained = drain(bounded(drip, None, start + LIMIT)).await;
+    assert_eq!(drained, (62, Some(io::ErrorKind::TimedOut)));
+    assert_eq!(start.elapsed(), LIMIT);
+}
+
+#[tokio::test]
+async fn a_layer_may_have_the_size_its_manifest_says_and_no_more() {
+    let sent = |chunks: &[&'static [u8]]| -> Chunks {
+        let chunks: Vec<_> = chunks.iter().map(|c| Ok(Bytes::from_static(c))).collect();
+        Box::pin(stream::iter(chunks))
+    };
+    let deadline = Instant::now() + LIMIT;
+    let exact = bounded(sent(&[b"the ", b"layer"]), Some(9), deadline);
+    assert_eq!(drain(exact).await, (9, None));
+    let over = bounded(sent(&[b"the ", b"layers"]), Some(9), deadline);
+    assert_eq!(drain(over).await, (4, Some(io::ErrorKind::InvalidData)));
 }
 
 /// D195 on containerd: a tag pulled leads to the repository digest the runtime lists; the layer it holds no blob of,
