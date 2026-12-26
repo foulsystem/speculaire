@@ -642,3 +642,33 @@ async fn the_digest_a_check_named_holds_for_the_ttl_and_through_an_outage() {
         Access::Open(None)
     );
 }
+
+/// A manifest the node holds and upstream lacks is checked once and asked of no peer: peers have no other.
+#[tokio::test]
+async fn a_manifest_the_node_holds_and_does_not_clear_is_checked_once() {
+    use crate::fetch::tests::{Nodes, SETTINGS, held, sha};
+    use crate::pulls::{Answer, Local, Pull, Pulls as _};
+    let upstream = Upstream::new(404);
+    let clearance = Arc::new(checking(&upstream).await);
+    let manifest = bytes::Bytes::from_static(br#"{"schemaVersion":2,"manifests":[]}"#);
+    let digest = sha(&manifest);
+    let mut nodes = Nodes::new();
+    let (peer, _) = nodes.peer("node-a", &[(&digest, &manifest)], 4).await;
+    let local = Local::new(
+        held(&[(&digest, &manifest)]),
+        nodes.fetcher(vec![peer], SETTINGS),
+        clearance,
+    );
+    let reference = crate::request::Reference::Digest(digest.clone());
+    let pull = Pull {
+        kind: crate::request::Kind::Manifest,
+        name: "app/web",
+        namespace: Some("reg.test"),
+        reference: Some(&reference),
+        head: false,
+        range: None,
+        accept: None,
+    };
+    assert!(matches!(local.pull(pull).await, Answer::Missing));
+    assert_eq!(upstream.seen().len(), 1, "one check upstream");
+}
