@@ -593,3 +593,18 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
   - A container with an image volume leaves the gate's fast path (D189): on CRI-O it costs a `GET /config` and a read of `images.json`, plus `mountinfo` with a `subPath`. The others only have their mounts scanned, without allocating.
   - Under `enforce`, pods that started before may be refused: a volume of an unsigned or unmatched image, any OCI artifact on CRI-O, and a `subPath` on CRI-O under the chart, whose pod does not see the node's mounts.
 - **Revisit when:** NRI's `Mount` names the image of a volume, or an OCI artifact needs a policy of its own.
+
+## D391: A rejection always fits the runtime's answer (amends D147, D195, D198)
+
+- **Decision:**
+  - The text of a parser's or verifier's error is cut to 1 KiB where it enters a signature's reason, before the reason is kept, cached or sent, and again as the saved verdicts load: 0.3.2 may have saved longer ones.
+  - The gate cuts any reason to 16 KiB before it answers. An answer that still cannot be sent ends the NRI session, and the agent registers again.
+  - A `.sig` payload over 1 MiB is `rejected: signature invalid` without being parsed.
+  - A prewarm refetch (D195) reads no more of a layer than its manifest says, and stops 30 minutes after it began for the image, as long as a pull may take.
+- **Because:**
+  - `serde_json` quotes the string it refuses whole, up to six times its length once escaped. A `.sig` of an unsigned image could make its rejection larger than ttrpc's 4 MiB: it was never sent, and a runtime below NRI v0.12.4 starts a container whose creation gets no answer (D198, D254).
+  - The same text was kept for each of the 64 layers a `.sig` may have.
+  - A source that sends a little at a time never meets the stall timeout, and the next prewarm pull waits for the refetch.
+- **Measured:** on 2026-12-27, on CRI-O 1.37.5, arm64, `under_enforce_an_image_whose_signature_does_not_parse_is_refused_however_long_its_payload` fails with 0.3.2, whose pod runs, and passes with this.
+- **Cost:** a reason may end in `…`; the audit event holds the same cut text. A layer whose manifest understates its size is not refetched, so the node does not announce it.
+- **Revisit when:** a signer writes a simple signing payload over 1 MiB.

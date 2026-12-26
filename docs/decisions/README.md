@@ -378,3 +378,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D388 [verification](verification.md): a failed TUF refresh keeps the root held only until that root expires; past it the node holds no trust root, as after a restart (amends D154)
 - D389 [reflector](reflector.md): an agent queues at most 256 pushed images, four lists' worth; a `Prewarm` past them counts `dropped` (amends D188)
 - D390 [gate](gate.md): the image of an `image` volume, found from its mount, is held to the policies and exemptions of a container's own; one that leads to no image is `Unverifiable` (amends D9, D172, D173, D175, D189)
+- D391 [gate](gate.md): a rejection always fits the runtime's answer: an error's text is cut to 1 KiB in a reason, a `.sig` payload over 1 MiB is not parsed, and a prewarm refetch ends after 30 minutes (amends D147, D195, D198)

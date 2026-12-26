@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use e2e::logs::{Entry, Level, tail};
 use e2e::node::{ConfigEdit, DropIn, MIRROR, MIRROR_DIR, POLICY, STATE};
 use e2e::prewarm::SEEDS;
-use e2e::upstream::{FIXTURES, Kind, RUNNABLE, SIGNED, UNSIGNED, fresh, runnable_policy};
+use e2e::upstream::{FIXTURES, Kind, RUNNABLE, SIGNED, UNSIGNED, Upstream, fresh, runnable_policy};
 use e2e::validator::{self, MISSING};
 use e2e::{Cluster, Failure, IpFamily, Runtime, until};
 use speculaire_oci::chain::of_config;
@@ -364,6 +364,11 @@ fn the_gate_reads_the_image_identity_by_annotation_on_containerd_2_3_from_nri_on
 /// A policy named `name` over the unsigned image at `host`: any keyless signer passes it, and it has none.
 fn unsigned_policy(host: &str, name: &str) -> String {
     let image = UNSIGNED.split_once(':').expect("a tag").0;
+    keyless_policy(host, image, name)
+}
+
+/// A policy named `name` over the repository `image` at `host`, which any keyless signer passes.
+fn keyless_policy(host: &str, image: &str, name: &str) -> String {
     format!(
         "apiVersion: policy.sigstore.dev/v1beta1\nkind: ClusterImagePolicy\nmetadata:\n  name: {name}\nspec:\n  \
          images:\n  - glob: {host}/{image}\n  authorities:\n  - keyless:\n      identities:\n      - issuerRegExp: \
@@ -1045,6 +1050,26 @@ fn prewarmed(worker: &Worker, runnable: &str) {
     }
 }
 
+/// A reason that quotes the payload would not fit a ttrpc message, and most runtimes start a container whose creation gets
+/// no answer (D198).
+#[test]
+#[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
+fn under_enforce_an_image_whose_signature_does_not_parse_is_refused_however_long_its_payload() {
+    let Some(worker) = Worker::new() else { return };
+    let upstream = worker.cluster.upstream(Kind::Referrers);
+    let image = malformed_signature(&upstream);
+    let policy = keyless_policy(upstream.address(), MALFORMED, "malformed");
+    let _enforced = Enforced::on(&worker, &policy, vec![image.clone()]);
+    create(&worker, "default", MALFORMED, &image);
+    let message = rejected(
+        &worker,
+        "default",
+        MALFORMED,
+        "rejected: signature invalid: its simple signing payload",
+    );
+    assert!(message.len() < 4096, "a message of {} bytes", message.len());
+}
+
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn under_enforce_signed_images_start_on_their_first_pull_and_the_rest_are_refused() {
@@ -1164,6 +1189,30 @@ fn under_enforce_signed_images_start_on_their_first_pull_and_the_rest_are_refuse
     lap("prewarmed");
     drop(enforced);
     lap("restored");
+}
+
+/// The repository of [`malformed_signature`]'s image.
+const MALFORMED: &str = "speculaire-e2e-malformed";
+
+/// Pushes a new image that a pod runs, and a `.sig` of it whose payload holds a string of 1 MB where an object belongs:
+/// `serde_json`'s error quotes it whole, and escaped, in 6 MB. Returns the image's name.
+fn malformed_signature(upstream: &Upstream) -> String {
+    upstream.push_runnable(MALFORMED, 1024).unwrap();
+    let digest = upstream.digest(&format!("{MALFORMED}:1")).unwrap();
+    let repository = format!("{}/{MALFORMED}", upstream.address());
+    let manifest = r#"{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"%s","size":2},"layers":[{"mediaType":"application/vnd.dev.cosign.simplesigning.v1+json","digest":"%s","size":%s}]}"#;
+    upstream
+        .regctl(&format!(
+            r#"{{ printf '{{"critical":"' && head -c 1000000 /dev/zero | tr '\000' '\177' && printf '"}}'; }} >/tmp/payload \
+                && payload=$(regctl blob put {repository} </tmp/payload) \
+                && config=$(printf '{{}}' | regctl blob put {repository}) \
+                && printf '{manifest}' "$config" "$payload" "$(wc -c </tmp/payload | tr -d ' ')" \
+                | regctl manifest put --content-type application/vnd.oci.image.manifest.v1+json \
+                    {repository}:sha256-{}.sig"#,
+            digest.hex()
+        ))
+        .unwrap();
+    format!("{}/{MALFORMED}:1", upstream.address())
 }
 
 /// A pod of the allowed `runnable` starts with an `image` volume of an allowed image and is refused with one of
