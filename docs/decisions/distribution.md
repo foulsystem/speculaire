@@ -560,7 +560,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** a pod keeps the file it started with when the node replaces `/etc/resolv.conf` by a rename, as DHCP clients do; a restart reads the new one (`docs/support.md` § Known limits).
 - **Revisit when:** the kubelet gives host-network pods the node's own `/etc/resolv.conf`, or the agent pulls through cluster DNS.
 
-## D298: The mirror serves a manifest from the node or from peers only when upstream gives it to the node (amends D85, D88, D102, D123, D129; amended by D310, D331)
+## D298: The mirror serves a manifest from the node or from peers only when upstream gives it to the node (amends D85, D88, D102, D123, D129; amended by D310, D331, D387)
 
 - **Decision:**
   - **Check:** before the mirror answers a manifest, by tag or by digest, with what the node holds or a peer sent, it sends upstream a `HEAD` of that reference with the node's own registry config and credentials (D17, D89), as it would fetch it, skipping its own mirror endpoint. A `200` from any endpoint opens it; else a `401` or `403` closes it; else a `404` closes it for this request only. An endpoint that does not answer counts only when none answers: CRI-O tries an insecure registry on HTTPS before HTTP. A closed manifest is a fall through: `404`, and the runtime asks upstream with the pod's pull secret, if any.
@@ -758,3 +758,10 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - OCI and Docker v2 require a descriptor's size, and registries send a blob's `Content-Length`, so the case is a registry that is malformed twice.
 - **Cost:** such a blob is fetched from upstream at each pull, and no peer gets it. CRI-O still copies it to its own temporary file until its end, as it does without the mirror.
 - **Revisit when:** a registry in use serves blobs with no `Content-Length` under manifests with no sizes.
+
+## D387: A tag opens at most 128 of the manifests its index lists (amends D298)
+
+- **Decision:** D298's **Below** opens the index's digest and the first 128 manifests the index lists (`speculaire_mirror::clearance::MAX_VOUCHED`). A manifest listed after them is checked with its own `HEAD` when the runtime asks for it.
+- **Because:** an index may list 20 000 manifests (`speculaire_oci::manifest::MAX_DESCRIPTORS`) and each one opened took a place among the 4096 verdicts kept. One pull by tag of an index of 4096 children filled them, and D298 then drops them all: every other image on the node lost its verdict, and with it the open verdict that keeps it served while upstream fails (review of 2026-12-26, `a_long_index_leaves_the_checks_of_other_images_kept`). An image has a manifest and an attestation per platform, so 128 covers 64 platforms.
+- **Cost:** a runtime whose platform sits after the 128th manifest of an index sends one more check per 5 minutes. 32 pulls of such indexes still fill the verdicts, as 4096 references in pod specs do.
+- **Revisit when:** an index in use lists more than 128 manifests, or the verdicts kept are seen dropped.

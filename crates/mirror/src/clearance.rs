@@ -29,6 +29,10 @@ pub const CHECKED_FOR: Duration = Duration::from_secs(300);
 /// How many checks are kept: references come from pod specs.
 const MAX_SEEN: usize = 4096;
 
+/// How many of the manifests an index lists a tag opens: an image has a manifest and an attestation per platform, and
+/// an index may list 20 000 (D387).
+const MAX_VOUCHED: usize = 128;
+
 /// The header in which upstream names the digest of the manifest it answers (OCI distribution-spec v1.1.1
 /// `spec.md:213`).
 const CONTENT_DIGEST: &str = "docker-content-digest";
@@ -265,10 +269,10 @@ impl Clearance {
         access
     }
 
-    /// Opens `digest`, which a tag of `name` that [`Self::open`] found open resolves to, and the manifests it lists
-    /// when `bytes`, its manifest, is an index, for [`CHECKED_FOR`]: the credentials that pull a tag pull what is below
-    /// it, so the runtime's next requests need no check. Nothing while `mirror.check_access` is off, when nothing opened
-    /// the tag.
+    /// Opens `digest`, which a tag of `name` that [`Self::open`] found open resolves to, and the first `MAX_VOUCHED`
+    /// manifests it lists when `bytes`, its manifest, is an index, for [`CHECKED_FOR`]: the credentials that pull a tag
+    /// pull what is below it, so the runtime's next requests need no check. Nothing while `mirror.check_access` is off,
+    /// when nothing opened the tag.
     pub fn vouch(&self, name: &str, digest: &Digest, bytes: &[u8]) {
         if !self.checking() {
             return;
@@ -278,7 +282,8 @@ impl Clearance {
             Ok(Children::Index { manifests }) => manifests,
             _ => Vec::new(),
         };
-        for digest in std::iter::once(digest).chain(below.iter().map(|child| &child.digest)) {
+        let below = below.iter().take(MAX_VOUCHED).map(|child| &child.digest);
+        for digest in std::iter::once(digest).chain(below) {
             self.keep(
                 format!("{name} {digest}"),
                 Seen {
