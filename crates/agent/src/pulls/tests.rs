@@ -83,6 +83,26 @@ fn an_image_is_pulled_once_and_a_push_of_it_while_in_flight_or_held_is_dropped()
     assert_eq!(counted(&recorder.handle(), "dropped"), 1);
 }
 
+/// D389: a member that pushes without end fills the queue to its bound and no further.
+#[test]
+fn the_queue_is_bounded_and_a_push_past_it_is_dropped() {
+    let (mut state, recorder) = state();
+    let handle = recorder.handle();
+    let now = Instant::now();
+    metrics::with_local_recorder(&recorder, || {
+        for tag in 0..1000 {
+            state.take(prewarm("cp-1", &format!("app:{tag}")), now);
+        }
+    });
+    assert_eq!(state.queue.len(), MAX_QUEUED);
+    assert_eq!(counted(&handle, "dropped"), 1000 - 256);
+    assert_eq!(
+        state.next(now),
+        Some(image("app:0")),
+        "the first pushed stay"
+    );
+}
+
 #[test]
 fn pushed_images_are_pulled_in_the_order_they_came_before_any_retry() {
     let (mut state, _) = state();
