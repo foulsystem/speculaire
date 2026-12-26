@@ -123,6 +123,8 @@ Work through these steps in order, and stop at the first one that helps.
 
 Shown in `kubectl describe pod` under `CreateContainerError`. One more comes from NRI, not the gate: `plugin 50-speculaire failed to handle CreateContainer request: <cause>`, on containerd from 2.3.8 and 2.4.3 and CRI-O from 1.38 under `enforce`, when the agent did not answer within NRI's request timeout, 2 s by default, or its connection closed mid-call. The agent asked NRI to reject then rather than start the container ungated; CRI-O before 1.38 starts it (D198, D254). kubelet retries once the agent registers again; if it persists, read `journalctl -u speculaire` for a stalled or restarting agent. On a node, `speculaire verify <name>@<digest>` gives an image's verdict in these words, then each matched policy, authority, attestation and SBOM check with its result and reason; `--json` gives the same as one object. It asks upstream through the runtime's registry config, never a peer, and exits 0 when the image is allowed, 1 when not, 2 when the config cannot be used (D156).
 
+The image of a Kubernetes `image` volume is held to the same policies and exemptions as a container's own. When it is what refuses the container, the reason starts with `image volume <names>: `, the names being those the policies were matched on (D390).
+
 | Reason | Meaning | Action |
 |---|---|---|
 | `verification pending` | The verdict was not ready within `gate.wait`, CRI-O listed no image of that ID within it, or the gate held 256 requests already (D22, D172) | None; kubelet retries. Investigate if it persists |
@@ -132,6 +134,7 @@ Shown in `kubectl describe pod` under `CreateContainerError`. One more comes fro
 | `unverifiable: container snapshot cannot be read` | On containerd 2.3, the container's snapshot is not in the snapshotter of the pod's runtime handler as `config.toml` names it, or the `Stat` failed (D170, D171) | Check the handler's `snapshotter` in `config.toml` and the agent's debug log |
 | `unverifiable: image ID is not a config digest` | On CRI-O, no manifest CRI-O lists for the image has the image ID as its config digest, or the node holds none of them to read it from (D65, D172) | Check `crictl images --digests` for the image; with `insecure_allow_unpredictable_image_contents` CRI-O's image IDs are no config digests |
 | `unverifiable: no image identity in the request` | On containerd 2.4, `CreateContainer` named no image name or digest, on containerd 2.3 no parsable `io.kubernetes.cri.image-name`, or on CRI-O no `io.kubernetes.cri-o.ImageRef` (D169, D170) | Report it: a runtime that sends none is not supported |
+| `unverifiable: image volume without an image identity` | The mount of an `image` volume leads to no image of the runtime's store: on CRI-O, an OCI artifact that is no image, or a `subPath` when the agent runs in a pod, which does not see the node's mounts (D390) | Mount the whole image, or exempt the pod's namespace; at `log.filter = "debug"` the agent says what it could not read |
 | `unmatched` | No policy matches the image, and `gate.unmatched = "deny"` (D23) | Add a policy, or exempt the image |
 | `rejected: <detail>` | A signature, attestation or SBOM check failed (D20) | Fix the image; the verdict is final for this policy and trust root |
 | `rejected: attestation <predicateType> missing (.att tags are not supported)` | No bundle naming the image signs an in-toto statement of that predicate type, compared exactly; one that exists only as a `.att` tag is not read (D43, D149) | Attest again with a current cosign or `actions/attest`, which attach a bundle as a referrer |
@@ -211,6 +214,7 @@ kubelet retries a rejected container creation with a backoff, and each retry is 
 | `gate` | `pod` | The pod's name |
 | `gate` | `container` | The container's name |
 | `gate` | `image_name` | The names the policies were matched on, comma-separated: the image as the pod names it on containerd once the runtime lists the image under it; otherwise, and on CRI-O, which passes no such name, every repository of the image (D65, D179) |
+| `gate` | `image_volume` | `true` when the event is about an image the container mounts as an `image` volume, `false` for the container's own. Each image has its event, and `image_name`, `result` and `reason` are that image's (D390) |
 | `gate` | `image_identity` | The image identity read: containerd's listed digest, CRI-O's image ID (D15); empty when none was read |
 | `gate` | `identity_path` | `nri`, `annotation` or `image_id`, as `speculaire_identity_path` names it (D170) |
 | `gate` | `matched_policies` | The names of the policies the image's names match, comma-separated |

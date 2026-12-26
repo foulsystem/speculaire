@@ -377,3 +377,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D387 [distribution](distribution.md): a tag opens its index's digest and at most 128 of the manifests the index lists; the rest are checked when asked (amends D298)
 - D388 [verification](verification.md): a failed TUF refresh keeps the root held only until that root expires; past it the node holds no trust root, as after a restart (amends D154)
 - D389 [reflector](reflector.md): an agent queues at most 256 pushed images, four lists' worth; a `Prewarm` past them counts `dropped` (amends D188)
+- D390 [gate](gate.md): the image of an `image` volume, found from its mount, is held to the policies and exemptions of a container's own; one that leads to no image is `Unverifiable` (amends D9, D172, D173, D175, D189)

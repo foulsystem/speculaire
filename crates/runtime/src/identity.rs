@@ -10,6 +10,7 @@
 //! every name the runtime has for the image, so that another name of it never chooses a laxer policy (D179).
 
 pub mod annotation;
+pub mod volume;
 
 use std::collections::HashMap;
 use std::future::pending;
@@ -17,12 +18,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use arc_swap::ArcSwap;
-use speculaire_nri::create::{Container, Pod};
+use speculaire_nri::create::{Container, Mount, Pod};
 use speculaire_oci::reference::{Digest, Repository};
 use speculaire_oci::tagged::Tagged;
 use tokio::sync::Notify;
+use tracing::debug;
 
 use self::annotation::Annotation;
+use self::volume::{UNIDENTIFIED, Volume};
+use crate::crio::CriO;
 use crate::images::{Image, List, RepoDigest, image_id};
 use crate::version::Release;
 
@@ -204,12 +208,40 @@ impl Nri {
         }
         Identified::Unconfirmed { digest, names }
     }
+
+    /// The image of `volume`, by every repository of the images listed with its target digest: containerd says none the
+    /// pod asked for (D390). Unlisted until a list has that digest.
+    fn volume(&self, volume: Volume<'_>) -> Identified<'static> {
+        let Volume::Target(hex) = volume else {
+            return Identified::Unknown(UNIDENTIFIED);
+        };
+        let Some(digest) = image_id(hex) else {
+            return Identified::Unknown(UNIDENTIFIED);
+        };
+        let mut names: Vec<String> = Vec::new();
+        for image in self.images.0.load().values() {
+            if image.repo_digests.iter().all(|repo| repo.digest != digest) {
+                continue;
+            }
+            for name in repositories(image) {
+                if !names.iter().any(|seen| seen == name) {
+                    names.push(name.to_owned());
+                }
+            }
+        }
+        if names.is_empty() {
+            return Identified::Unlisted;
+        }
+        Identified::Unconfirmed { digest, names }
+    }
 }
 
 /// CRI-O's path, `image_id`: the image ID of [`IMAGE_REF`], looked up in a copy of the image list (D65).
 #[derive(Debug, Default)]
 pub struct ImageId {
     images: ById,
+    /// The CRI-O whose store says which image a volume mounts; without it, no volume has an identity.
+    crio: Option<CriO>,
 }
 
 impl ImageId {
@@ -231,6 +263,44 @@ impl ImageId {
             Some(image) => Identified::Image(image),
             None => Identified::Unlisted,
         }
+    }
+
+    /// The images `volume` may be of: every one on the layer it mounts, as nothing tells them apart (D390).
+    async fn volume(&self, volume: Volume<'_>) -> Vec<Identified<'static>> {
+        let unknown = || vec![Identified::Unknown(UNIDENTIFIED)];
+        let (bound, at) = match volume {
+            Volume::Layer(layer) => (false, layer.to_owned()),
+            Volume::Bound(path) => (true, path.to_owned()),
+            Volume::Target(_) | Volume::Unknown => return unknown(),
+        };
+        let Some(crio) = self.crio.clone() else {
+            return unknown();
+        };
+        let read = tokio::task::spawn_blocking(move || {
+            crio.mounted(if bound {
+                Volume::Bound(&at)
+            } else {
+                Volume::Layer(&at)
+            })
+        });
+        let ids = match read.await.expect("reading CRI-O's store does not panic") {
+            Ok(ids) => ids,
+            Err(err) => {
+                debug!(%err, "the image of a volume cannot be looked up");
+                return unknown();
+            }
+        };
+        if ids.is_empty() {
+            return unknown();
+        }
+        let identified = ids.iter().map(|id| match image_id(id) {
+            Some(id) => self
+                .images
+                .get(&id)
+                .map_or(Identified::Unlisted, Identified::Image),
+            None => Identified::Unknown(NOT_CONFIG),
+        });
+        identified.collect()
     }
 }
 
@@ -268,10 +338,57 @@ impl NodeIdentity {
         }
     }
 
-    /// CRI-O's path.
+    /// CRI-O's path, without a store to find the images of volumes in: each is unidentified.
     #[must_use]
     pub fn crio() -> Self {
         Self::ImageId(ImageId::default())
+    }
+
+    /// CRI-O's path, finding the images of volumes in the store of `crio` (D390).
+    #[must_use]
+    pub fn crio_at(crio: CriO) -> Self {
+        Self::ImageId(ImageId {
+            crio: Some(crio),
+            ..ImageId::default()
+        })
+    }
+
+    /// What `mount` says as an image volume; none when it is another mount.
+    fn volume<'a>(&self, mount: &Mount<'a>) -> Option<Volume<'a>> {
+        match self {
+            Self::Containerd { .. } => volume::of_containerd(mount),
+            Self::ImageId(_) => volume::of_crio(mount),
+        }
+    }
+
+    /// Whether `container` mounts an image volume, whose image [`Self::volumes`] reads (D390). Allocates nothing.
+    #[must_use]
+    pub fn has_volumes(&self, container: &Container<'_>) -> bool {
+        container
+            .mounts
+            .iter()
+            .any(|mount| self.volume(&mount).is_some())
+    }
+
+    /// The identity of each image `container` mounts as a volume, each mount once: a container may start only when
+    /// every one of them may (D390).
+    pub async fn volumes(&self, container: &Container<'_>) -> Vec<Identified<'static>> {
+        let mut volumes: Vec<Volume<'_>> = Vec::new();
+        for mount in container.mounts.iter() {
+            if let Some(volume) = self.volume(&mount)
+                && !volumes.contains(&volume)
+            {
+                volumes.push(volume);
+            }
+        }
+        let mut images = Vec::with_capacity(volumes.len());
+        for volume in volumes {
+            match self {
+                Self::Containerd { nri, .. } => images.push(nri.volume(volume)),
+                Self::ImageId(image_id) => images.extend(image_id.volume(volume).await),
+            }
+        }
+        images
     }
 
     /// Chooses containerd's path by the runtime version `Configure` names: `nri` from v2.4.0, `annotation` below it or

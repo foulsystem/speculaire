@@ -18,7 +18,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
 use tracing::warn;
 
-use super::{Decider, Decision, Settings};
+use super::{Decider, Decision, Settings, names};
 
 /// How long the image list waits for the gate's asks, and the gate reads again an identity read before the image
 /// list or store loaded (D175).
@@ -70,6 +70,8 @@ struct Seen<'a> {
     identified: Option<Identified<'a>>,
     /// The reason last warned of; none while the verdict allows, or none landed.
     warned: Option<String>,
+    /// The same of each image it mounts as a volume, read again while one [`is_early`]; none until read (D390).
+    volumes: Option<Vec<(Identified<'static>, Option<String>)>>,
 }
 
 impl Decider {
@@ -119,7 +121,30 @@ impl Decider {
                     early |= is_early(&identified);
                     seen.identified = Some(identified);
                 }
-                self.report(running, seen, &settings);
+                if let Some(identified) = &seen.identified {
+                    self.report(running, identified, false, &mut seen.warned, &settings);
+                }
+                if seen
+                    .volumes
+                    .as_ref()
+                    .is_none_or(|volumes| volumes.iter().any(|(image, _)| is_early(image)))
+                {
+                    let before = seen.volumes.take().unwrap_or_default();
+                    let images = self.identity.volumes(&(&running.container).into()).await;
+                    let volumes = images.into_iter().map(|image| {
+                        let known = before.iter().find(|(known, _)| *known == image);
+                        if known.is_none() && image.identity().is_some() {
+                            self.verifier.ask(&image, Asking::Synchronize);
+                        }
+                        early |= is_early(&image);
+                        let warned = known.and_then(|(_, warned)| warned.clone());
+                        (image, warned)
+                    });
+                    seen.volumes = Some(volumes.collect());
+                }
+                for (image, warned) in seen.volumes.iter_mut().flatten() {
+                    self.report(running, image, true, warned, &settings);
+                }
             }
             if !early && !told {
                 self.verifier.synchronized.notify_one();
@@ -133,16 +158,20 @@ impl Decider {
         }
     }
 
-    /// Warns of the verdict on `running` when it landed as anything but `Allow`, unless `seen` warned of it last. An
-    /// image without an identity, exempt or no policy matches has no verdict.
-    fn report(&self, running: &Running, seen: &mut Seen<'_>, settings: &Settings) {
-        let Some(identified) = seen
-            .identified
-            .as_ref()
-            .filter(|identified| identified.identity().is_some())
-        else {
+    /// Warns of the verdict on the image `identified` of `running`, or of a `volume` of it, when it landed as anything but
+    /// `Allow`, unless `warned` holds it already. An image without an identity, exempt or no policy matches has no
+    /// verdict.
+    fn report(
+        &self,
+        running: &Running,
+        identified: &Identified<'_>,
+        volume: bool,
+        warned: &mut Option<String>,
+        settings: &Settings,
+    ) {
+        if identified.identity().is_none() {
             return;
-        };
+        }
         let reason = match self.verifier.decide(settings, identified) {
             Decision::Verdict(lookup) => match lookup.verdict {
                 Verdict::Pending => return,
@@ -151,9 +180,12 @@ impl Decider {
                     Some(verdict.to_string())
                 }
             },
-            Decision::Exempt(_) | Decision::Unmatched | Decision::Overloaded => None,
+            Decision::Exempt(_)
+            | Decision::Unmatched
+            | Decision::Overloaded
+            | Decision::Volume { .. } => None,
         };
-        if reason == seen.warned {
+        if reason == *warned {
             return;
         }
         if let Some(reason) = &reason {
@@ -161,15 +193,14 @@ impl Decider {
                 namespace = running.pod.namespace,
                 pod = running.pod.name,
                 container = running.container.name,
-                image = self
-                    .identity
-                    .image_name(&(&running.container).into(), Some(identified)),
+                image = names(identified),
+                image_volume = volume,
                 reason,
                 "a container running since before the gate registered has a verdict that does not allow it: the gate \
                  leaves it running, and decides its next start (D175)"
             );
         }
-        seen.warned = reason;
+        *warned = reason;
     }
 }
 
