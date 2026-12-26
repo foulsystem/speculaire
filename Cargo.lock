@@ -692,7 +692,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "e2e"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "jiff",
  "rcgen",
@@ -3025,7 +3025,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3049,7 +3049,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-agent"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -3111,7 +3111,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-artifacts"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "bytes",
  "futures-util",
@@ -3138,7 +3138,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-fake-runtime"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "bytes",
  "containerd-client",
@@ -3157,7 +3157,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-load"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "fastrand",
@@ -3177,7 +3177,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-loadgen"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3191,7 +3191,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-log-capture"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "tracing",
  "tracing-subscriber",
@@ -3199,7 +3199,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-mirror"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "bytes",
  "futures-util",
@@ -3236,7 +3236,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-nri"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "fastrand",
  "futures-util",
@@ -3253,7 +3253,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-oci"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "aws-lc-rs",
  "gungraun",
@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-oracle-harness"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3275,7 +3275,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-pki"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "arc-swap",
  "rcgen",
@@ -3290,7 +3290,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-reflect"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "aws-lc-rs",
  "fastrand",
@@ -3319,7 +3319,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-registry"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -3349,7 +3349,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-registry-config"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64 0.23.1",
  "secrecy",
@@ -3368,7 +3368,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-runtime"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -3403,14 +3403,14 @@ dependencies = [
 
 [[package]]
 name = "speculaire-time"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "speculaire-verify"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "aws-lc-rs",
  "fastrand",
