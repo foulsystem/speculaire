@@ -43,8 +43,9 @@ use crate::serve::{insert_blob, manifest_response, media_type};
 /// How many digests the relay remembers having served below a manifest.
 const KNOWN_LIMIT: usize = 200_000;
 
-/// The names under which each digest was served, and its size: a blob or a manifest is served only for a name that a
-/// manifest served earlier pointed it out for (D66), and is no longer than the size that manifest gave (D306).
+/// The names under which each digest was served, and its size under each: a blob or a manifest is served only for a
+/// name that a manifest served earlier pointed it out for (D66), and is no longer than the size a manifest of that
+/// name gave (D306, D383).
 /// `speculaire_relay_known_digests` counts the digests (D273).
 pub(crate) struct Known {
     names: Mutex<HashMap<Digest, Entry>>,
@@ -53,10 +54,9 @@ pub(crate) struct Known {
 
 #[derive(Default)]
 struct Entry {
-    /// Few, and one string for all the digests of a manifest.
-    names: Vec<Arc<str>>,
-    /// The size the last manifest that gave one gave.
-    size: Option<u64>,
+    /// Few, and one string for all the digests of a manifest; with each, the size the last manifest served for that
+    /// name gave, when one did.
+    names: Vec<(Arc<str>, Option<u64>)>,
 }
 
 impl Known {
@@ -80,11 +80,11 @@ impl Known {
                 // Pulls in flight fail and are retried, which re-teaches the names: bounded memory over exactness.
                 names.clear();
             }
-            let held = names.entry(digest.clone()).or_default();
-            if !held.names.contains(&name) {
-                held.names.push(Arc::clone(&name));
+            let held = &mut names.entry(digest.clone()).or_default().names;
+            match held.iter_mut().find(|(known, _)| *known == name) {
+                Some((_, held)) => *held = size.or(*held),
+                None => held.push((Arc::clone(&name), size)),
             }
-            held.size = size.or(held.size);
         }
         self.digests
             .set(u32::try_from(names.len()).unwrap_or(u32::MAX));
@@ -95,16 +95,19 @@ impl Known {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(digest)
-            .is_some_and(|held| held.names.iter().any(|known| **known == *name))
+            .is_some_and(|held| held.names.iter().any(|(known, _)| **known == *name))
     }
 
-    /// The size a manifest gave `digest`, when one did.
-    fn size(&self, digest: &Digest) -> Option<u64> {
+    /// The size a manifest served for `name` gave `digest`, when one did.
+    fn size(&self, digest: &Digest, name: &str) -> Option<u64> {
         self.names
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(digest)
-            .and_then(|held| held.size)
+            .get(digest)?
+            .names
+            .iter()
+            .find(|(known, _)| **known == *name)?
+            .1
     }
 }
 
@@ -400,7 +403,7 @@ impl Relay {
         }
         // A whole blob comes from a peer that holds it before upstream (D67), when a manifest gave its size, which the
         // peer must say (D306); a head or a range does not.
-        let size = self.known.size(digest);
+        let size = self.known.size(digest, pull.name);
         if !pull.head
             && pull.range.is_none()
             && size.is_some()
@@ -464,7 +467,7 @@ impl Relay {
             (StatusCode::OK, false, None) => {
                 let length = response.headers.get(CONTENT_LENGTH).cloned();
                 // The manifest's size bounds the blob, else upstream's length (D306).
-                let size = self.known.size(digest).or_else(|| {
+                let size = self.known.size(digest, pull.name).or_else(|| {
                     length
                         .as_ref()
                         .and_then(|value| value.to_str().ok()?.parse().ok())

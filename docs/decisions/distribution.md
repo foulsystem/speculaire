@@ -580,7 +580,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Measured:** the kind `bench` workflow, 4 rounds, run 49411389159 from `1cacfbd` against run 49399422832 of main at `764be01`, on 2026-12-14: one check per pull by tag from peers (`speculaire_mirror_clearances_total{result="open"}`). speculaire's p50, over the 16 cells of set, phase and architecture: geo-mean ratio 1.91 to main; create 1.21, from amd64, where Spegel's and the pull without mirror rose too (arm64 0.96–1.00); update 3.0. Update p50 +0.52 s median (+0.08 to +0.64 s): 0.59–1.48 s against 0.06–0.89 s, still under the pull without mirror's 0.73–2.20 s. ghcr.io answers a manifest `HEAD` in about 0.25 s, 0.75 s with the token and the connection first. Before the index opened what it lists, two checks per pull (run 49399393853), update p50 was +0.51 s median as well: the tag's check is the cost.
 - **Revisit when:** a registry API tells whether a manifest is public without a round trip, or peers can share verdicts they can prove.
 
-## D306: A peer's body brings 64 KiB per `peer.stall_timeout`, and on CRI-O a blob is no longer than its manifest says (amends D73, D205)
+## D306: A peer's body brings 64 KiB per `peer.stall_timeout`, and on CRI-O a blob is no longer than its manifest says (amends D73, D205; amended by D383)
 
 - **Decision:**
   - **Floor:** a peer's body that brings less than 64 KiB in a `peer.stall_timeout` of waiting on it has stalled, as a silent one has in D73: it counts `speculaire_peer_fetches_total{result="timeout"}`, resumes from the next peer with `Range` or falls through, and the peer is not denied. The time counted is the time the fetcher waits on the body, not the time its reader takes (`speculaire_mirror::fetch::FLOOR`).
@@ -715,3 +715,15 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Because:** D88 and D309 kept the `Authorization` off a redirect's target, but the client still read that target's `WWW-Authenticate` and sent the endpoint's login, or its identity token, to whatever `realm` it named: a blob store a registry redirects to, or anyone on the path of a redirect in clear, got the node's registry login by answering `401` (review of 2026-12-26, `a_challenge_of_a_redirects_target_is_not_answered`). The token or the login so obtained went to the endpoint only, never to the target, so answering never made such a request succeed. containerd looks up the credentials by the host that sent the challenge (v2.3.8 `core/remotes/docker/authorizer.go:155,181,196`), so the target gets none of the registry's.
 - **Cost:** none known: the request failed with a `401` before too, after a token fetch.
 - **Revisit when:** a registry's redirect target needs a login of its own.
+
+## D383: On CRI-O a peer whose size is not its manifest's is skipped, not denied, and a manifest's sizes bound the pulls of its name only (amends D306)
+
+- **Decision:** (proposed, 2026-12-26)
+  - **Skipped:** a peer whose head says another size than the manifest gives is not used for that blob, as a peer that says another size than the first peer's is not, and the next peer is asked. It is not denied. A peer whose body runs past the size its head said, which was the manifest's, is still denied (D306).
+  - **Per name:** the relay keeps the size a manifest gives a descriptor with the name the manifest was served for (D66). A pull is bounded by the size a manifest of its own name gave.
+- **Because:**
+  - D306 held that a peer contradicting the manifest lies, and D331 that a manifest's sizes are upstream's. A manifest's sizes are its author's: a registry checks that a manifest's blobs exist, not their sizes (distribution v3.1.4 `registry/storage/ocimanifesthandler.go:66-135`). One image that lists a popular layer with a wrong size, pulled once on a node, denied each honest holder of that layer for `peer.deny_ttl`, for every digest.
+  - The size was kept per digest, the last manifest's: the same image, with a size one byte short, cut the layer, from upstream too, for a pull in flight of another image that shares it (`the blob runs past its size`), until that image's manifest was served again.
+  - The digest still decides: a peer is used only when its head says the manifest's size, and nothing past that size reaches CRI-O or the cache.
+- **Cost:** a peer that lies about a size is asked again at each pull, as one that answers `404` is. An image whose manifest gives a wrong size gets its blob from upstream when the size is too large, and fails its own pull when too small.
+- **Revisit when:** a peer is seen answering wrong sizes to slow pulls.

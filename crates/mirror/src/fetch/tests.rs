@@ -1018,9 +1018,10 @@ fn a_window_ends_once_it_has_brought_the_floor() {
     assert_eq!(pace.allowance(stall), Duration::ZERO);
 }
 
-/// A peer whose size is not the one a manifest gives is denied, and the next peer serves (D306).
+/// A peer whose size is not the one a manifest gives is skipped, and the next peer serves. It is not denied: the
+/// manifest's author may be the one that lies (D383).
 #[tokio::test]
-async fn a_peer_that_says_another_size_than_the_manifest_is_denied() {
+async fn a_peer_that_says_another_size_than_the_manifest_is_skipped_and_not_denied() {
     use futures_util::TryStreamExt as _;
     let mut nodes = Nodes::new();
     let blob = pattern(SIZE, 0);
@@ -1036,7 +1037,7 @@ async fn a_peer_that_says_another_size_than_the_manifest_is_denied() {
         .await
         .unwrap();
     assert_eq!(download.size(), blob.len() as u64);
-    assert!(!fetcher.0.allowed("node-a"));
+    assert!(fetcher.0.allowed("node-a"));
     let chunks: Vec<Bytes> = download.checked::<io::Error>().try_collect().await.unwrap();
     assert_eq!(chunks.concat(), blob);
 }
