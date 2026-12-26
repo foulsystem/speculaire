@@ -19,7 +19,7 @@ container := env("SPECULAIRE_CONTAINER", "docker")
 # renovate: datasource=github-releases depName=containerd/containerd
 containerd_2_3 := "2.3.8"
 # renovate: datasource=github-releases depName=containerd/containerd
-containerd_2_4 := "2.4.3"
+containerd_2_4 := "2.4.4"
 # renovate: datasource=github-releases depName=cri-o/cri-o
 crio_1_35 := "1.35.13"
 # renovate: datasource=github-releases depName=cri-o/cri-o
