@@ -955,23 +955,32 @@ async fn a_rejection_loaded_from_the_cache_warns_of_a_running_container_once() {
     assert_eq!(reasons, ["rejected: no signature"]);
 }
 
-/// containerd's list: the test image as `LAX:1`, by the manifest of byte 0xa, and another as `STRICT:1`, by 0xb's.
-fn with_volume() -> List {
+/// containerd's list: the test image as `LAX:1`, by the manifest of byte 0xa, and another of `STRICT` by the manifest
+/// of each byte of `volumes`.
+fn with_volumes(volumes: &[u8]) -> List {
     let image = |id: Digest, repository: &str, byte| Image {
         id,
         repo_digests: vec![RepoDigest {
             repository: repository.to_owned(),
             digest: digest(byte),
         }],
-        tags: vec![Tagged::parse(&format!("{repository}:1")).expect("a tag")],
+        tags: vec![Tagged::parse(&format!("{repository}:{byte}")).expect("a tag")],
     };
     let own = Digest::parse(&format!("sha256:{ID}")).expect("a digest");
+    let mut images = vec![image(own, LAX, 0xa)];
+    images.extend(
+        volumes
+            .iter()
+            .map(|&byte| image(digest(0x80 | byte), STRICT, byte)),
+    );
     let mut list = List::default();
-    list.apply(Update::Listing(vec![
-        image(own, LAX, 0xa),
-        image(digest(0xc), STRICT, 0xb),
-    ]));
+    list.apply(Update::Listing(images));
     list
+}
+
+/// [`with_volumes`] with one, by the manifest of byte 0xb.
+fn with_volume() -> List {
+    with_volumes(&[0xb])
 }
 
 /// A `CreateContainer` of `LAX:1` on containerd, with an image volume mounted from `<sandbox>/<volume>`.
@@ -1102,4 +1111,134 @@ async fn an_image_volume_without_a_verdict_is_asked_for_and_waited_for() {
     let view = (&request).into();
     let (decision, ()) = tokio::join!(decider.decide(&view, &settings, far()), landing);
     assert_eq!(decision.answer(&settings), Answer::Allow);
+}
+
+#[test]
+fn a_final_refusal_comes_before_a_pending_one_and_the_containers_own_image_first() {
+    let rejected = |reason: &str| Verdict::Rejected {
+        reason: reason.into(),
+    };
+    let own = || rejected("own");
+    let rejects = |reason: &str| Answer::Reject(reason.to_owned());
+    for (image, volumes, expected) in [
+        (Verdict::Allow, vec![], Answer::Allow),
+        (Verdict::Allow, vec![Verdict::Allow], Answer::Allow),
+        (own(), vec![rejected("volume")], rejects("rejected: own")),
+        (own(), vec![Verdict::Pending], rejects("rejected: own")),
+        (
+            Verdict::Pending,
+            vec![Verdict::Allow, rejected("volume")],
+            rejects("image volume reg.test/1: rejected: volume"),
+        ),
+        (Verdict::Pending, vec![Verdict::Pending], rejects(PENDING)),
+        (Verdict::Pending, vec![Verdict::Allow], rejects(PENDING)),
+        (
+            Verdict::Allow,
+            vec![Verdict::Pending, rejected("volume")],
+            rejects("image volume reg.test/1: rejected: volume"),
+        ),
+        (
+            Verdict::Allow,
+            vec![Verdict::Allow, Verdict::Pending],
+            rejects(&format!("image volume reg.test/1: {PENDING}")),
+        ),
+    ] {
+        let case = format!("{image:?} {volumes:?}");
+        let volumes = volumes.into_iter().enumerate().map(|(n, volume)| {
+            let identified = Identified::Unconfirmed {
+                digest: digest(0xb),
+                names: vec![format!("reg.test/{n}")],
+            };
+            (self::verdict(volume), identified)
+        });
+        let settings = enforce();
+        let decision = strictest(verdict(image), volumes.collect(), settings.unmatched);
+        assert_eq!(decision.answer(&settings), expected, "{case}");
+    }
+}
+
+/// The image of a volume is looked up again until the list names it, and no more once it has.
+#[tokio::test(start_paused = true)]
+async fn an_image_volume_the_list_names_within_gate_wait_is_looked_up_until_then() {
+    let (verifier, mut asks) = verifier(&policies_over(&[LAX, STRICT]));
+    keep_manifest(&verifier, LAX, 0xa, Verdict::Allow);
+    let settings = settings("mode = \"enforce\"\nwait = 0.5\n");
+    let (decider, _dir) = on(
+        false,
+        verifier.clone(),
+        settings.clone(),
+        &with_volumes(&[]),
+    );
+    let request = mounting(&"0b".repeat(32));
+    let landing = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(asks.try_recv().is_err(), "asked for an image no list names");
+        decider.keep(&with_volume());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(asks.try_recv().expect("an ask").root, digest(0xb));
+        decider.keep(&with_volumes(&[]));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        keep_manifest(&verifier, STRICT, 0xb, Verdict::Allow);
+    };
+    let view = (&request).into();
+    let (decision, ()) = tokio::join!(decider.decide(&view, &settings, far()), landing);
+    assert_eq!(decision.answer(&settings), Answer::Allow);
+}
+
+/// Of two image volumes of a running container, the list names one from the start and the other later.
+#[tokio::test]
+async fn each_image_volume_of_a_running_container_is_asked_for_and_warned_of_once() {
+    let (verifier, mut asks) = verifier(&policies_over(&[LAX, STRICT]));
+    keep_manifest(&verifier, LAX, 0xa, Verdict::Allow);
+    let (decider, _dir) = on(false, verifier.clone(), enforce(), &with_volume());
+    let request = mounting(&"0b".repeat(32));
+    let mut container = request.container.expect("a container");
+    let second = api::Mount {
+        source: container.mounts[0].source.replace("0b", "0d"),
+        ..container.mounts[0].clone()
+    };
+    container.mounts.push(second);
+    container.pod_sandbox_id = "s".to_owned();
+    let pod = PodSandbox {
+        id: "s".to_owned(),
+        ..request.pod.expect("a pod")
+    };
+    let (synchronized, listed) = watch::channel(Arc::default());
+    let capture = Capture::default();
+    let _guard = capture.install();
+    let lands = async {
+        synchronized.send_replace(Arc::new(Running::listed(vec![pod], vec![container])));
+        for byte in [0xa, 0xb] {
+            let asked = asks.recv().await.expect("the gate asks");
+            assert_eq!(
+                (&asked.root, asked.by),
+                (&digest(byte), Asking::Synchronize)
+            );
+        }
+        keep_manifest(&verifier, STRICT, 0xb, no_signature());
+        let told = verifier.synchronized.notified();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), told)
+                .await
+                .is_err(),
+            "the list started before every image was asked for"
+        );
+        decider.keep(&with_volumes(&[0xb, 0xd]));
+        assert_eq!(
+            asks.recv().await.expect("the gate asks").root,
+            digest(0xd),
+            "the image asked for already is not asked for again"
+        );
+        tokio::time::timeout(Duration::from_secs(1), verifier.synchronized.notified())
+            .await
+            .expect("the gate tells the image list once it asked");
+        keep_manifest(&verifier, STRICT, 0xd, no_signature());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    tokio::select! {
+        () = decider.watch_running(listed) => panic!("the watch ends"),
+        () = lands => {}
+    }
+    assert!(asks.try_recv().is_err(), "an image asked for twice");
+    assert_eq!(capture.warnings().len(), 2, "{:?}", capture.warnings());
 }

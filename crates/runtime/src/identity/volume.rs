@@ -137,6 +137,8 @@ mod tests {
         let root = "/var/lib/containers/storage";
         let bound = "/run/containers/storage/overlay-containers/c/userdata/subpath3664846724";
         let volumes = "/var/run/crio/image-volumes";
+        let elsewhere = format!("/srv/{HEX}/merged");
+        let not_hex = format!("/srv/overlay/{}/merged", "z".repeat(64));
         for (options, volume) in [
             (
                 vec![format!("lowerdir={root}/overlay/{HEX}/merged:{volumes}")],
@@ -146,6 +148,15 @@ mod tests {
                 vec![format!("lowerdir={bound}:{volumes}")],
                 Volume::Bound(bound),
             ),
+            (
+                vec!["lowerdir=/srv/overlay/short/merged".to_owned()],
+                Volume::Bound("/srv/overlay/short/merged"),
+            ),
+            (
+                vec![format!("lowerdir=/srv/{HEX}/merged")],
+                Volume::Bound(&elsewhere),
+            ),
+            (vec![format!("lowerdir={not_hex}")], Volume::Bound(&not_hex)),
             (vec!["ro".to_owned()], Volume::Unknown),
             (Vec::new(), Volume::Unknown),
         ] {
