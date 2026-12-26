@@ -77,6 +77,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **containerd's `--root` flag** is invisible to the agent: such a node serves peers from containerd's content service only (D110).
 - **containerd:** a peer's wrong blob fails each pull of it on the node until containerd's next periodic garbage collection, 49 times its mean collection time, more than 10 s on a loaded node, so a pod may see several failed pulls; the first retry after it goes upstream or to other peers (D244, D267, D346).
 - **CRI-O:** an image whose manifest gives a blob a wrong size gets it from upstream when the size is too large, and fails its pull when it is too small (D383).
+- **CRI-O:** the relay forgets the digests it knows once it holds 200 000 pairs of digest and repository, sooner on a node whose images share their layers: pulls in flight then fail and are retried (D273, D384).
 - **CRI-O:** the agent relays every pull from a mirrored registry; while it is down, CRI-O pulls from upstream (D66).
 - **CRI-O:** the blob cache takes up to `blob_cache.max_size` of disk beside CRI-O's storage, and 10 to 18 ms of CPU per MB relayed (D67). A pull of a blob while its data is synced after its body ended, or after a stop that cut that sync, fetches it again (D337).
 - **A peer slower than 64 KiB per `peer.stall_timeout`,** 13 KB/s by default, is left for the next peer or upstream (D306).

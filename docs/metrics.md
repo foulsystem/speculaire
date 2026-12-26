@@ -10,7 +10,7 @@ Every metric speculaire exports; a new one is listed in the change that builds i
 | `speculaire_mirror_bytes_total` | counter | `source` = `local`\|`peer`\|`upstream` | both | Blob bytes served to the runtime (D100); `upstream` stays 0 on containerd (D66) |
 | `speculaire_blob_cache_bytes` | gauge | — | CRI-O | Size of the *blob cache* (D67) |
 | `speculaire_blob_cache_evictions_total` | counter | — | CRI-O | Blobs evicted from the *blob cache* above `blob_cache.max_size` (D67) |
-| `speculaire_relay_known_digests` | gauge | — | CRI-O | Digests the relay remembers serving below a manifest, each with the repositories it served them for (D66); cleared at 200 000, a few hundred bytes each (D273) |
+| `speculaire_relay_known_digests` | gauge | — | CRI-O | Digests the relay remembers serving below a manifest, each with the repositories it served them for (D66); cleared at 200 000 pairs of digest and repository, a few hundred bytes a digest (D273, D384) |
 | `speculaire_mirror_first_byte_seconds` | histogram | `kind`; `source` = `local`\|`peer`\|`upstream`\|`fall_through` | both | Time from request to the response head: of an answer, by where its bytes come from, or of a 404, 429 or 502 (`fall_through`, errors and refusals included). On containerd, `peer` ends at the first peer's head, the body streaming after it (D244) |
 | `speculaire_mirror_body_seconds` | histogram | `kind`; `source` = `local`\|`peer`\|`upstream` | both | Time from request to the last byte of a body sent whole; a body cut off is not recorded |
 

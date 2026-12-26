@@ -144,6 +144,6 @@ Read the agent's memory from `systemctl status speculaire` or `kubectl top pod` 
 | The image filesystem fills with prewarmed images | `prewarm.images` pins its images on containerd (D191); prewarm pulls stop above `prewarm.max_disk_percent` (D188) | Shorten `prewarm.images`; `crictl images --pinned` lists the pins |
 | `speculaire_verdicts` high | One verdict per image and policy set is held in memory (D151) | Remove unused images |
 | On a reflector, `speculaire_reflector_pairs` high | The index holds one entry per digest and node (D33) | Prune images on the nodes; `digests` refusals cap a node at 100k |
-| `speculaire_relay_known_digests` high, on CRI-O | The relay remembers each digest it served below a manifest, a few hundred bytes each, and forgets them all at 200 000 (D66) | None: it is bounded |
+| `speculaire_relay_known_digests` high, on CRI-O | The relay remembers each digest it served below a manifest, a few hundred bytes each, and forgets them all at 200 000, a digest counted once per repository (D66, D384) | None: it is bounded |
 | `speculaire_allocator_committed_bytes` grows while every gauge above holds | The heap grows with no gauge, or the allocator keeps what was freed | Open an issue with the gauges' history; `just valgrind` profiles the heap of a local agent (D116) |
 | The resident memory grows while `speculaire_allocator_committed_bytes` holds | Thread stacks, as blocking file reads add threads, or memory the C libraries allocate | Open an issue with both |

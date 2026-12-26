@@ -1574,16 +1574,41 @@ fn the_known_digests_are_forgotten_at_once_when_a_new_one_would_pass_the_cap() {
     for i in 0..KNOWN_LIMIT {
         known.learn("app/web", &digest(i), &[]);
     }
-    let len = || known.names.lock().unwrap().len();
+    let len = || known.names.lock().unwrap().of.len();
     assert_eq!(len(), KNOWN_LIMIT);
-    // A digest known already, under another name, takes no room.
-    known.learn("app/db", &digest(0), &[]);
+    // A digest known already under that name takes no room.
+    known.learn("app/web", &digest(0), &[]);
     assert_eq!(len(), KNOWN_LIMIT);
-    assert!(known.has(&digest(0), "app/db"));
     known.learn("app/web", &digest(KNOWN_LIMIT), &[]);
     assert_eq!(len(), 1);
     assert!(!known.has(&digest(0), "app/web"));
     assert!(known.has(&digest(KNOWN_LIMIT), "app/web"));
+}
+
+/// The cap counts a digest once per name: one manifest learnt under many names takes room for each (D384).
+#[test]
+fn a_manifest_learnt_under_many_names_stays_under_the_cap() {
+    let known = Known::new();
+    let digest = |i: usize| Digest::parse(&format!("sha256:{i:064x}")).unwrap();
+    let children = (1..=2000)
+        .map(|i| Descriptor {
+            digest: digest(i),
+            size: Some(1),
+        })
+        .collect::<Vec<_>>();
+    for name in 0..300 {
+        known.learn(&format!("app/{name}"), &digest(0), &children);
+    }
+    let pairs = known
+        .names
+        .lock()
+        .unwrap()
+        .of
+        .values()
+        .map(|entry| entry.names.len())
+        .sum::<usize>();
+    assert!(pairs <= KNOWN_LIMIT, "{pairs} names held");
+    assert!(known.has(&digest(2000), "app/299"));
 }
 
 #[tokio::test]

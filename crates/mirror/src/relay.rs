@@ -40,7 +40,7 @@ use crate::pulls::{Answer, Body, Pull, Pulls, Refusal, from_content};
 use crate::request::{Kind, Reference};
 use crate::serve::{insert_blob, manifest_response, media_type};
 
-/// How many digests the relay remembers having served below a manifest.
+/// How many names the relay remembers having served a digest for, over every digest (D384).
 const KNOWN_LIMIT: usize = 200_000;
 
 /// The names under which each digest was served, and its size under each: a blob or a manifest is served only for a
@@ -48,8 +48,15 @@ const KNOWN_LIMIT: usize = 200_000;
 /// name gave (D306, D383).
 /// `speculaire_relay_known_digests` counts the digests (D273).
 pub(crate) struct Known {
-    names: Mutex<HashMap<Digest, Entry>>,
+    names: Mutex<Names>,
     digests: ::metrics::Gauge,
+}
+
+#[derive(Default)]
+struct Names {
+    of: HashMap<Digest, Entry>,
+    /// The names of every entry together, which `KNOWN_LIMIT` bounds (D384).
+    count: usize,
 }
 
 #[derive(Default)]
@@ -76,24 +83,30 @@ impl Known {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (digest, size) in iter::once((digest, None)).chain(below) {
-            if names.len() >= KNOWN_LIMIT && !names.contains_key(digest) {
+            let entry = names.of.get_mut(digest);
+            let held =
+                entry.and_then(|entry| entry.names.iter_mut().find(|(known, _)| *known == name));
+            if let Some((_, held)) = held {
+                *held = size.or(*held);
+                continue;
+            }
+            if names.count >= KNOWN_LIMIT {
                 // Pulls in flight fail and are retried, which re-teaches the names: bounded memory over exactness.
-                names.clear();
+                *names = Names::default();
             }
-            let held = &mut names.entry(digest.clone()).or_default().names;
-            match held.iter_mut().find(|(known, _)| *known == name) {
-                Some((_, held)) => *held = size.or(*held),
-                None => held.push((Arc::clone(&name), size)),
-            }
+            let held = &mut names.of.entry(digest.clone()).or_default().names;
+            held.push((Arc::clone(&name), size));
+            names.count += 1;
         }
         self.digests
-            .set(u32::try_from(names.len()).unwrap_or(u32::MAX));
+            .set(u32::try_from(names.of.len()).unwrap_or(u32::MAX));
     }
 
     pub(crate) fn has(&self, digest: &Digest, name: &str) -> bool {
         self.names
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .of
             .get(digest)
             .is_some_and(|held| held.names.iter().any(|(known, _)| **known == *name))
     }
@@ -103,6 +116,7 @@ impl Known {
         self.names
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .of
             .get(digest)?
             .names
             .iter()
