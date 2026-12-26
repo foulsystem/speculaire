@@ -693,6 +693,39 @@ async fn redirects_are_followed_and_the_password_stays_with_the_registry() {
 }
 
 #[tokio::test]
+async fn a_challenge_of_a_redirects_target_is_not_answered() {
+    // The realm a redirect's target names would get the login of the registry: it gets no request.
+    let realm = serve(None, Box::new(|_| respond(200, &[], r#"{"token":"tok"}"#))).await;
+    for challenge in [
+        format!(
+            r#"Bearer realm="http://{}/token",service="s""#,
+            realm.authority()
+        ),
+        r#"Basic realm="cdn""#.to_owned(),
+    ] {
+        let cdn = serve(
+            None,
+            Box::new(move |_| respond(401, &[("www-authenticate", &challenge)], "")),
+        )
+        .await;
+        let cdn_url = format!("http://{}/blob", cdn.authority());
+        let fake = serve(
+            None,
+            Box::new(move |_| respond(307, &[("location", &cdn_url)], "")),
+        )
+        .await;
+        let response = Client::new()
+            .send(&endpoint(&fake), &alice(), &get("/a/blobs/sha256:x", "a"))
+            .await
+            .unwrap();
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+        assert_eq!(realm.paths(), Vec::<String>::new());
+        // The registry is not asked again with a login it did not ask for either.
+        assert_eq!((fake.paths().len(), cdn.paths().len()), (1, 1));
+    }
+}
+
+#[tokio::test]
 async fn every_request_names_the_agent_and_its_version() {
     let cdn = serve(None, Box::new(|_| respond(200, &[], ""))).await;
     let cdn_url = format!("http://{}/blob", cdn.authority());
