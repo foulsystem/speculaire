@@ -15,6 +15,12 @@ const DEFAULT_LIFETIME: Duration = Duration::from_secs(60);
 const LIFETIME_NUMERATOR: u32 = 9;
 const LIFETIME_DENOMINATOR: u32 = 10;
 
+/// How many tokens are held: a registry names each token's lifetime, so their expiry alone bounds nothing (D385).
+const MAX_HELD: usize = 1024;
+
+/// The longest token held, in bytes. Registries give a few KiB, and a server refuses a longer header.
+const MAX_LENGTH: usize = 16 << 10;
+
 /// What identifies a token: the registry host it is for, and what it allows.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Key {
@@ -47,8 +53,12 @@ impl Tokens {
     }
 
     /// Holds `token` for `key`, and drops the tokens that have expired, whatever their scope; one whose `lifetime`
-    /// comes after what the clock can hold is used once, and not kept.
+    /// comes after what the clock can hold, or longer than [`MAX_LENGTH`], is used once, and not kept. All are
+    /// forgotten when one more would pass [`MAX_HELD`]: each is asked again at its next use.
     pub(crate) fn put(&self, key: Key, token: SecretString, lifetime: Duration, now: Instant) {
+        if token.expose_secret().len() > MAX_LENGTH {
+            return;
+        }
         // Divided first: the token endpoint's `expires_in` can be any `u64`.
         let Some(expires) = now.checked_add(lifetime / LIFETIME_DENOMINATOR * LIFETIME_NUMERATOR)
         else {
@@ -60,6 +70,9 @@ impl Tokens {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Otherwise a scope never asked again, one per repository pulled, would hold its token for good.
         held.retain(|_, entry| entry.expires > now);
+        if held.len() >= MAX_HELD && !held.contains_key(&key) {
+            held.clear();
+        }
         held.insert(key, Held { token, expires });
     }
 
@@ -186,6 +199,30 @@ mod tests {
             parse_answer(br#"{"token":"t","expires_in":18446744073709551615}"#).unwrap();
         tokens.put(key("a"), token, lifetime, now);
         assert!(tokens.get(&key("a"), now).is_none());
+    }
+
+    /// A registry that gives each repository a token for a year, or one as long as its answer may be, fills no memory
+    /// (D385).
+    #[test]
+    fn the_tokens_held_are_bounded_in_number_and_in_length() {
+        let tokens = Tokens::default();
+        let now = Instant::now();
+        let year = Duration::from_hours(365 * 24);
+        let put = |scope: &str, length: usize| {
+            tokens.put(key(scope), "t".repeat(length).into(), year, now);
+        };
+        for i in 0..=MAX_HELD {
+            put(&format!("repository:app/{i}:pull"), 1);
+        }
+        let held = tokens.held.lock().unwrap().len();
+        assert!(held <= MAX_HELD, "{held} tokens held");
+        // The one just given is held: the requests that follow use it.
+        let last = key(&format!("repository:app/{MAX_HELD}:pull"));
+        assert!(tokens.get(&last, now).is_some());
+        put("fits", MAX_LENGTH);
+        assert!(tokens.get(&key("fits"), now).is_some());
+        put("long", MAX_LENGTH + 1);
+        assert!(tokens.get(&key("long"), now).is_none());
     }
 
     #[test]
