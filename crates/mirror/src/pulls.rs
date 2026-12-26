@@ -262,20 +262,13 @@ impl<C: Content> Pulls for Local<C> {
             _ => return Answer::Missing,
         };
         let answer = from_content(&self.content, pull.kind, digest, pull.head, pull.range).await;
-        // A manifest the node holds has nothing to wait for beside its check.
-        let answer = match answer {
-            Answer::Served(..) if pull.kind == Kind::Manifest => {
-                self.cleared(
-                    &pull,
-                    &Notify::new(),
-                    std::future::ready(Some((answer, None))),
-                )
-                .await
-            }
-            answer => answer,
-        };
-        // A head or a range of what the node lacks falls through (D102). A manifest the node holds and does not clear
-        // comes from no peer either.
+        // A manifest the node holds has nothing to wait for beside its check, and one it does not clear comes from no
+        // peer either: they would be asked, and upstream checked, a second time for the same answer.
+        if pull.kind == Kind::Manifest && matches!(answer, Answer::Served(..)) {
+            let held = std::future::ready(Some((answer, None)));
+            return self.cleared(&pull, &Notify::new(), held).await;
+        }
+        // A head or a range of what the node lacks falls through (D102).
         if !matches!(answer, Answer::Missing) || pull.head || pull.range.is_some() {
             return answer;
         }
