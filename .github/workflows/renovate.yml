@@ -24,4 +24,4 @@ jobs:
   renovate:
     permissions:
       contents: read
-    uses: foulsystem/.github/.github/workflows/renovate-config.yml@40101a78af06016247a40402c6eae4c1ecc60efa # main
+    uses: foulsystem/.github/.github/workflows/renovate-config.yml@5c790150fb0e8321ed16d77ce3b801e9a05b7ceb # main
