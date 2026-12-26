@@ -727,3 +727,13 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - The digest still decides: a peer is used only when its head says the manifest's size, and nothing past that size reaches CRI-O or the cache.
 - **Cost:** a peer that lies about a size is asked again at each pull, as one that answers `404` is. An image whose manifest gives a wrong size gets its blob from upstream when the size is too large, and fails its own pull when too small.
 - **Revisit when:** a peer is seen answering wrong sizes to slow pulls.
+
+## D384: The relay's bound on known digests counts each digest once per name (amends D273)
+
+- **Decision:** (proposed, 2026-12-26) the relay forgets every known digest when a name for a digest would be the 200 001st it holds, over every digest (`speculaire_mirror::relay::KNOWN_LIMIT`). A digest served for three names counts three times. `speculaire_relay_known_digests` still counts digests.
+- **Because:**
+  - The bound counted digests, and the names of one digest had none. One manifest of 20 000 descriptors, the parser's cap, served under N repository names held 20 001 × N names, 32 bytes each, and no digest past the first 20 001: the map never forgot, and D273's "tens of MiB" did not hold (`relay/tests.rs`, `a_manifest_learnt_under_many_names_stays_under_the_cap`: 600 300 names for 300 names of a manifest of 2 000).
+  - A pod's author who pushes one manifest to many repositories of a mirrored registry gets there with one pull per name; the manifest served is enough, its blobs need not exist. Each manifest served also compared its name with every name of each of its digests, under the lock every blob request takes.
+  - A cap on the names of one digest would stop serving a layer many images share for the oldest of them. Counting the pairs keeps every name until the whole is too large.
+- **Cost:** a node whose images share their layers forgets sooner, at 200 000 pairs of digest and name. Pulls in flight then fail and are retried, as before.
+- **Revisit when:** `speculaire_relay_known_digests` is seen falling to zero on a node under no attack.

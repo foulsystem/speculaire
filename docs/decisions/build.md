@@ -1386,7 +1386,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a prewarm, zone or IPv6 bug reaches `main` and waits for the nightly. The nightly's unit legs take what `main`'s took, up to 30 min once (run 48597106787, a slow arm64 runner), against the job's 30.
 - **Revisit when:** a leg passes its budget again, the pull requests' DaemonSet leg passing 19.5 min first, or a nightly unit leg reaches its job's timeout.
 
-## D273: The agent exports the memory its allocator holds, and the relay's digests (amends D34, D46, D116)
+## D273: The agent exports the memory its allocator holds, and the relay's digests (amends D34, D46, D116; amended by D384)
 
 - **Decision:** on musl, each scrape reads mimalloc's committed bytes into `speculaire_allocator_committed_bytes`, from `mi_stats_get_json` through the `mimalloc` crate's `extended` feature, which adds Rust bindings and no C. The relay's `speculaire_relay_known_digests` counts the digests it remembers serving (D66). There is no heap profile.
 - **Because:**
