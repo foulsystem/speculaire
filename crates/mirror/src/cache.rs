@@ -69,8 +69,8 @@ pub struct Writer {
     written: u64,
     /// The cache's count, which holds `written` until the file is kept or deleted.
     in_flight: Arc<AtomicU64>,
-    /// The blob's size, when known: a write past it is refused (D306).
-    size: Option<u64>,
+    /// The blob's size: a write past it is refused (D306).
+    size: u64,
     committed: bool,
 }
 
@@ -207,12 +207,12 @@ impl Cache {
         self.state().entries.keys().cloned().collect()
     }
 
-    /// A file to write a blob of `size`, when known, to.
+    /// A file to write a blob of `size` to. A blob of no known size gets none: nothing would bound it (D386).
     ///
     /// # Errors
     ///
     /// When the file cannot be created.
-    pub async fn writer(&self, size: Option<u64>) -> io::Result<Writer> {
+    pub async fn writer(&self, size: u64) -> io::Result<Writer> {
         let n = self.parts.fetch_add(1, Ordering::Relaxed);
         let path = self
             .directory
@@ -294,12 +294,10 @@ impl Writer {
     /// When the file cannot be written, or the chunk would take it past the blob's size.
     pub async fn write(&mut self, chunk: &[u8]) -> io::Result<()> {
         let length = chunk.len() as u64;
-        if let Some(size) = self.size
-            && self.written.saturating_add(length) > size
-        {
+        if self.written.saturating_add(length) > self.size {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("a blob longer than its size of {size} bytes"),
+                format!("a blob longer than its size of {} bytes", self.size),
             ));
         }
         // Counted, not refused for the bound: a blob CRI-O pulls now is the most recently served, and pushes older ones

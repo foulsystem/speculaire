@@ -502,8 +502,8 @@ impl Relay {
         }
     }
 
-    /// A blob whole, of `length`: hashed as it streams, kept when the digest matches, and never sent to its end when it
-    /// does not, or when it runs past `size` (D306).
+    /// A blob whole, of `length`: hashed as it streams, kept when the digest matches and its `size` is known (D386), and
+    /// never sent to its end when the digest does not match, or when it runs past `size` (D306).
     async fn relay_blob(
         &self,
         feed: Feed,
@@ -512,12 +512,16 @@ impl Relay {
         digest: &Digest,
         name: &str,
     ) -> Answer {
-        let writer = self
-            .cache
-            .writer(size)
-            .await
-            .map_err(|err| warn!(error = %err, "the blob cache cannot write: this blob is relayed without being kept"))
-            .ok();
+        let writer = if let Some(size) = size {
+            self.cache
+                .writer(size)
+                .await
+                .map_err(|err| warn!(error = %err, "the blob cache cannot write: this blob is relayed without being kept"))
+                .ok()
+        } else {
+            debug!(%digest, name, "a blob of no known size is relayed without being kept");
+            None
+        };
         let source = match feed {
             Feed::Upstream(_) => metrics::Source::Upstream,
             Feed::Peers(_) => metrics::Source::Peer,
@@ -575,7 +579,7 @@ async fn keep(cache: &Cache, digest: &Digest, bytes: &[u8]) -> io::Result<()> {
     {
         return Ok(());
     }
-    let mut writer = cache.writer(Some(size)).await?;
+    let mut writer = cache.writer(size).await?;
     writer.write(bytes).await?;
     writer.commit(cache, digest).await
 }

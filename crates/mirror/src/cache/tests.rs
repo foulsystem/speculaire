@@ -13,7 +13,7 @@ fn digest(n: u8) -> Digest {
 }
 
 async fn keep(cache: &Cache, digest: &Digest, bytes: &[u8]) {
-    let mut writer = cache.writer(None).await.unwrap();
+    let mut writer = cache.writer(bytes.len() as u64).await.unwrap();
     writer.write(bytes).await.unwrap();
     assert_eq!(writer.written(), bytes.len() as u64);
     writer.commit(cache, digest).await.unwrap();
@@ -79,7 +79,7 @@ async fn a_blob_kept_is_served_by_its_digest_and_counted() {
 async fn a_writer_that_is_not_committed_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::open(dir.path(), 1 << 20).unwrap();
-    let mut writer = cache.writer(None).await.unwrap();
+    let mut writer = cache.writer(7).await.unwrap();
     writer.write(b"partial").await.unwrap();
     assert_eq!(
         std::fs::read_dir(dir.path().join("tmp")).unwrap().count(),
@@ -97,7 +97,7 @@ async fn a_writer_that_is_not_committed_leaves_nothing() {
 async fn a_writer_refuses_bytes_past_the_blobs_size() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::open(dir.path(), 1 << 20).unwrap();
-    let mut writer = cache.writer(Some(5)).await.unwrap();
+    let mut writer = cache.writer(5).await.unwrap();
     writer.write(b"abc").await.unwrap();
     writer.write(b"de").await.unwrap();
     let err = writer.write(b"!").await.unwrap_err();
@@ -203,7 +203,7 @@ async fn an_eviction_leaves_room_for_the_next_blobs() {
 async fn blobs_in_flight_claim_the_bound_with_what_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::open(dir.path(), 10).unwrap();
-    let mut writer = cache.writer(None).await.unwrap();
+    let mut writer = cache.writer(11).await.unwrap();
     writer.write(&[1; 6]).await.unwrap();
     assert_eq!(cache.in_flight(), 6);
     // A write past the bound is counted, not refused: the cache is over it until what it keeps goes.
@@ -215,7 +215,7 @@ async fn blobs_in_flight_claim_the_bound_with_what_is_kept() {
     keep(&cache, &digest(1), &[1; 6]).await;
     assert_eq!(cache.in_flight(), 0);
     // A blob in flight pushes the cache over: what is kept goes.
-    let mut writer = cache.writer(None).await.unwrap();
+    let mut writer = cache.writer(5).await.unwrap();
     writer.write(&[2; 4]).await.unwrap();
     assert!(!cache.over());
     writer.write(&[2; 1]).await.unwrap();
