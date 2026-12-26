@@ -2570,7 +2570,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-agent"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -2625,7 +2625,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-artifacts"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "bytes",
  "http",
@@ -2672,7 +2672,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-mirror"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2704,7 +2704,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-nri"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "futures-util",
  "prost",
@@ -2716,7 +2716,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-oci"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "aws-lc-rs",
  "serde",
@@ -2726,7 +2726,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-pki"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "arc-swap",
  "rcgen",
@@ -2740,7 +2740,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-reflect"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "aws-lc-rs",
  "fastrand",
@@ -2763,7 +2763,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-registry"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -2789,7 +2789,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-registry-config"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64 0.23.1",
  "secrecy",
@@ -2804,7 +2804,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-runtime"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -2831,14 +2831,14 @@ dependencies = [
 
 [[package]]
 name = "speculaire-time"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "speculaire-verify"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "aws-lc-rs",
  "jiff",
