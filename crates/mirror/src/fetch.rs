@@ -221,7 +221,8 @@ impl Fetcher {
     }
 
     /// The body of a blob from peers, as it arrives, or `None` when no peer answers. `described` is the size a manifest
-    /// gives it, when known: a peer that says another, or sends more, is denied (D52, D306). The caller hashes the body
+    /// gives it, when known: a peer that says another is skipped (D383), and one that sends more than it said is denied
+    /// (D52, D306). The caller hashes the body
     /// and ends it with [`Download::finish`], or reads it through [`Download::checked`].
     pub async fn download(
         &self,
@@ -259,8 +260,7 @@ impl Fetcher {
         if let Some(found) = found {
             found.notify_one();
         }
-        let expected = described.map_or(Size::Any, Size::Described);
-        let (attempt, body, size) = race(&self.0, &mut waiting, kind, digest, 0, expected).await?;
+        let (attempt, body, size) = race(&self.0, &mut waiting, kind, digest, 0, described).await?;
         Some(Download {
             shared: Arc::clone(&self.0),
             kind,
@@ -342,19 +342,8 @@ impl Shared {
 enum Denial {
     /// Content that is not its digest.
     Digest,
-    /// A size other than its manifest's.
+    /// More than the size its head said, which was its manifest's.
     Size,
-}
-
-/// The size a peer's head must say.
-#[derive(Clone, Copy)]
-enum Size {
-    /// Any: none is known yet.
-    Any,
-    /// The first peer's: another is an error, as either may be wrong.
-    Said(u64),
-    /// A manifest's: another is a lie, which denies the peer (D306).
-    Described(u64),
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -484,18 +473,13 @@ impl Download {
                 return Some(None);
             }
             let Some(current) = &mut self.current else {
-                let expected = if self.described {
-                    Size::Described(self.size)
-                } else {
-                    Size::Said(self.size)
-                };
                 let (attempt, body, _) = race(
                     &self.shared,
                     &mut self.waiting,
                     self.kind,
                     &self.digest,
                     self.received,
-                    expected,
+                    Some(self.size),
                 )
                 .await?;
                 self.current = Some(Current::new(attempt, body));
@@ -619,15 +603,16 @@ impl Drop for Download {
 type Asking<'a> =
     Pin<Box<dyn Future<Output = (Attempt, Result<(Incoming, u64), Fetched>)> + Send + 'a>>;
 
-/// The first good head of `digest` from `offset` among `waiting`, hedged, whose size is `size`. Holders that failed
-/// leave `waiting`; those still asked when another won go back, as [`requeue`] places them.
+/// The first good head of `digest` from `offset` among `waiting`, hedged, whose size is `size` when one is known: a
+/// manifest's, else the first peer's. Holders that failed leave `waiting`; those still asked when another won go back,
+/// as [`requeue`] places them.
 async fn race(
     shared: &Shared,
     waiting: &mut VecDeque<Ranked>,
     kind: Kind,
     digest: &Digest,
     offset: u64,
-    size: Size,
+    size: Option<u64>,
 ) -> Option<(Attempt, Incoming, u64)> {
     let links = &shared.link.get()?.links;
     let stall = shared.stall();
@@ -665,16 +650,12 @@ async fn race(
                 };
                 asked.retain(|other| other.rank != attempt.ranked.rank);
                 match (answer, size) {
-                    (Ok((body, said)), Size::Any) => break Some((attempt, body, said)),
-                    (Ok((body, said)), Size::Said(size) | Size::Described(size)) if said == size => {
+                    (Ok((body, said)), size) if size.is_none_or(|size| said == size) => {
                         break Some((attempt, body, said));
                     }
-                    (Ok(_), Size::Said(_)) => {
-                        debug!(node = %attempt.holder().node, "a peer gave another size than the first");
-                        attempt.end(&shared.series, Fetched::Error);
-                    }
-                    (Ok(_), Size::Described(_)) => {
-                        shared.deny(std::slice::from_ref(attempt.holder()), digest, Denial::Size);
+                    // Not denied: the first peer, or the manifest's author, may be the one that is wrong (D383).
+                    (Ok(_), _) => {
+                        debug!(node = %attempt.holder().node, "a peer gave another size than the first, or than the manifest");
                         attempt.end(&shared.series, Fetched::Error);
                     }
                     (Err(failed), _) => {

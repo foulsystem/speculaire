@@ -1790,8 +1790,8 @@ async fn a_cache_over_its_bound_is_evicted_by_the_task_that_waits_for_it() {
     task.abort();
 }
 
-/// A peer that says a size other than the manifest's for a layer is denied before it sends a byte, and upstream serves
-/// the layer: nothing past the layer's size reaches CRI-O or the cache (D306).
+/// A peer that says a size other than the manifest's for a layer is skipped before it sends a byte, and upstream
+/// serves the layer: nothing past the layer's size reaches CRI-O or the cache (D306, D383).
 #[tokio::test]
 async fn a_peer_that_says_another_size_than_the_manifest_is_not_relayed() {
     let node = Node::new().await;
@@ -1849,6 +1849,43 @@ async fn a_blob_that_runs_past_its_manifests_size_is_cut_and_not_kept() {
     assert!(!relay.cache().contains(&layer));
     let tmp = node.dir.path().join("blobs/tmp");
     assert_eq!(std::fs::read_dir(tmp).unwrap().count(), 0);
+}
+
+/// The size a manifest gives a blob bounds the pulls under that manifest's name alone: a manifest served under another
+/// name, which gives the blob a smaller size, cuts no pull of the first (D383).
+#[tokio::test]
+async fn a_size_a_manifest_of_another_name_gives_a_blob_does_not_bound_it() {
+    let node = Node::new().await;
+    let image = Image::new(&node.registry, &[300_000]);
+    let layer = sha(&image.layers[0]);
+    let shorter = Bytes::from(format!(
+        r#"{{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{{"digest":"{}","size":{}}},"layers":[{{"digest":"{layer}","size":{}}}]}}"#,
+        sha(&image.config),
+        image.config.len(),
+        image.layers[0].len() - 1
+    ));
+    node.registry
+        .put("/v2/app/web/manifests/other", Reply::ok(shorter));
+    let relay = node.relay(1 << 30);
+    read(
+        relay
+            .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
+            .await,
+    )
+    .await
+    .unwrap();
+    let other = tag("other");
+    let another = Pull {
+        name: "reg.test/app/other",
+        ..pull(Kind::Manifest, &other, false, None)
+    };
+    read(relay.pull(another).await).await.unwrap();
+
+    let got = read(relay.pull(pull(Kind::Blob, &by(&layer), false, None)).await)
+        .await
+        .unwrap();
+    assert_eq!(got.error, None);
+    assert!(got.body == image.layers[0].as_ref());
 }
 
 #[tokio::test]
