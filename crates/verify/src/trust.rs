@@ -295,6 +295,20 @@ fn metadata_expiry(trusted: &TrustedMetadataSet) -> Timestamp {
     .fold(trusted.root().expires, Timestamp::min)
 }
 
+/// The longest text of an error kept in a reason, in bytes.
+const BRIEF: usize = 1 << 10;
+
+/// `text`, an error's, cut to 1 KiB: a parser may quote what it refuses whole, and a reason is kept, cached and sent to
+/// the runtime, which takes no message over 4 MiB.
+pub(crate) fn brief(mut text: String) -> String {
+    if text.len() > BRIEF {
+        text.truncate(text.floor_char_boundary(BRIEF));
+        text.push('…');
+        text.shrink_to_fit();
+    }
+    text
+}
+
 /// An error and its sources on one line: sigstore-tuf's `Display` leaves out the cause.
 pub(crate) fn chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();

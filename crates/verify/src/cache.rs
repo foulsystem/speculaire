@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::io::{self, Write as _};
 use std::path::Path;
-use std::sync::{Arc, PoisonError};
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
@@ -19,7 +19,7 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 use crate::engine::{Kept, Verdict, Verdicts};
 use crate::policy::MatchHash;
 use crate::signature::{self, Cache, Entry, Failure, Signatures, Signed, Source};
-use crate::trust::RootHash;
+use crate::trust::{RootHash, brief};
 
 /// The format's version. A file of another is refused whole.
 const VERSION: u32 = 2;
@@ -248,7 +248,7 @@ pub fn load(
         let verdict = match head.state {
             ALLOW => Verdict::Allow,
             REJECTED => Verdict::Rejected {
-                reason: Arc::from(reader.text("rejection reason")?),
+                reason: brief(reader.text("rejection reason")?.to_owned()).into(),
             },
             _ => return Err(Refused::Malformed("verdict state")),
         };
@@ -512,11 +512,13 @@ impl<'a> Reader<'a> {
         let signed = match self.byte("signature result")? {
             0 => Ok(self.signed()?),
             1 => Err(Failure::Missing),
-            2 => Err(Failure::Invalid(self.text("signature failure")?.to_owned())),
+            2 => Err(Failure::Invalid(brief(
+                self.text("signature failure")?.to_owned(),
+            ))),
             3 => Err(Failure::Oversize(self.u64("signature size")?)),
-            4 => Err(Failure::UnknownIssuer(
+            4 => Err(Failure::UnknownIssuer(brief(
                 self.text("signature issuer")?.to_owned(),
-            )),
+            ))),
             5 => Err(Failure::Mismatch(self.signed()?)),
             _ => return Err(Refused::Malformed("signature result")),
         };
@@ -860,6 +862,44 @@ mod tests {
         let reason = size_of::<Header>() + 72 + size_of::<Head>() + 4;
         let error = loaded(&tampered(&bytes, reason, 0xff), now).err();
         assert_eq!(error, Some(Refused::Malformed("rejection reason")));
+    }
+
+    /// 0.3.2 saved reasons that quote a whole payload.
+    #[test]
+    fn long_reasons_are_cut_as_they_load() {
+        let now = Instant::now();
+        let (verdicts, signatures) = empty();
+        let long = "x".repeat(1 << 20);
+        let rejected = Verdict::Rejected {
+            reason: long.as_str().into(),
+        };
+        put(&verdicts, image(1), kept(P, rejected, None));
+        let results = [Failure::Invalid(long.clone()), Failure::UnknownIssuer(long)];
+        let results = results.into_iter().enumerate().map(|(n, failure)| {
+            let entry = Entry {
+                target: image(n),
+                source: Source::Bundle {
+                    manifest: image(n + 100),
+                    bundle: image(n + 200),
+                },
+                public_key: None,
+            };
+            let kept = signature::Kept {
+                signed: Err(failure),
+                attests: None,
+                packages: None,
+            };
+            (entry, kept)
+        });
+        *signatures.cache.lock().unwrap() = Cache {
+            root: ROOT,
+            results: results.collect(),
+        };
+        let bytes = saved(&verdicts, &signatures, now);
+        assert!(bytes.len() > 3 << 20);
+        let (verdicts, signatures) = loaded(&bytes, now).unwrap();
+        let again = saved(&verdicts, &signatures, now).len();
+        assert!((3 << 10..5 << 10).contains(&again), "{again} bytes");
     }
 
     #[test]
