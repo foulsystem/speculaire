@@ -1,0 +1,1 @@
+</v2/a/referrers/sha256:aaaa?last=https://r.example/b>; rel=next

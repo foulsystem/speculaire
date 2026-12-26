@@ -1089,7 +1089,9 @@ fn digest(digest: &speculaire_oci::reference::Digest) {
 
 /// The `Link` header of a paginated referrers answer, as discovery reads it to fetch the next page (D43).
 ///
-/// Reading never panics. The next link is a non-empty part of the value, between its `<` and `>`.
+/// Reading never panics. The next link is a non-empty part of the value, between its `<` and `>`. What it gives below
+/// an API root is its end, from a `/` that follows the root; a link that starts with `/` is below the root exactly when
+/// the root and a `/` start it, and any other only past a `://` and an authority without `/`, `?` or `#`.
 ///
 /// # Panics
 ///
@@ -1108,6 +1110,24 @@ pub fn link(data: &[u8]) {
         assert_eq!(value.get(at..at + uri.len()), Some(uri));
         assert_eq!(value.as_bytes().get(at.wrapping_sub(1)), Some(&b'<'));
         assert_eq!(value.as_bytes().get(at + uri.len()), Some(&b'>'));
+        for root in ["/v2", "/prefix/v2"] {
+            let below = speculaire_registry::link::below(uri, root);
+            let relative = uri.strip_prefix(root).filter(|path| path.starts_with('/'));
+            if uri.starts_with('/') {
+                assert_eq!(below, relative, "{uri:?} below {root}");
+            } else if let Some(path) = below {
+                let authority = uri
+                    .strip_suffix(path)
+                    .and_then(|before| before.strip_suffix(root))
+                    .and_then(|before| before.split_once("://"))
+                    .map(|(_, authority)| authority);
+                assert!(
+                    path.starts_with('/')
+                        && authority.is_some_and(|authority| !authority.contains(['/', '?', '#'])),
+                    "{uri:?} below {root}: {path:?}"
+                );
+            }
+        }
     }
 }
 

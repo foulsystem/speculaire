@@ -571,7 +571,8 @@ impl Discovery {
                 .iter()
                 .filter_map(|value| value.to_str().ok())
                 .find_map(link::next)
-                .and_then(|next| below(next, &answered.root));
+                .and_then(|next| link::below(next, &answered.root))
+                .map(str::to_owned);
             let Some(bytes) = self.body(upstream, response, None).await.found()? else {
                 return Ok(descriptors);
             };
@@ -927,17 +928,6 @@ async fn read(body: Body, max: u64) -> Option<Bytes> {
     let max = usize::try_from(max).unwrap_or(usize::MAX);
     let collected = Limited::new(body, max).collect().await.ok()?;
     Some(collected.to_bytes())
-}
-
-/// The path below the API root `root` of a link to the next page, relative or absolute.
-fn below(link: &str, root: &str) -> Option<String> {
-    let path = match link.split_once("://") {
-        Some((_, rest)) => &rest[rest.find('/')?..],
-        None => link,
-    };
-    path.strip_prefix(root)
-        .filter(|path| path.starts_with('/'))
-        .map(str::to_owned)
 }
 
 #[cfg(test)]

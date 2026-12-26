@@ -25,6 +25,22 @@ pub fn next(value: &str) -> Option<&str> {
     }
 }
 
+/// The path and query of the URI-reference `link` below the API root `root`, such as `/app/referrers/sha256:aa?n=10`
+/// below `/v2`; `None` for a link that is not below it.
+///
+/// `link` is a path from the registry's top, or an absolute URI, whose scheme and authority are dropped: the next page
+/// is asked of the endpoint that answered this one. A `://` further on is part of the path or of the query.
+#[must_use]
+pub fn below<'a>(link: &'a str, root: &str) -> Option<&'a str> {
+    let path = if link.starts_with('/') {
+        link
+    } else {
+        let (_, rest) = link.split_once("://")?;
+        &rest[rest.find(['/', '?', '#'])?..]
+    };
+    path.strip_prefix(root).filter(|path| path.starts_with('/'))
+}
+
 /// The value of the first `rel` parameter of `params`, unquoted.
 fn rel(params: &str) -> Option<&str> {
     let mut rest = params;
@@ -102,6 +118,42 @@ mod tests {
         );
         // A backslash escapes only inside a quoted string.
         assert_eq!(next(r"</a>; title=x\, </b>; rel=next"), Some("/b"));
+    }
+
+    #[test]
+    fn a_link_is_below_the_api_root_relative_or_absolute() {
+        assert_eq!(
+            below("/v2/a/referrers/x?n=1", "/v2"),
+            Some("/a/referrers/x?n=1")
+        );
+        assert_eq!(
+            below("https://reg.test/v2/a/referrers/x?last=y", "/v2"),
+            Some("/a/referrers/x?last=y")
+        );
+        assert_eq!(
+            below("https://reg.test/prefix/v2/a/tags/list", "/prefix/v2"),
+            Some("/a/tags/list")
+        );
+        for link in [
+            "/elsewhere/a",
+            "/v2x/a",
+            "/v2",
+            "v2/a",
+            "https://reg.test",
+            "https://reg.test?to=/v2/a",
+            "//reg.test/v2/a",
+        ] {
+            assert_eq!(below(link, "/v2"), None, "{link:?}");
+        }
+    }
+
+    #[test]
+    fn a_relative_link_with_a_uri_in_its_query_is_relative() {
+        assert_eq!(
+            below("/v2/a/referrers/x?last=https://reg.test/b", "/v2"),
+            Some("/a/referrers/x?last=https://reg.test/b")
+        );
+        assert_eq!(below("/elsewhere?to=https://reg.test/v2/a", "/v2"), None);
     }
 
     #[test]
