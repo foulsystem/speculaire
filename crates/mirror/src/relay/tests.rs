@@ -37,6 +37,8 @@ struct Reply {
     cut: bool,
     /// The body stops half way, and the connection stays open.
     stalls: bool,
+    /// The answer names no `Content-Length`: the body is chunked.
+    no_length: bool,
     /// The `Authorization` the request must carry; without it the answer is a 401 with a Basic challenge.
     requires: Option<&'static str>,
 }
@@ -50,6 +52,7 @@ impl Reply {
             pieces: 0,
             cut: false,
             stalls: false,
+            no_length: false,
             requires: None,
         }
     }
@@ -196,7 +199,9 @@ fn answer(
     for (name, value) in &headers {
         builder = builder.header(name, value);
     }
-    builder = builder.header(CONTENT_LENGTH, length);
+    if !reply.no_length {
+        builder = builder.header(CONTENT_LENGTH, length);
+    }
     let body = if *request.method() == Method::HEAD {
         crate::serve::empty()
     } else if reply.cut || reply.stalls {
@@ -1911,6 +1916,52 @@ async fn a_size_a_manifest_of_another_name_gives_a_blob_does_not_bound_it() {
         .unwrap();
     assert_eq!(got.error, None);
     assert!(got.body == image.layers[0].as_ref());
+}
+
+/// A blob whose size neither its manifest nor upstream says is relayed, and the cache writes no byte of it: nothing
+/// would bound the file (D386).
+#[tokio::test]
+async fn a_blob_of_no_known_size_is_relayed_and_the_cache_writes_none_of_it() {
+    let node = Node::new().await;
+    let layer = pattern(300_000, 1);
+    let digest = sha(&layer);
+    let manifest = Bytes::from(format!(
+        r#"{{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{{"digest":"{}","size":6}},"layers":[{{"digest":"{digest}"}}]}}"#,
+        sha(b"config")
+    ));
+    let mut reply = Reply::ok(manifest.clone());
+    reply.headers.push((
+        "content-type".to_owned(),
+        "application/vnd.oci.image.manifest.v1+json".to_owned(),
+    ));
+    node.registry.put("/v2/app/web/manifests/1.0", reply);
+    node.registry.put(
+        &format!("/v2/app/web/blobs/{digest}"),
+        Reply {
+            pieces: 64 * 1024,
+            no_length: true,
+            ..Reply::ok(layer.clone())
+        },
+    );
+    let relay = node.relay(64 * 1024);
+    read(
+        relay
+            .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
+            .await,
+    )
+    .await
+    .unwrap();
+    // The manifest has left `tmp/`.
+    assert!(keeps(&relay, &sha(&manifest)).await);
+    let answer = relay
+        .pull(pull(Kind::Blob, &by(&digest), false, None))
+        .await;
+    let tmp = node.dir.path().join("blobs/tmp");
+    let files = std::fs::read_dir(tmp).unwrap().count();
+    assert_eq!(files, 0, "the cache writes a blob of no known size");
+    let got = read(answer).await.unwrap();
+    assert!(!got.headers.contains_key(CONTENT_LENGTH));
+    assert!(got.error.is_none() && got.body == layer.as_ref());
 }
 
 #[tokio::test]

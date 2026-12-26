@@ -468,7 +468,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - `unconfigure` deletes the certificates before CRI-O's 200 ms debounce ends. A pull in that window fails its handshake with the mirror, and CRI-O takes its next source, as with a stopped mirror (D66).
 - **Revisit when:** CRI-O turns `auto_reload_registries` on by default, or drops the watcher.
 
-## D205: On containerd, a peer blob's head goes out at once and its body once checked; blobs in flight count against `blob_cache.max_size` (amends D67, D102; amended by D244, D306, D366)
+## D205: On containerd, a peer blob's head goes out at once and its body once checked; blobs in flight count against `blob_cache.max_size` (amends D67, D102; amended by D244, D306, D366, D386)
 
 - **Decision:**
   - **Head first (containerd):** a `GET` without `Range` of a blob the node lacks is answered `200`, with the size the first peer gave as `Content-Length`, as soon as a peer answers and the space below holds that size. The body waits until the blob is whole in `staging/` and matches its digest, as in D102, then streams from the staging file. When no peer sends it right, D102's 3 rounds over, the body fails before its first byte: hyper resets the connection.
@@ -580,7 +580,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Measured:** the kind `bench` workflow, 4 rounds, run 49411389159 from `1cacfbd` against run 49399422832 of main at `764be01`, on 2026-12-14: one check per pull by tag from peers (`speculaire_mirror_clearances_total{result="open"}`). speculaire's p50, over the 16 cells of set, phase and architecture: geo-mean ratio 1.91 to main; create 1.21, from amd64, where Spegel's and the pull without mirror rose too (arm64 0.96–1.00); update 3.0. Update p50 +0.52 s median (+0.08 to +0.64 s): 0.59–1.48 s against 0.06–0.89 s, still under the pull without mirror's 0.73–2.20 s. ghcr.io answers a manifest `HEAD` in about 0.25 s, 0.75 s with the token and the connection first. Before the index opened what it lists, two checks per pull (run 49399393853), update p50 was +0.51 s median as well: the tag's check is the cost.
 - **Revisit when:** a registry API tells whether a manifest is public without a round trip, or peers can share verdicts they can prove.
 
-## D306: A peer's body brings 64 KiB per `peer.stall_timeout`, and on CRI-O a blob is no longer than its manifest says (amends D73, D205; amended by D383)
+## D306: A peer's body brings 64 KiB per `peer.stall_timeout`, and on CRI-O a blob is no longer than its manifest says (amends D73, D205; amended by D383, D386)
 
 - **Decision:**
   - **Floor:** a peer's body that brings less than 64 KiB in a `peer.stall_timeout` of waiting on it has stalled, as a silent one has in D73: it counts `speculaire_peer_fetches_total{result="timeout"}`, resumes from the next peer with `Range` or falls through, and the peer is not denied. The time counted is the time the fetcher waits on the body, not the time its reader takes (`speculaire_mirror::fetch::FLOOR`).
@@ -747,3 +747,14 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - Forgetting all, as the relay's known digests do (D273), over forgetting the token that expires soonest: tokens good for years would then stay and push out each honest one as it came.
 - **Cost:** a node that uses more than 1024 hosts and scopes within their tokens' lifetimes asks for them again, one request to the realm each. Whoever fills the cache makes every other pull ask for its token once more.
 - **Revisit when:** a node is seen asking realms for tokens it held.
+
+## D386: On CRI-O, a blob of no known size is relayed and not kept (amends D205, D306)
+
+- **Decision:** (proposed, 2026-12-26) the relay writes a blob to the blob cache only when it knows its size: the manifest's, else upstream's `Content-Length`. A blob with neither is relayed to CRI-O, hashed and held back by one chunk as any other, and no byte of it goes under `blob_cache.directory`. `speculaire_mirror::cache::Cache::writer` takes the size, so a cache write without a bound cannot be written.
+- **Because:**
+  - D306 bounded a relayed blob by its manifest's size, "else upstream's `Content-Length`", and assumed one of the two. A registry that serves a manifest whose descriptor has no size, and the blob chunked, had neither: the cache wrote the blob to `tmp/` for as long as the registry sent it, past `blob_cache.max_size`, which D205 says bounds every byte under the directory.
+  - The eviction cannot help: it runs when a blob is kept, and a file in `tmp/` is no blob to evict.
+  - A bound of `blob_cache.max_size` on such a blob was rejected: once kept, a blob near that size evicts every other one.
+  - OCI and Docker v2 require a descriptor's size, and registries send a blob's `Content-Length`, so the case is a registry that is malformed twice.
+- **Cost:** such a blob is fetched from upstream at each pull, and no peer gets it. CRI-O still copies it to its own temporary file until its end, as it does without the mirror.
+- **Revisit when:** a registry in use serves blobs with no `Content-Length` under manifests with no sizes.

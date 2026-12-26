@@ -82,7 +82,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **CRI-O:** the agent relays every pull from a mirrored registry; while it is down, CRI-O pulls from upstream (D66).
 - **CRI-O:** the blob cache takes up to `blob_cache.max_size` of disk beside CRI-O's storage, and 10 to 18 ms of CPU per MB relayed (D67). A pull of a blob while its data is synced after its body ended, or after a stop that cut that sync, fetches it again (D337).
 - **A peer slower than 64 KiB per `peer.stall_timeout`,** 13 KB/s by default, is left for the next peer or upstream (D306).
-- **CRI-O:** a blob whose manifest gives no size comes from upstream only (D306).
+- **CRI-O:** a blob whose manifest gives no size comes from upstream only (D306), and is not kept in the blob cache when upstream sends no `Content-Length` either (D386).
 - **CRI-O:** it watches `registries.conf.d` only if the directory existed when it started, else reads `configure`'s drop-in at its next restart. A pull within 200 ms of `unconfigure` fails over to its next source (D201).
 - **A registry that answers 5xx** to one request of an image's artifact discovery leaves the image `Unverifiable` until it answers again, even when its other artifacts would pass it (D322).
 - **A signature that fails while upstream does not answer** leaves the image `Unverifiable`, not `Rejected`, until upstream answers: denied all the same under `enforce`, under the other reason and metric label (D382).

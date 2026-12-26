@@ -632,7 +632,7 @@ async fn a_blob_removed_after_it_was_announced_answers_404() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Arc::new(Cache::open(dir.path(), u64::MAX).unwrap());
     let held = digest_of(1);
-    let mut writer = cache.writer(None).await.unwrap();
+    let mut writer = cache.writer(100).await.unwrap();
     writer.write(&pattern(100)).await.unwrap();
     writer.commit(&cache, &held).await.unwrap();
     // What the agent announces: the cache's listing, then its changes (D99).
