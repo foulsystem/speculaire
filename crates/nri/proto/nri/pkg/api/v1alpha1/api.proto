@@ -104,7 +104,16 @@ message Container {
   ContainerState state = 4;
   map<string, string> labels = 5;
   map<string, string> annotations = 6;
+  repeated Mount mounts = 9;
   Image image = 22;
+}
+
+// A container mount.
+message Mount {
+  string destination = 1;
+  string type = 2;
+  string source = 3;
+  repeated string options = 4;
 }
 
 // Image identifies the container's image.
