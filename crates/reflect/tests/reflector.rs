@@ -722,13 +722,22 @@ async fn a_connection_past_the_handshakes_in_flight_waits_for_one_to_end() {
     );
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_connection_silent_for_forty_seconds_is_closed() {
     let test = Test::start(settings()).await;
     let mut agent = test.agent("a", "a", PROTOCOL_VERSION).await;
     agent.snapshot(vec![digest(1)], 0).await;
     let start = tokio::time::Instant::now();
-    // With the clock paused, it jumps to the reflector's deadline once both sides wait.
+    agent
+        .send(agent_message::Message::Ping(proto::Ping {}))
+        .await;
+    assert_eq!(
+        agent.reply().await.unwrap(),
+        Some(reflector_message::Message::Pong(proto::Pong {}))
+    );
+    // Paused, the clock jumps to the next deadline whenever both sides wait, a handshake's or a frame's in the socket
+    // too: from the answer on, the reflector's silence is the only one.
+    tokio::time::pause();
     let mut byte = [0; 1];
     let closed = agent.tls.read(&mut byte).await;
     assert!(matches!(closed, Ok(0) | Err(_)), "{closed:?}");
