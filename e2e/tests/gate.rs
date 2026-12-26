@@ -29,6 +29,7 @@ use speculaire_oci::reference::Digest;
 use speculaire_runtime::containerd::Containerd;
 use speculaire_runtime::containerd::store::Store;
 use speculaire_runtime::identity::MISMATCH;
+use speculaire_runtime::identity::volume::UNIDENTIFIED;
 use speculaire_runtime::paths::Paths;
 
 /// Copies bytes both ways between stdin and stdout and containerd's socket, until either side ends.
@@ -1102,6 +1103,9 @@ fn under_enforce_signed_images_start_on_their_first_pull_and_the_rest_are_refuse
         lap(pod);
     }
 
+    image_volumes(&worker, &runnable, &unsigned);
+    lap("image volumes");
+
     // No policy matches the signed image: an exempt namespace runs it, any other is denied.
     create(&worker, "kube-system", "speculaire-e2e-exempt", &signed);
     ready(&worker, "kube-system", "speculaire-e2e-exempt");
@@ -1160,6 +1164,51 @@ fn under_enforce_signed_images_start_on_their_first_pull_and_the_rest_are_refuse
     lap("prewarmed");
     drop(enforced);
     lap("restored");
+}
+
+/// A pod of the allowed `runnable` starts with an `image` volume of an allowed image and is refused with one of
+/// `unsigned`, whole or by `subPath` (D390). On CRI-O the chart's pod does not see where a `subPath` is bound: any is
+/// refused there.
+fn image_volumes(worker: &Worker, runnable: &str, unsigned: &str) {
+    let blind = worker.cluster.runtime() == Runtime::Crio && !worker.cluster.has_unit();
+    let refused = "rejected: no signature";
+    for (pod, volume, sub_path, reason) in [
+        ("speculaire-e2e-volume", runnable, "", None),
+        (
+            "speculaire-e2e-volume-sub",
+            runnable,
+            "bin",
+            blind.then_some(UNIDENTIFIED),
+        ),
+        (
+            "speculaire-e2e-volume-unsigned",
+            unsigned,
+            "",
+            Some(refused),
+        ),
+        (
+            "speculaire-e2e-volume-unsigned-sub",
+            unsigned,
+            "bin",
+            Some(if blind { UNIDENTIFIED } else { refused }),
+        ),
+    ] {
+        let overrides = format!(
+            r#"--overrides={{"spec":{{"nodeName":"{}","terminationGracePeriodSeconds":0,"volumes":[{{"name":"image","image":{{"reference":"{volume}","pullPolicy":"IfNotPresent"}}}}],"containers":[{{"name":"{pod}","volumeMounts":[{{"name":"image","mountPath":"/image","subPath":"{sub_path}"}}]}}]}}}}"#,
+            worker.node
+        );
+        let extra = ["--labels", ENFORCE, "--override-type=strategic", &overrides];
+        worker
+            .cluster
+            .run_pod(&worker.node, "default", pod, runnable, &extra)
+            .unwrap();
+        if let Some(reason) = reason {
+            let message = rejected(worker, "default", pod, reason);
+            assert!(message.contains("image volume"), "{pod}: {message}");
+        } else {
+            ready(worker, "default", pod);
+        }
+    }
 }
 
 /// Stops the agent with a mirror transfer in flight, which [`Enforced::on`]'s `shutdown.drain_timeout` waits for, and
