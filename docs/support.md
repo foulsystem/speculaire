@@ -82,6 +82,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **CRI-O:** a blob whose manifest gives no size comes from upstream only (D306).
 - **CRI-O:** it watches `registries.conf.d` only if the directory existed when it started, else reads `configure`'s drop-in at its next restart. A pull within 200 ms of `unconfigure` fails over to its next source (D201).
 - **A registry that answers 5xx** to one request of an image's artifact discovery leaves the image `Unverifiable` until it answers again, even when its other artifacts would pass it (D322).
+- **A signature that fails while upstream does not answer** leaves the image `Unverifiable`, not `Rejected`, until upstream answers: denied all the same under `enforce`, under the other reason and metric label (D382).
 - **A registry silent for over 30 s** in the middle of a body fails that pull, which the kubelet retries, or that discovery (D356).
 - **Peers that name an artifact they do not give** send the image's artifact discovery upstream, and while upstream is unreachable leave the image `Unverifiable`, even when its other artifacts would pass it (D336).
 - **Registries learn the agent's version** from its `User-Agent` (D111).

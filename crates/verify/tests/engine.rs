@@ -342,6 +342,42 @@ async fn a_rejection_asks_upstream_once_and_stays_when_upstream_adds_nothing() {
     );
 }
 
+/// Upstream failing when asked once more has not answered: nothing is rejected on it, and each try asks it (D382).
+#[tokio::test(start_paused = true)]
+async fn a_rejection_waits_unverifiable_while_upstream_asked_once_more_fails() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[("a", "reg.test/a", "https://example.test/another")]);
+    let list = list(&[(&digest(1), &[("reg.test/a", root)])]);
+    let run = Run::start(&fixture.store, policies.clone(), false, Ok(pinned()));
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    let start = Instant::now();
+
+    run.discovery.upstream.add_permits(1);
+    run.listed(&list, root, Ok(()));
+    tokio::time::sleep(Duration::from_secs(65)).await;
+
+    let asked: Vec<u64> = run
+        .discovery
+        .again
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|at| at.duration_since(start).as_secs())
+        .collect();
+    assert_eq!(asked, [0, 10, 30]);
+    let verdict = run.verdicts.get(key).verdict;
+    let Verdict::Unverifiable { reason, retry_at } = verdict else {
+        panic!("{verdict:?} is not unverifiable");
+    };
+    assert_eq!(&*reason, "artifacts unreachable");
+    assert_eq!(retry_at, start + Duration::from_secs(70));
+}
+
 /// A name gained while upstream is asked once more leaves the key pending until upstream answers (D126, D151).
 #[tokio::test]
 async fn a_root_renamed_while_upstream_is_asked_is_rejected_only_once_upstream_answers() {
