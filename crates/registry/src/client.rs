@@ -125,7 +125,8 @@ impl Client {
 
     /// Asks the endpoint. A 401 with a Bearer challenge is answered with a token, a 401 with a Basic challenge with
     /// the credentials, and the request is repeated once; other statuses, 401 included when nothing can answer it,
-    /// are the answer. Redirects are followed, and the credentials go only to the endpoint's own host.
+    /// are the answer. Redirects are followed, and the credentials go only to the endpoint's own host: the 401 of
+    /// another host is the answer, its challenge left unanswered (D380).
     ///
     /// # Errors
     ///
@@ -145,8 +146,9 @@ impl Client {
         let mut authorization = self.tokens.get(&key, now).map(|token| bearer(&token));
         let mut retried = false;
         loop {
-            let response = follow(&client, endpoint, request, authorization.as_ref()).await?;
-            if response.status != StatusCode::UNAUTHORIZED || retried {
+            let (response, own) =
+                follow(&client, endpoint, request, authorization.as_ref()).await?;
+            if response.status != StatusCode::UNAUTHORIZED || retried || !own {
                 return Ok(response);
             }
             retried = true;
@@ -269,7 +271,7 @@ impl Client {
         // The realm is reached through `client`, the connector of the endpoint's TLS (`hosts.toml` CA, client
         // certificate, `skip_verify`), as containerd asks it.
         let realm_endpoint = Endpoint::new(scheme == "https", realm_authority.to_string());
-        let response = follow_uri(
+        let (response, _) = follow_uri(
             client,
             &realm_endpoint,
             &method,
@@ -387,7 +389,7 @@ async fn follow(
     endpoint: &Endpoint,
     request: &Request,
     authorization: Option<&HeaderValue>,
-) -> Result<Response, Error> {
+) -> Result<(Response, bool), Error> {
     let scheme = if endpoint.https { "https" } else { "http" };
     let mut path = format!("{}{}", endpoint.root, request.path);
     if let Some(namespace) = &endpoint.namespace {
@@ -412,7 +414,8 @@ async fn follow(
     .await
 }
 
-/// One request, and the redirects it gets. The `Authorization` goes to the endpoint's own host only, as [`owned`] says.
+/// One request, and the redirects it gets: the answer, and whether the endpoint's own host gave it, as [`owned`] says.
+/// The `Authorization` goes to that host only.
 /// A `301`, `302` or `303` to a request other than `GET` or `HEAD` is followed as a `GET` without its body and headers,
 /// as Go's client does (go1.27.4 `src/net/http/client.go:514-527,830-835`); a `307` or `308` that would carry the form
 /// to another host fails, so a token endpoint's form goes nowhere else (D319).
@@ -424,7 +427,7 @@ async fn follow_uri(
     mut headers: &[(HeaderName, HeaderValue)],
     mut body: Bytes,
     authorization: Option<&HeaderValue>,
-) -> Result<Response, Error> {
+) -> Result<(Response, bool), Error> {
     let mut method = method.clone();
     let failed = |message: String| Error::Request {
         authority: endpoint.authority.clone(),
@@ -481,11 +484,12 @@ async fn follow_uri(
             }
             continue;
         }
-        return Ok(Response {
+        let response = Response {
             status: parts.status,
             headers: parts.headers,
             body: Body::new(incoming),
-        });
+        };
+        return Ok((response, owned(endpoint, &uri)));
     }
     Err(failed(format!("more than {MAX_REDIRECTS} redirects")))
 }

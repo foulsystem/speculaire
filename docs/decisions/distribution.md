@@ -593,7 +593,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** a peer slower than 13 KB/s is dropped for the next peer or upstream; on CRI-O, a blob whose descriptor gives no size comes from upstream only.
 - **Revisit when:** a node that is busy rather than bad brings less than 64 KiB per `peer.stall_timeout`, or containerd's path learns manifest sizes.
 
-## D309: A redirect or a realm in clear gets no credentials of an HTTPS registry (amends D88; amended by D319)
+## D309: A redirect or a realm in clear gets no credentials of an HTTPS registry (amends D88; amended by D319, D380)
 
 - **Decision:**
   - The upstream client sends the `Authorization` and the endpoint's own headers to a redirect's target only when it has the endpoint's `host:port` and, for an endpoint that speaks HTTPS, the `https` scheme (`speculaire_registry::client::owned`). A redirect to plain HTTP on the same host is still followed, without them.
@@ -708,3 +708,10 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** a second request for the manifest before its commit ends goes to peers or upstream again. CRI-O makes one when it retries a failed image pull as an artifact (v1.37.5 `internal/storage/image.go:1013-1046`).
 - **Measured:** not the gain: no bench pulls through the CRI-O relay (D337).
 - **Revisit when:** a pull is seen fetching one manifest twice.
+
+## D380: The `401` of a redirect's target is the answer, its challenge left unanswered (amends D309)
+
+- **Decision:** the upstream client answers a `401` with a token or the login only when the endpoint's own `host:port` sent it, by D309's rule (`speculaire_registry::client::owned`). A `401` that a redirect's target on another host sends, or the endpoint's host in clear when the endpoint speaks HTTPS, is the answer: no realm is asked and the request is not repeated.
+- **Because:** D88 and D309 kept the `Authorization` off a redirect's target, but the client still read that target's `WWW-Authenticate` and sent the endpoint's login, or its identity token, to whatever `realm` it named: a blob store a registry redirects to, or anyone on the path of a redirect in clear, got the node's registry login by answering `401` (review of 2026-12-26, `a_challenge_of_a_redirects_target_is_not_answered`). The token or the login so obtained went to the endpoint only, never to the target, so answering never made such a request succeed. containerd looks up the credentials by the host that sent the challenge (v2.3.8 `core/remotes/docker/authorizer.go:155,181,196`), so the target gets none of the registry's.
+- **Cost:** none known: the request failed with a `401` before too, after a token fetch.
+- **Revisit when:** a registry's redirect target needs a login of its own.
