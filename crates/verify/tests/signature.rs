@@ -11,7 +11,7 @@ use std::path::Path;
 
 use recorded::{Recorded, expired, pinned};
 use speculaire_artifacts::testing::{FIXTURES, Fixture, GITHUB_PRIVATE};
-use speculaire_artifacts::{Kind, Store};
+use speculaire_artifacts::{Artifact, Kind, Store};
 use speculaire_verify::signature::{AuthorityResult, Failure, Signatures, Signed, Unmet};
 use speculaire_verify::{Policies, Policy, TrustRoot};
 
@@ -537,6 +537,41 @@ async fn a_sig_payload_discovery_left_out_as_over_sbom_max_size_fails_as_over_it
         matches!(results[..], [Err(Unmet::Signature(Failure::Oversize(size)))] if size > 100),
         "{results:?}"
     );
+}
+
+/// Discovery leaves out a blob that any descriptor of its manifest lists above `sbom.max_size`.
+#[tokio::test]
+async fn a_blob_listed_twice_and_left_out_for_its_larger_size_hides_no_valid_bundle() {
+    let mut fixture = Fixture::load("keyless").await;
+    let blob = speculaire_oci::hash::of("sha256", b"left out").expect("sha256");
+    let listed = |size: u64| {
+        format!(
+            r#"{{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","digest":"{blob}","size":{size}}}"#
+        )
+    };
+    let manifest = format!(
+        r#"{{"schemaVersion":2,"config":{},"layers":[{}]}}"#,
+        listed(2),
+        listed(MAX_SIZE + 1)
+    );
+    let digest = speculaire_oci::hash::of("sha256", manifest.as_bytes()).expect("sha256");
+    fixture
+        .store
+        .keep(&digest, manifest.as_bytes())
+        .await
+        .expect("the store keeps a manifest");
+    let planted = Artifact {
+        target: fixture.artifacts[0].target.clone(),
+        manifest: digest,
+        kind: Kind::Bundle,
+        blobs: vec![blob.clone(), blob],
+    };
+    fixture.artifacts.insert(0, planted);
+    let policy = policy(&[keyless(&format!("subject: {SAN}"))]);
+
+    let results = check(&Signatures::new(MAX_SIZE), &fixture, &policy).await;
+
+    assert_eq!(results, [Ok(workflow())]);
 }
 
 #[tokio::test]

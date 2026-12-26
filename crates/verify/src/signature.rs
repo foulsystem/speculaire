@@ -625,10 +625,12 @@ pub(crate) async fn blob(
         return Ok(Blob::Kept(bytes));
     }
     let manifest = Referrer::parse(&read(store, manifest).await?).map_err(|_| absent(digest))?;
+    // The largest size it is listed with: discovery leaves it out for any listing above the cap.
     let size = manifest
         .blobs()
-        .find(|blob| blob.digest == *digest)
-        .map(|listed| listed.size);
+        .filter(|blob| blob.digest == *digest)
+        .map(|listed| listed.size)
+        .max();
     match size {
         Some(size) if size > max_size => Ok(Blob::Oversize {
             size,
