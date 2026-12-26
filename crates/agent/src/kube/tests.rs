@@ -18,6 +18,8 @@ async fn a_server_that_stalls_mid_body_fails_the_get_at_the_timeout() {
         let mut request = [0; 1024];
         let n = stream.read(&mut request).await.unwrap();
         assert!(request[..n].starts_with(b"GET /stall "));
+        // The body has a limit of 30 s too, from its headers on: they come later, for the get's to end first.
+        tokio::time::sleep(Duration::from_millis(20)).await;
         stream
             .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\npart")
             .await
