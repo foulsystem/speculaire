@@ -71,7 +71,8 @@ impl Source {
 
     /// Holds the trust root: a pinned one at once, and again as the file changes; a TUF one from its cache if that is
     /// valid at `now` (D371), and after each refresh, which runs now and then every `refresh`, or every minute while it
-    /// fails. A failed refresh keeps the root held, and a root with the hash held is no change (D154).
+    /// fails. A failed refresh keeps the root held until that root expires (D388), and a root with the hash held is no
+    /// change (D154).
     pub async fn hold(self, now: Timestamp) -> Holding {
         match self.0 {
             Kind::Pinned(file) => {
@@ -100,7 +101,8 @@ impl Source {
                 let cdn = Cdn::new(repository);
                 tokio::spawn(async move {
                     loop {
-                        let fetched = TrustRoot::fetch(cdn.clone(), &cache, Timestamp::now())
+                        let now = Timestamp::now();
+                        let fetched = TrustRoot::fetch(cdn.clone(), &cache, now)
                             .await
                             .map(Arc::new);
                         let wait = if fetched.is_ok() {
@@ -108,7 +110,7 @@ impl Source {
                         } else {
                             refresh.min(RETRY)
                         };
-                        holder.send_if_modified(|held| refreshed(held, fetched));
+                        holder.send_if_modified(|held| refreshed(held, fetched, now));
                         tokio::time::sleep(wait).await;
                     }
                 });
@@ -179,11 +181,15 @@ fn pinned(path: &Path) -> anyhow::Result<Held> {
     Ok(Ok(Arc::new(TrustRoot::load(path)?)))
 }
 
-/// Swaps `fetched` in for `held` unless it failed while a root is held; whether the root's hash, or the reason none is
+/// Swaps `fetched` in for `held` unless it failed while a root is held that has not expired at `now`: a root past its
+/// expiry goes, as a restart would not hold it either (D143, D388). Whether the root's hash, or the reason none is
 /// held, changed.
-fn refreshed(held: &mut Held, fetched: Held) -> bool {
+fn refreshed(held: &mut Held, fetched: Held, now: Timestamp) -> bool {
+    let valid = held
+        .as_ref()
+        .is_ok_and(|root| root.expiry().is_none_or(|expiry| now < expiry));
     match fetched {
-        Err(reason) if held.is_ok() => {
+        Err(reason) if valid => {
             warn!(%reason, "the TUF refresh failed; the trust root held stays in use");
             false
         }
@@ -316,17 +322,39 @@ mod tests {
                 .map(Arc::new)
                 .expect("the recorded root")
         };
+        let expiry = root().expiry().expect("the recorded root has an end");
+        let before = expiry
+            .checked_sub(jiff::SignedDuration::from_secs(1))
+            .expect("in range");
         let mut held = Err(Absent::new("not fetched from TUF yet"));
 
-        assert!(refreshed(&mut held, Err(Absent::new("unreachable"))));
+        assert!(refreshed(
+            &mut held,
+            Err(Absent::new("unreachable")),
+            before
+        ));
         assert!(
-            !refreshed(&mut held, Err(Absent::new("unreachable"))),
+            !refreshed(&mut held, Err(Absent::new("unreachable")), before),
             "the same failure"
         );
-        assert!(refreshed(&mut held, Ok(root())));
-        assert!(!refreshed(&mut held, Ok(root())), "the same hash");
-        assert!(!refreshed(&mut held, Err(Absent::new("unreachable"))));
+        assert!(refreshed(&mut held, Ok(root()), before));
+        assert!(!refreshed(&mut held, Ok(root()), before), "the same hash");
+        assert!(!refreshed(
+            &mut held,
+            Err(Absent::new("unreachable")),
+            before
+        ));
         assert!(held.is_ok(), "the root held stays");
+        // At its expiry the root held goes with the refresh that fails (D388).
+        assert!(refreshed(
+            &mut held,
+            Err(Absent::new("unreachable")),
+            expiry
+        ));
+        assert!(held.is_err(), "an expired root is not held");
+        // A root fetched is held whatever its expiry: the fetch checked it.
+        assert!(refreshed(&mut held, Ok(root()), expiry));
+        assert!(held.is_ok());
     }
 
     /// D143: a root whose keys have no end replaces the date of the root before it.
@@ -418,11 +446,16 @@ mod tests {
             })
             .hold(now)
         };
-        let held = start(valid).await.subscribe();
+        let mut held = start(valid).await.subscribe();
         assert_eq!(
             held.borrow().as_ref().map(|root| root.hash()),
             Ok(pinned.hash())
         );
+        // The first refresh runs today, past the recorded metadata's expiry, and fails: the root held goes (D388).
+        tokio::time::timeout(Duration::from_secs(5), held.wait_for(Result::is_err))
+            .await
+            .expect("a failed refresh drops a root that has expired")
+            .expect("the holder lives");
         let expired = start(Timestamp::now()).await.subscribe();
         assert!(expired.borrow().is_err(), "an expired cache holds no root");
     }

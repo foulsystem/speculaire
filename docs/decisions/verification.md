@@ -440,7 +440,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** pulls longer than the grace lose their artifacts before the runtime lists them.
 
 
-## D154: The policy file and a pinned trust root reload as the config does; a changed key serves its previous verdict stale (amends D21, D30, D143, D151; amended by D155, D371)
+## D154: The policy file and a pinned trust root reload as the config does; a changed key serves its previous verdict stale (amends D21, D30, D143, D151; amended by D155, D371, D388)
 
 - **Decision:**
   - **Reload:** the policy file and a pinned `verify.trusted_root` are watched files (D93): SIGHUP reads them, a poll reads one whose stamp changed, or the policy file at a new `verify.policy`. A file refused keeps what was read before, is counted once in `speculaire_config_reload_failures_total` and logged with its reason. A TUF refresh that fails while a root is held keeps that root; one that brings the same hash is no change.
@@ -662,3 +662,10 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - D151 asks once per root to bound what bad artifacts make the node fetch. One ask per retry, 5 min apart at most and only while upstream fails, keeps a bound.
 - **Cost:** on a node cut off from upstream, or for an image pullable only with a pull secret (D17), an image whose signature really fails is `Unverifiable` instead of `Rejected`: denied all the same in `enforce`, under the other reason and metric label, and upstream is asked at each retry.
 - **Revisit when:** a peer's announcement can end the wait (D20), or the retries of a rejected image load a registry.
+
+## D388: A TUF root held past its expiry goes when the refresh fails (amends D154)
+
+- **Decision:** D154's "a TUF refresh that fails while a root is held keeps that root" holds until the root held expires (`TrustRoot::expiry`, D143). A refresh that fails at or after that time leaves the node with no trust root, the reason being the refresh's, and `speculaire_trust_root_expiry_timestamp_seconds` at 0: new verifications end `unverifiable` (D20), and verdicts are served stale as after any change of root (D154).
+- **Because:** D143, `docs/security.md` and `docs/operations.md` say that expired TUF metadata leaves the node with no trust root, and an agent that restarts holds none from an expired cache (D371). An agent that kept running held its root for as long as `verify.tuf_url` did not answer: whoever serves or blocks that URL could keep a node on a root whose keys Sigstore had since retired, with no end, and two nodes with the same cache decided differently by their uptime (review of 2026-12-26, `the_root_the_cdn_served_is_held_from_the_cache_at_the_next_start`). D154 meant the refresh that fails for a while, which the cache already answers until the metadata expires.
+- **Cost:** a node that cannot reach `verify.tuf_url` for longer than its metadata lasts, 7 days for the public-good timestamp, has every image verified again without a root, as a restart at that moment would: each ends `unverifiable`, which `enforce` denies at the next container it creates, where the agent went on allowing before; the expiry gauge warns 3 days ahead (`docs/operations.md`).
+- **Revisit when:** an outage of the TUF repository outlasts its metadata.
