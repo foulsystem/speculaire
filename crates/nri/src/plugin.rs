@@ -5,9 +5,9 @@
 // `:658-715` (Configure), `:717-766` (Synchronize) and `:768-774` (Shutdown).
 
 use std::future::Future;
-use std::mem;
 use std::pin::pin;
 use std::time::Duration;
+use std::{io, mem};
 
 use futures_util::future::{self, Either};
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -121,6 +121,9 @@ pub enum End {
     /// The registration failed.
     #[error("registration failed: {0}")]
     Registration(#[from] RegistrationError),
+    /// An answer does not fit a ttrpc message: the session ends rather than leave the runtime waiting.
+    #[error("an answer was not sent: {0}")]
+    Unsent(io::Error),
     /// The runtime sent a ttrpc message over [`ttrpc::MAX_MESSAGE`], which its ttrpc never sends.
     #[error(
         "the runtime sent a ttrpc message of {length} bytes, over the maximum of {}",
@@ -344,13 +347,17 @@ async fn serve_requests<H: Handler>(plugin_service: Connection, handler: &H) -> 
                 ),
             },
         };
-        if ttrpc::respond(&mut writer, &mut buf, stream, answer)
-            .await
-            .is_err()
-        {
-            return Stop::Trunk {
-                shutdown: session.shutdown,
-            };
+        match ttrpc::respond(&mut writer, &mut buf, stream, answer).await {
+            Ok(()) => {}
+            // The trunk is whole: waiting for its end would leave every later request unanswered.
+            Err(err) if err.kind() == io::ErrorKind::InvalidInput => {
+                return Stop::Failed(End::Unsent(err));
+            }
+            Err(_) => {
+                return Stop::Trunk {
+                    shutdown: session.shutdown,
+                };
+            }
         }
     }
 }
@@ -405,11 +412,18 @@ fn deadline_exceeded() -> Status {
     )
 }
 
+/// The longest reason sent, in bytes. A message over [`ttrpc::MAX_MESSAGE`] is never sent, and a rejection never sent
+/// lets the container start (D198).
+const MAX_REASON: usize = 16 << 10;
+
 /// A CreateContainer answer as ttrpc carries it: a rejection is the call's error, which the runtime reports.
 fn reply(answer: Answer) -> Reply {
     match answer {
         Answer::Allow => Ok(CreateContainerResponse {}.encode_to_vec()),
-        Answer::Reject(reason) => Err(ttrpc::status(code::FAILED_PRECONDITION, reason)),
+        Answer::Reject(mut reason) => {
+            reason.truncate(reason.floor_char_boundary(MAX_REASON));
+            Err(ttrpc::status(code::FAILED_PRECONDITION, reason))
+        }
     }
 }
 
@@ -654,6 +668,23 @@ mod tests {
                 .all(|d| *d <= Duration::from_millis(1500) && *d > SECOND),
             "{deadlines:?}"
         );
+    }
+
+    /// ttrpc carries no message over 4 MiB: a rejection cut short still refuses, one never sent lets the container start
+    /// (D198).
+    #[tokio::test]
+    async fn a_rejection_too_long_for_ttrpc_is_still_one_and_the_session_goes_on() {
+        let recorder = Arc::new(Recorder::default());
+        let mut runtime = Runtime::registered(&recorder).await;
+        let request = create("verbose");
+        let rejected = tokio::time::timeout(5 * SECOND, runtime.call("CreateContainer", &request));
+        let (code, message, _) = rejected.await.expect("the rejection is answered");
+        assert_eq!(code, code::FAILED_PRECONDITION);
+        assert_eq!(message, "x".repeat(MAX_REASON));
+        let request = create("nginx");
+        let next = tokio::time::timeout(5 * SECOND, runtime.call("CreateContainer", &request));
+        let (code, _, _) = next.await.expect("the next request is answered");
+        assert_eq!(code, code::OK);
     }
 
     #[tokio::test]
