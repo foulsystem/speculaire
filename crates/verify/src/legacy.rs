@@ -20,7 +20,7 @@ use speculaire_oci::reference::Digest;
 
 use crate::policy::PublicKey;
 use crate::signature::{Failure, SignatureResult, verified};
-use crate::trust::{TrustRoot, chain};
+use crate::trust::{TrustRoot, brief, chain};
 
 /// The annotation of a layer that holds its signature, in base64.
 const SIGNATURE: &str = "dev.cosignproject.cosign/signature";
@@ -100,8 +100,18 @@ pub fn verify(
     verified(root, payload, &bundle(manifest, layer)?, key)
 }
 
+/// The largest simple signing payload read: cosign writes a few hundred bytes. `serde_json` quotes the string it refuses
+/// whole, up to six times its length, before a reason can be cut.
+const MAX_PAYLOAD: usize = 1 << 20;
+
 /// The image `payload` names.
 fn image(payload: &[u8]) -> Result<Digest, Failure> {
+    if payload.len() > MAX_PAYLOAD {
+        return Err(Failure::Invalid(format!(
+            "its simple signing payload is over 1 MiB: {} bytes",
+            payload.len()
+        )));
+    }
     let payload: SimpleSigning =
         serde_json::from_slice(payload).map_err(|e| invalid("its simple signing payload", &e))?;
     Digest::parse(&payload.critical.image.digest)
@@ -162,7 +172,7 @@ fn entry(logged: &str) -> Result<TransparencyLogEntry, Failure> {
 }
 
 fn invalid(what: &str, error: &dyn std::error::Error) -> Failure {
-    Failure::Invalid(format!("{what}: {}", chain(error)))
+    Failure::Invalid(format!("{what}: {}", brief(chain(error))))
 }
 
 #[cfg(test)]
@@ -222,6 +232,31 @@ mod tests {
         assert_eq!(
             check(MANIFEST.as_bytes(), 1, PAYLOAD),
             Err(Failure::Invalid("the .sig has no layer 1".to_owned()))
+        );
+    }
+
+    /// `serde_json` quotes the string it refuses, whole and escaped: a reason that long never fits the runtime's answer.
+    #[test]
+    fn a_payload_s_text_does_not_make_the_reason_long() {
+        let payload = format!(r#"{{"critical":"{}"}}"#, "\u{7f}".repeat(1 << 19));
+        let Err(Failure::Invalid(reason)) = check(MANIFEST.as_bytes(), 0, payload.as_bytes())
+        else {
+            panic!("a payload that names no image was not refused as invalid");
+        };
+        assert!(reason.len() <= 2048, "a reason of {} bytes", reason.len());
+    }
+
+    #[test]
+    fn a_payload_over_1_mib_is_refused_before_it_is_parsed() {
+        let mut payload = PAYLOAD.to_vec();
+        payload.resize(MAX_PAYLOAD, b' ');
+        assert!(image(&payload).is_ok());
+        payload.push(b' ');
+        assert_eq!(
+            image(&payload),
+            Err(Failure::Invalid(
+                "its simple signing payload is over 1 MiB: 1048577 bytes".to_owned()
+            ))
         );
     }
 

@@ -24,7 +24,7 @@ use tracing::warn;
 
 use crate::policy::{Authority, PublicKey, Signer, sha256};
 use crate::statement::Statement;
-use crate::trust::{Absent, RootHash, TrustRoot, chain};
+use crate::trust::{Absent, RootHash, TrustRoot, brief, chain};
 use crate::{legacy, sbom};
 
 /// The signature results kept at most: past it the cache starts over, and each signature is verified again once.
@@ -493,7 +493,7 @@ fn parse(bundle: &[u8]) -> Result<Bundle, Failure> {
     std::str::from_utf8(bundle)
         .map_err(|e| e.to_string())
         .and_then(|text| Bundle::from_json(text).map_err(|e| chain(&e)))
-        .map_err(|e| Failure::Invalid(format!("not a Sigstore bundle: {e}")))
+        .map_err(|e| Failure::Invalid(format!("not a Sigstore bundle: {}", brief(e))))
 }
 
 /// Verifies `bundle` as a signature of `signed`, the artifact or its digest, as [`verify`] does.
@@ -516,7 +516,7 @@ pub(crate) fn verified<'a>(
     root.verifier()
         .verify(signed, bundle, &policy)
         .map(|_| Signed::Key)
-        .map_err(|e| Failure::Invalid(chain(&e)))
+        .map_err(|e| Failure::Invalid(brief(chain(&e))))
 }
 
 /// Verifies `bundle` by its certificate, after checking that `root` knows its issuer.
@@ -529,14 +529,16 @@ fn by_certificate<'a>(
         .signing_certificate()
         .ok_or_else(|| Failure::Invalid("the bundle holds no certificate".to_owned()))?;
     let (_, certificate) = x509_parser::parse_x509_certificate(certificate.as_bytes())
-        .map_err(|e| Failure::Invalid(format!("its certificate: {e}")))?;
+        .map_err(|e| Failure::Invalid(format!("its certificate: {}", brief(e.to_string()))))?;
     if !root.knows_issuer(certificate.issuer().as_raw()) {
-        return Err(Failure::UnknownIssuer(certificate.issuer().to_string()));
+        return Err(Failure::UnknownIssuer(brief(
+            certificate.issuer().to_string(),
+        )));
     }
     let verified = root
         .verifier()
         .verify(signed, bundle, &VerificationPolicy::any_identity())
-        .map_err(|e| Failure::Invalid(chain(&e)))?;
+        .map_err(|e| Failure::Invalid(brief(chain(&e))))?;
     match (verified.identity(), verified.issuer()) {
         (Some(subject), Some(issuer)) => Ok(Signed::Certificate {
             subject: subject.as_str().to_owned(),
