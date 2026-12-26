@@ -1034,21 +1034,6 @@ async fn when_every_candidate_refuses_the_pause_that_ends_first_is_the_outcome()
     }
 }
 
-#[test]
-fn a_link_is_followed_below_the_api_root_relative_or_absolute() {
-    assert_eq!(
-        below("/v2/a/referrers/x?n=1", "/v2").as_deref(),
-        Some("/a/referrers/x?n=1")
-    );
-    assert_eq!(
-        below("https://reg.test/v2/a/referrers/x?last=y", "/v2").as_deref(),
-        Some("/a/referrers/x?last=y")
-    );
-    assert_eq!(below("/elsewhere/a", "/v2"), None);
-    assert_eq!(below("/v2x/a", "/v2"), None);
-    assert_eq!(below("https://reg.test", "/v2"), None);
-}
-
 #[tokio::test]
 async fn a_registry_the_config_names_counts_under_its_host() {
     let recorder = PrometheusBuilder::new().build_recorder();

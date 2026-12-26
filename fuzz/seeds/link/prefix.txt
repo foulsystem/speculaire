@@ -1,0 +1,1 @@
+<https://r.example/prefix/v2/a/referrers/sha256:aaaa?n=10>; rel="next"
