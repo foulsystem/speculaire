@@ -1514,7 +1514,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **fearless_simd:** a loop of ours shows in a profile.
 
 
-## D314: `alert.yml` keeps one issue per failing scheduled workflow (amends D208, D249, D250; amended by D350, D374, D376)
+## D314: `alert.yml` keeps one issue per failing scheduled workflow (amends D208, D249, D250; amended by D350, D374, D376, D381)
 
 - **Decision:** `alert.yml` runs when a scheduled run of `advisories`, `bench`, `e2e-nightly`, `fuzz`, `load`, `next-runtimes`, `rapx` or `scale` completes. A run that failed or timed out opens the issue ``Scheduled <workflow> fails``, or comments on the open one; a run that passed closes it. A cancelled or skipped run, and a run another trigger started, does nothing.
   - **Job:** `issues: write` alone, nothing checked out, no artifact read; the trigger carries zizmor's `dangerous-triggers` ignore with that reason.
@@ -1530,7 +1530,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - #547, ``e2e-nightly fails``, predates the title and stays open until a person closes it.
 - **Revisit when:** a failure that deserves a page rather than an issue, or a scheduled workflow whose run the issue cannot link to its cause.
 
-## D315: the shared workflows come from `foulsystem/.github`, pinned by commit SHA; Trivy, dependency review and Security Insights join them (amends D27, D265; amended by D339)
+## D315: the shared workflows come from `foulsystem/.github`, pinned by commit SHA; Trivy, dependency review and Security Insights join them (amends D27, D265; amended by D339, D381)
 
 - **Decision:** `lint.yml`, `renovate.yml`, `commit-check.yml`, `betterleaks.yml`, `betterleaks-github.yml`, `dependency-review.yml`, `trivy-fs.yml` and `security-insights.yml` call the reusable workflows of `foulsystem/.github` at the commit SHA of its `main`, with a `# main` comment. `spnngl/.github` is no longer called.
   - **Renovate** bumps the SHA (`foulsystem/.github` is enabled in `renovate.json5`, against the shared preset), and the pull request merges once the ruleset's checks pass (D265).
@@ -1930,3 +1930,14 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Because:** e2e waits for `musl`, and no e2e leg needs the suite's result. In run 51649078498 the suite was the last 85 s of `musl`'s aarch64 job, 61 s of them building `fake-runtime`.
 - **Cost:** two more jobs in each run of `ci.yml`. Each builds the build image and `fake-runtime` from nothing, where the `musl` job had the image and the dependencies at hand.
 - **Revisit when:** the queue for runners delays e2e by more than the suite took.
+
+## D381: `alert.yml` calls the shared workflow (amends D314, D315)
+
+- **Decision:** `alert.yml` calls `foulsystem/.github`'s `alert.yml` in place of its own job, pinned by the commit SHA of its `main` as D315's callers are, with `push: '["ci"]'`. It follows the same workflows and writes the same titles, ``Scheduled <workflow> fails`` and ``Pushed ci fails``, so an issue already open keeps matching. What changes:
+  - **Concurrency:** the group is the called job's, `alert-<workflow>`. The caller sets none, since a second group around the same job adds nothing.
+  - **Egress:** the called job blocks all but `api.github.com` (D316), where this one audited.
+  - **A failed search** of the open issues stops the step, which runs under `pipefail`; it read as "no open issue" and opened a second one.
+  - **The issue's body** reads "The run fails", no longer "The run on main fails".
+- **Because:** foulwaf had the same job and fok needed a third; the shared workflow was written from the two. A fix to it, the `pipefail` among them, then reaches each repository through Renovate's bump of the pin (D315).
+- **Cost:** the job's text is in another repository, at the pinned commit.
+- **Revisit when:** speculaire needs an alert the shared workflow's `push` input cannot say, such as a run started by hand.

@@ -7,6 +7,7 @@ rules:
   # foulsystem/.github has no release: its workflows are pinned by the SHA of `main`, which the comment names (D315).
   ref-version-mismatch:
     ignore:
+      - alert.yml
       - betterleaks-github.yml
       - betterleaks.yml
       - commit-check.yml
