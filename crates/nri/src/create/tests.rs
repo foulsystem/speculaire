@@ -200,3 +200,28 @@ fn a_group_prost_skips_is_refused() {
         })
     );
 }
+
+/// The mounts of a container read from the wire and of one decoded are the same, and print each field.
+#[test]
+fn a_containers_mounts_read_the_same_from_the_wire_and_decoded() {
+    let mount = |destination: &str, options: &[&str]| api::Mount {
+        destination: destination.to_owned(),
+        r#type: "bind".to_owned(),
+        source: "/srv".to_owned(),
+        options: options.iter().map(|&option| option.to_owned()).collect(),
+    };
+    let decoded = CreateContainerRequest {
+        pod: None,
+        container: Some(api::Container {
+            mounts: vec![mount("/one", &["rbind", "ro"]), mount("/two", &[])],
+            ..api::Container::default()
+        }),
+    };
+    let bytes = decoded.encode_to_vec();
+    let wire = Request::read(&bytes).expect("the request reads");
+    let printed = r#"[Mount { destination: "/one", kind: "bind", source: "/srv", options: ["rbind", "ro"] }, Mount { destination: "/two", kind: "bind", source: "/srv", options: [] }]"#;
+    for request in [wire, (&decoded).into()] {
+        let container = request.container.expect("a container");
+        assert_eq!(format!("{:?}", container.mounts), printed);
+    }
+}

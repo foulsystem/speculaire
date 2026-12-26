@@ -1,5 +1,6 @@
 //! Each path on requests made up for the cases a runtime does not record; `tests/identity.rs` has recorded ones.
 
+use std::io::{Read as _, Write as _};
 use std::time::Duration;
 
 use futures_util::FutureExt as _;
@@ -11,6 +12,7 @@ use speculaire_oci::platform::Matcher;
 use super::*;
 use crate::containerd::Containerd;
 use crate::cri::ListedImage;
+use crate::crio::CriO;
 use crate::images::Update;
 use crate::paths::Paths;
 
@@ -384,4 +386,133 @@ fn containerd_reads_the_annotation_below_2_4_or_an_unknown_version() {
         identity.identify_now(&create::Pod::default(), &view),
         Some(unconfirmed(&["docker.io/library/busybox"]))
     );
+}
+
+fn mount(kind: &str, source: &str, options: &[&str]) -> api::Mount {
+    api::Mount {
+        destination: "/v".to_owned(),
+        r#type: kind.to_owned(),
+        source: source.to_owned(),
+        options: options.iter().map(|&option| option.to_owned()).collect(),
+    }
+}
+
+/// The identities of the images `mounts` are of; `has_volumes` agrees that there are some.
+async fn volumes(identity: &NodeIdentity, mounts: &[api::Mount]) -> Vec<Identified<'static>> {
+    let container = Container {
+        mounts: mounts.to_vec(),
+        ..Container::default()
+    };
+    let volumes = identity.volumes(&(&container).into()).await;
+    assert_eq!(
+        identity.has_volumes(&(&container).into()),
+        !volumes.is_empty(),
+        "{mounts:?}"
+    );
+    volumes
+}
+
+#[tokio::test]
+async fn containerds_image_volume_has_each_repository_of_its_image_once() {
+    let (identity, _dir) = containerd();
+    let image = |id: &str, repo_digests: &[String]| {
+        let listed = ListedImage {
+            id: id.to_owned(),
+            repo_tags: Vec::new(),
+            repo_digests: repo_digests.to_vec(),
+        };
+        Image::from_listed(&listed).unwrap()
+    };
+    let by = |name: &str, byte| format!("reg.test/{name}@{}", digest(byte));
+    let mut list = List::default();
+    list.apply(Update::Listing(vec![
+        image(ID, &[by("one", 1), by("two", 1)]),
+        image(&"cc".repeat(32), &[by("other", 2)]),
+    ]));
+    identity.keep(&list);
+    let at = |volume: &str| {
+        let base = "/run/containerd/io.containerd.grpc.v1.cri/image-volumes/s";
+        mount("bind", &format!("{base}/{volume}"), &["rbind", "ro"])
+    };
+    let one = at(&"01".repeat(32));
+    let host = mount("bind", "/etc/hosts", &["rbind"]);
+    let found = unconfirmed(&["reg.test/one", "reg.test/two"]);
+    let unknown = Identified::Unknown(UNIDENTIFIED);
+    for (mounts, want) in [
+        (vec![], vec![]),
+        (vec![host.clone()], vec![]),
+        (vec![host, one.clone(), one.clone()], vec![found.clone()]),
+        (vec![at(&"03".repeat(32))], vec![Identified::Unlisted]),
+        (vec![one, at("short")], vec![found, unknown]),
+    ] {
+        assert_eq!(volumes(&identity, &mounts).await, want, "{mounts:?}");
+    }
+}
+
+/// CRI-O's config names its store, whose `images.json` names the image of each layer.
+#[tokio::test]
+async fn crios_image_volume_is_every_image_on_the_layer_mounted() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("crio.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = [0_u8; 512];
+            assert_ne!(stream.read(&mut request).unwrap(), 0);
+            let config = "[crio]\nroot = \"/store\"\nstorage_driver = \"overlay\"\n";
+            write!(stream, "HTTP/1.0 200 OK\r\n\r\n{config}").unwrap();
+        }
+    });
+    let layer = |byte: &str| byte.repeat(32);
+    let (one, two, none) = (layer("a1"), layer("a2"), layer("a3"));
+    let other = layer("cc");
+    let write = |path: &str, text: String| {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let images = "store/overlay-images/images.json";
+    write(
+        images,
+        format!(
+            r#"[{{"id": "{ID}", "layer": "{one}"}}, {{"id": "{other}", "layer": "{two}", "mapped-layers": ["{one}"]}}, {{"id": "short", "layer": "{none}"}}]"#
+        ),
+    );
+    write(
+        "proc/self/mountinfo",
+        format!(
+            "1 2 0:3 /bin /run/subpath1 ro - overlay overlay ro,lowerdir=/store/overlay/{one}/diff\n"
+        ),
+    );
+
+    let crio = CriO::new(Paths::under(dir.path()), &socket, "/systemctl");
+    let identity = NodeIdentity::crio_at(crio);
+    let repo = format!("reg.test/one@{}", digest(1));
+    identity.keep(&listed(ID, &[], &[&repo]));
+    let lower = |lower: &str| mount("overlay", "overlay", &[&format!("lowerdir={lower}:/empty")]);
+    let on = |layer: &str| lower(&format!("/store/overlay/{layer}/merged"));
+    let NodeIdentity::ImageId(image_id) = &identity else {
+        panic!("not CRI-O's path");
+    };
+    let own = image_id.read(&(&annotated(ID)).into());
+    assert!(matches!(own, Identified::Image(_)), "{own:?}");
+    let shared = vec![own, Identified::Unlisted];
+    let unknown = vec![Identified::Unknown(UNIDENTIFIED)];
+    let host = mount("bind", "/etc/hosts", &["rbind"]);
+    for (mounts, want) in [
+        (vec![host], vec![]),
+        (vec![on(&one), on(&one)], shared.clone()),
+        (vec![on(&two)], vec![Identified::Unlisted]),
+        (vec![on(&none)], vec![Identified::Unknown(NOT_CONFIG)]),
+        (vec![on(&layer("a4"))], unknown.clone()),
+        (vec![lower("/run/subpath1")], shared),
+        (vec![lower("/run/subpath2")], unknown.clone()),
+    ] {
+        assert_eq!(volumes(&identity, &mounts).await, want, "{mounts:?}");
+    }
+    let mounts = [on(&one)];
+    assert_eq!(volumes(&NodeIdentity::crio(), &mounts).await, unknown);
+    std::fs::remove_file(dir.path().join(images)).unwrap();
+    assert_eq!(volumes(&identity, &mounts).await, unknown, "no store");
 }
