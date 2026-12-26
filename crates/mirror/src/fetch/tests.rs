@@ -1018,6 +1018,24 @@ fn a_window_ends_once_it_has_brought_the_floor() {
     assert_eq!(pace.allowance(stall), Duration::ZERO);
 }
 
+/// A window that ran past `peer.stall_timeout` takes the excess from the next: a peer that brings the floor at once,
+/// then a byte just before each timeout, does not halve the floor's rate (D306).
+#[test]
+fn a_window_that_ran_long_shortens_the_next() {
+    let stall = Duration::from_millis(300);
+    let ms = Duration::from_millis;
+    let mut pace = Pace::default();
+    pace.count(ms(1), FLOOR, stall);
+    pace.count(ms(298), 1, stall);
+    // The window has brought the floor: silence alone is timed.
+    assert_eq!(pace.allowance(stall), stall);
+    pace.count(ms(298), 1, stall);
+    // 597 ms waited: the next window has 3 ms left to bring the floor.
+    assert_eq!(pace.allowance(stall), ms(3));
+    pace.count(ms(3), FLOOR, stall);
+    assert_eq!(pace, Pace::default());
+}
+
 /// A peer whose size is not the one a manifest gives is skipped, and the next peer serves. It is not denied: the
 /// manifest's author may be the one that lies (D383).
 #[tokio::test]
