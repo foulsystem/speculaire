@@ -30,7 +30,7 @@ The verifier checks each image against the policies of [`verify.policy`](policy.
 - `verify.trusted_root` empty follows the Sigstore public-good root through TUF, from `verify.tuf_url`, cached in `verify.tuf_cache` and refreshed every `verify.tuf_refresh`; a path pins a `trusted_root.json` instead, for a private Sigstore or an air-gapped cluster (D143).
 - `verify.stale_max` bounds how long a previous verdict serves while images are verified again after a policy or trust-root change (D21).
 - `verify.cache` keeps the verdicts across a restart, on a tmpfs (D31).
-- `sbom.max_size` bounds an SBOM, or any other artifact blob, the agent fetches (D12, D150).
+- `sbom.max_size` bounds an SBOM, or any other artifact blob, the agent fetches (D12, D150). One discovery of an image fetches at most 4 times that of them (D379).
 - `artifacts.directory` holds the signatures and attestations fetched, and `artifacts.grace` keeps those of an image pulled but not yet listed by the runtime (D121, D153).
 
 ## Mirror registries

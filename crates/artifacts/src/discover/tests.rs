@@ -653,12 +653,12 @@ async fn an_index_yields_its_platform_manifest_and_its_attestation_manifests_as_
     assert_eq!(
         kinds(&artifacts),
         [
-            (Kind::Attestation, attestation.clone()),
-            (Kind::Signature, signature)
+            (Kind::Signature, signature),
+            (Kind::Attestation, attestation.clone())
         ]
     );
-    assert_eq!(artifacts[0].target, image);
-    assert_eq!(artifacts[0].blobs, [config, statement]);
+    assert_eq!(artifacts[1].target, image);
+    assert_eq!(artifacts[1].blobs, [config, statement]);
     let requests = test.registry.requests();
     for target in [&index, &image, &attestation] {
         assert!(
@@ -666,6 +666,184 @@ async fn an_index_yields_its_platform_manifest_and_its_attestation_manifests_as_
             "{target}"
         );
     }
+}
+
+/// What one image's publisher makes a node fetch and keep (D379): an index of `manifests` attestation manifests for
+/// the node's platform, each naming `layers` blobs of its own, 17 bytes each.
+async fn amplified(limits: Limits, manifests: usize, layers: usize) -> (Test, Digest) {
+    let test = Test::with(limits, |registry| vec![registry.endpoint()]).await;
+    let image = test.root();
+    let config = test.registry.blob(b"{}");
+    let mut entries = vec![json!({
+        "mediaType": MANIFEST, "digest": image.to_string(), "size": 100,
+        "platform": {"os": "linux", "architecture": "amd64"},
+    })];
+    for manifest in 0..manifests {
+        let blobs: Vec<Value> = (0..layers)
+            .map(|layer| {
+                let bytes = format!("statement {manifest:03} {layer:03}");
+                let digest = digest_of(bytes.as_bytes());
+                let listed = descriptor("application/vnd.in-toto+json", &digest, bytes.len());
+                test.registry
+                    .put(&format!("/app/blobs/{digest}"), 200, bytes);
+                listed
+            })
+            .collect();
+        let attestation = test.registry.manifest(
+            json!({
+                "schemaVersion": 2,
+                "mediaType": MANIFEST,
+                "config": descriptor("application/vnd.oci.image.config.v1+json", &config, 2),
+                "layers": blobs,
+            })
+            .to_string()
+            .as_bytes(),
+        );
+        entries.push(json!({
+            "mediaType": MANIFEST, "digest": attestation.to_string(), "size": 100,
+            "platform": {"os": "unknown", "architecture": "unknown"},
+            "annotations": {"vnd.docker.reference.type": "attestation-manifest",
+                            "vnd.docker.reference.digest": image.to_string()},
+        }));
+    }
+    let index = test.registry.manifest(
+        json!({"schemaVersion": 2, "mediaType": INDEX, "manifests": entries})
+            .to_string()
+            .as_bytes(),
+    );
+    (test, index)
+}
+
+/// One pass keeps at most 64 artifacts of a root and fetches blobs up to 4 × `sbom.max_size` bytes, the blob that
+/// passes them being the last, and drops unfetched an artifact of more than 64 layers.
+#[tokio::test]
+async fn an_index_of_many_attestation_manifests_of_many_blobs_is_fetched_within_the_caps() {
+    let statements = |test: &Test| {
+        test.registry
+            .requests()
+            .iter()
+            .filter(|request| request.starts_with("GET /app/blobs/"))
+            .count()
+    };
+
+    let (test, index) = amplified(Limits::new(1 << 20), 80, 2).await;
+    assert_eq!(test.discover(&index).await.unwrap().len(), 64);
+    assert_eq!(statements(&test), 1 + 64 * 2);
+
+    let (test, index) = amplified(Limits::new(1 << 20), 2, 64).await;
+    assert_eq!(test.discover(&index).await.unwrap().len(), 2);
+    // Dropped ones are not kept, so they are counted as tried: 64 of the 80, beside the index.
+    let (test, index) = amplified(Limits::new(1 << 20), 80, 65).await;
+    assert_eq!(test.discover(&index).await.unwrap(), []);
+    assert_eq!(statements(&test), 0);
+    let manifests = test
+        .registry
+        .requests()
+        .iter()
+        .filter(|request| request.starts_with("GET /app/manifests/sha256:"))
+        .count();
+    assert_eq!(manifests, 1 + 64);
+
+    // A `.sig` gains a layer per signature: its first 64 are kept, which are all the verifier reads (D373).
+    let test = Test::start().await;
+    let root = test.root();
+    let config = test.registry.blob(b"sigconfig");
+    let layers: Vec<Value> = (0..65)
+        .map(|layer| {
+            let bytes = format!("payload {layer:02}");
+            let payload = digest_of(bytes.as_bytes());
+            test.registry
+                .put(&format!("/app/blobs/{payload}"), 200, bytes);
+            descriptor(SIMPLE_SIGNING, &payload, 10)
+        })
+        .collect();
+    test.registry.put(
+        &format!("/app/manifests/{}", referrers::signature_tag(&root)),
+        200,
+        json!({
+            "schemaVersion": 2,
+            "mediaType": MANIFEST,
+            "config": descriptor("application/vnd.oci.image.config.v1+json", &config, 9),
+            "layers": layers,
+        })
+        .to_string(),
+    );
+    let artifacts = test.discover(&root).await.unwrap();
+    assert_eq!(artifacts[0].blobs.len(), 1 + 64);
+    assert_eq!(artifacts[0].blobs[64], digest_of(b"payload 63"));
+
+    // 128 bytes of blobs: the config's 2, then 8 statements of 17.
+    let (test, index) = amplified(Limits::new(32), 80, 2).await;
+    assert_eq!(test.discover(&index).await.unwrap().len(), 4);
+    assert_eq!(statements(&test), 1 + 8);
+}
+
+/// The signatures of the root and of its platform manifest are kept before its attestation manifests spend the budget.
+#[tokio::test]
+async fn an_index_of_more_attestation_manifests_than_the_cap_keeps_its_signatures() {
+    let (test, index) = amplified(Limits::new(1 << 20), 80, 1).await;
+    let signature = test.signature(&index);
+
+    let artifacts = test.discover(&index).await.unwrap();
+
+    assert_eq!(artifacts.len(), 64);
+    assert_eq!(kinds(&artifacts)[0], (Kind::Signature, signature));
+    assert_eq!(artifacts[0].target, index);
+}
+
+/// A blob that grows above its cap is not kept, and what was read of it still counts.
+#[tokio::test]
+async fn the_bytes_of_blobs_dropped_in_flight_spend_the_budget() {
+    let test = Test::with(Limits::new(4), |registry| vec![registry.endpoint()]).await;
+    let root = test.root();
+    let (_, growing) = test.bundle_listed(&root, BUNDLE, b"listed as four bytes", 4);
+    let (after, at_cap) = test.bundle(&root, BUNDLE, b"four");
+    test.referrers(&format!("/app/referrers/{root}"), &[growing, at_cap], None);
+
+    assert_eq!(test.discover(&root).await.unwrap(), []);
+    let requests = test.registry.requests();
+    assert!(
+        !requests.contains(&format!("GET /app/manifests/{after}")),
+        "{requests:?}"
+    );
+}
+
+/// `sbom.max_size = 0` leaves every blob out, and keeps the manifests that list them (D150).
+#[tokio::test]
+async fn a_blob_cap_of_zero_keeps_the_manifests() {
+    let test = Test::with(Limits::new(0), |registry| vec![registry.endpoint()]).await;
+    let root = test.root();
+    let (bundle, listed) = test.bundle(&root, BUNDLE, b"bundle");
+    test.referrers(&format!("/app/referrers/{root}"), &[listed], None);
+
+    let artifacts = test.discover(&root).await.unwrap();
+
+    assert_eq!(kinds(&artifacts), [(Kind::Bundle, bundle)]);
+}
+
+/// An upstream that signs anew before each pass adds to the record up to two passes' worth, its latest first.
+#[tokio::test]
+async fn asked_again_the_record_holds_at_most_two_passes() {
+    let limits = Limits {
+        artifacts: 1,
+        ..Limits::new(1024)
+    };
+    let test = Test::with(limits, |registry| vec![registry.endpoint()]).await;
+    let root = test.root();
+    let mut served = Vec::new();
+    for content in [&b"first"[..], b"second", b"third"] {
+        let (bundle, listed) = test.bundle(&root, BUNDLE, content);
+        test.referrers(&format!("/app/referrers/{root}"), &[listed], None);
+        test.discovery
+            .again(&root, &[NAME.to_owned()])
+            .await
+            .unwrap();
+        served.push((Kind::Bundle, bundle));
+    }
+
+    let recorded = test.discovery.store().recorded(&root).unwrap();
+
+    assert_eq!(kinds(&recorded), [served[2].clone(), served[1].clone()]);
 }
 
 #[tokio::test]

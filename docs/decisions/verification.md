@@ -137,7 +137,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - The mirror sees the index: containerd requests it by digest through the mirror before the platform manifest (D22, M0 spike 05), so discovery reads it from the artifact store.
 - **Revisit when:** BuildKit attaches its attestations as Sigstore bundle referrers.
 
-## D121: The image list starts discovery at M4; each root is asked of its repositories in list order, for Sigstore bundles and `.sig` only (amends D17, D22, D50, D90, D99; amended by D126, D127, D128, D131, D133, D134, D146, D150, D151, D152, D207, D240, D262, D322)
+## D121: The image list starts discovery at M4; each root is asked of its repositories in list order, for Sigstore bundles and `.sig` only (amends D17, D22, D50, D90, D99; amended by D126, D127, D128, D131, D133, D134, D146, D150, D151, D152, D207, D240, D262, D322, D379)
 
 - **Decision:**
   - **Trait:** `Images` is the sixth trait a `Node` hands out. It sends the runtime's image list, each image as its ID and its repository digests, then each image listed or removed. containerd: CRI `ListImages`, read again at each `/images/create|update|delete` event in `k8s.io`. CRI-O: CRI `ListImages`, read again at each inotify event on the directory of `images.json` (D65). Both list in full every 60 s and whenever the event stream ends, and read the list once more 1 s after a watch starts: no answer tells when containerd holds the subscription, and an image pulled in between waited 60 s in CI. Once the agent stops, a follower that loses the runtime ends without a warning: the agent's own teardown cut it. The CRI-O relay protects the listed images from eviction through it.
@@ -636,3 +636,19 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - The agent waits for the last save at stop (D39 step 5), so with `verify.cache` on a disk that stalls, the sync held the stop until the stall ended.
 - **Cost:** with `verify.cache` on a disk, a crash of the node can lose or tear the last save; the agent then starts with an older file's verdicts, or none.
 - **Revisit when:** `cache.bin` must survive a crash of the node.
+
+## D379: One discovery of a root keeps at most 64 artifacts and 4 × `sbom.max_size` of blobs, signatures first (amends D121)
+
+- **Decision:** (the user, 2026-12-26) beside D121's caps, one pass over a root, from peers or from upstream, has a budget over all its targets:
+  - **Artifacts:** 64 kept. At most 64 attestation manifests of the index are tried.
+  - **Bytes:** 4 × `sbom.max_size` of blobs fetched, 256 MiB by default, those dropped in flight included. The blob that passes it is the last fetched, and an artifact left without a blob is dropped.
+  - **Layers:** an artifact of more than 64 is dropped before a blob is fetched. A `.sig` keeps its first 64, which are all the verifier reads (D373).
+  - **Order:** the signatures of the root, then of its platform manifest, then each attestation manifest with its own signatures.
+  - **Record:** when upstream is asked once more (D126), the record keeps 128 artifacts at most, those upstream serves now first.
+  - A pass that meets a cap logs a warning naming the root or the artifact, and the root is recorded with the rest. No config key.
+- **Because:**
+  - D121 bounded the referrers of a target and the size of a blob, but neither the attestation manifests of an index nor the blobs of an artifact, up to 20,000 each. One image could fill the disk of each node that pulled it, and hold the discovery of the images pulled after it.
+  - Attestation manifests came first. With a budget, 64 of them would have hidden the image's own signature.
+- **Cost:** an image over a cap loses the artifacts past it, and is rejected when its policy needs one of them. That changes a verdict in a patch release, which `docs/compatibility.md` rules out otherwise: a fix for this could not wait for a minor.
+- **Left open:** a pass has no deadline, so a registry that sends a few bytes at a time holds one; the store has no bound over all its images.
+- **Revisit when:** a real image meets a cap.
