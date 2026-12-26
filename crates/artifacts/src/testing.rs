@@ -275,20 +275,19 @@ impl Layout {
             .is_none_or(|index| index.platform_manifest(matcher).is_some())
     }
 
-    /// What discovery records of the root on the node of `matcher`, in its order: the attestation manifests of an image
-    /// index's platform manifest, then for each target its Sigstore bundle referrers and its `.sig` (D121).
+    /// What discovery records of the root on the node of `matcher`, in its order: the signatures of the root and of an
+    /// image index's platform manifest, then each attestation manifest of the latter with its own (D121, D379).
     ///
     /// # Panics
     ///
     /// When a manifest the layout tags cannot be parsed.
     #[must_use]
     pub fn artifacts_on(&self, matcher: &Matcher) -> Vec<Artifact> {
-        let mut targets = vec![self.root.clone()];
-        let mut artifacts = Vec::new();
+        let mut artifacts = self.signatures(&self.root);
         if let Some(index) = self.index()
             && let Some(platform) = index.platform_manifest(matcher)
         {
-            targets.push(platform.clone());
+            artifacts.extend(self.signatures(platform));
             for attestation in index.attestations(platform) {
                 let referrer = self.referrer(attestation);
                 artifacts.push(artifact(
@@ -297,31 +296,30 @@ impl Layout {
                     Kind::Attestation,
                     &referrer,
                 ));
-                targets.push(attestation.clone());
+                artifacts.extend(self.signatures(attestation));
             }
         }
-        for target in &targets {
-            let listed = self
-                .tag(&referrers::fallback_tag(target))
-                .map(|index| referrers::index(&self.blob(index)).expect("a referrers index"));
-            // Every bundle the recordings list names its target as subject: discovery's check of it keeps them all.
-            let bundles = listed
-                .into_iter()
-                .flatten()
-                .filter(referrers::Descriptor::may_be_bundle);
-            for descriptor in bundles {
+        artifacts
+    }
+
+    /// The Sigstore bundle referrers of `target`, then its `.sig`.
+    fn signatures(&self, target: &Digest) -> Vec<Artifact> {
+        let listed = self
+            .tag(&referrers::fallback_tag(target))
+            .map(|index| referrers::index(&self.blob(index)).expect("a referrers index"));
+        // Every bundle the recordings list names its target as subject: discovery's check of it keeps them all.
+        let mut artifacts: Vec<Artifact> = listed
+            .into_iter()
+            .flatten()
+            .filter(referrers::Descriptor::may_be_bundle)
+            .map(|descriptor| {
                 let referrer = self.referrer(&descriptor.digest);
-                artifacts.push(artifact(
-                    target,
-                    &descriptor.digest,
-                    Kind::Bundle,
-                    &referrer,
-                ));
-            }
-            if let Some(signature) = self.tag(&referrers::signature_tag(target)) {
-                let referrer = self.referrer(signature);
-                artifacts.push(artifact(target, signature, Kind::Signature, &referrer));
-            }
+                artifact(target, &descriptor.digest, Kind::Bundle, &referrer)
+            })
+            .collect();
+        if let Some(signature) = self.tag(&referrers::signature_tag(target)) {
+            let referrer = self.referrer(signature);
+            artifacts.push(artifact(target, signature, Kind::Signature, &referrer));
         }
         artifacts
     }

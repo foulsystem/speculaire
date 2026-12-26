@@ -63,10 +63,16 @@ pub struct Limits {
     pub manifest: u64,
     /// Bytes of any other blob: `sbom.max_size` (D12).
     pub blob: u64,
+    /// Artifacts kept per root in one pass, over all its targets; the rest are dropped.
+    pub artifacts: usize,
+    /// Layers of one artifact's manifest: one that lists more is dropped, and a `.sig` keeps its first ones (D373).
+    pub layers: usize,
+    /// Bytes of blobs fetched per root in one pass, kept or not; the blob that passes them is the last fetched.
+    pub root: u64,
 }
 
 impl Limits {
-    /// The limits of D121, with blobs up to `blob` bytes.
+    /// The limits of D121 and D379, with blobs up to `blob` bytes.
     #[must_use]
     pub const fn new(blob: u64) -> Self {
         Self {
@@ -74,6 +80,10 @@ impl Limits {
             pages: 10,
             manifest: manifest::MAX_SIZE,
             blob,
+            artifacts: 64,
+            layers: 64,
+            // Not 0 for a `blob` of 0, which leaves every blob out and keeps the manifests (D150).
+            root: if blob == 0 { 1 } else { blob.saturating_mul(4) },
         }
     }
 }
@@ -288,13 +298,17 @@ impl Discovery {
                     artifacts.push(artifact);
                 }
             }
+            // Two passes' worth, those upstream serves now first: an upstream that changes its answers grows no record.
+            artifacts.truncate(self.limits.artifacts.saturating_mul(2));
         }
         self.store.record(root, &artifacts).await?;
         Ok(artifacts)
     }
 
-    /// The artifacts of `root` from `origin`, `index` being its manifest when held: the attestations of the node's
-    /// platform, then the bundles of each target, and upstream the legacy `.sig` tag's manifest.
+    /// The artifacts of `root` from `origin`, `index` being its manifest when held: the signatures of the root and of
+    /// the node's platform manifest, then that manifest's attestations, each with its own signatures.
+    ///
+    /// The image's signatures come first, so that no number of attestation manifests spends the budget before them.
     async fn artifacts(
         &self,
         discovering: &Discovering<'_>,
@@ -302,30 +316,70 @@ impl Discovery {
         root: &Digest,
         index: Option<&[u8]>,
     ) -> Result<Vec<Artifact>, Error> {
-        let mut targets = vec![root.clone()];
         let mut artifacts = Vec::new();
+        let mut budget = Budget {
+            artifacts: self.limits.artifacts,
+            bytes: self.limits.root,
+        };
+        self.signatures(discovering, origin, root, &mut artifacts, &mut budget)
+            .await?;
         if let Some((platform, attestations)) = self.platform(index) {
-            targets.push(platform.clone());
-            for attestation in attestations {
+            self.signatures(discovering, origin, &platform, &mut artifacts, &mut budget)
+                .await?;
+            // Each is fetched before it is known to be one: no more are tried than may be kept.
+            if attestations.len() > self.limits.artifacts {
+                warn!(%root, attestations = attestations.len(), tried = self.limits.artifacts, "an index has too many attestation manifests");
+            }
+            for attestation in attestations.iter().take(self.limits.artifacts) {
+                if budget.spent() {
+                    break;
+                }
                 if let Some(artifact) = self
-                    .attestation(discovering, origin, &platform, &attestation)
+                    .attestation(discovering, origin, &platform, attestation, &mut budget)
                     .await?
                 {
                     artifacts.push(artifact);
-                    targets.push(attestation);
+                    self.signatures(
+                        discovering,
+                        origin,
+                        attestation,
+                        &mut artifacts,
+                        &mut budget,
+                    )
+                    .await?;
                 }
             }
         }
-        for target in &targets {
-            self.referred(discovering, origin, target, &mut artifacts)
-                .await?;
-            if let Origin::Upstream(upstream) = origin
-                && let Some(artifact) = self.signature(discovering, upstream, target).await?
-            {
-                artifacts.push(artifact);
-            }
+        if budget.spent() {
+            warn!(%root, kept = artifacts.len(), "the discovery of a root stopped at its caps");
         }
         Ok(artifacts)
+    }
+
+    /// Adds to `artifacts` the bundles of `target`, and upstream the legacy `.sig` tag's manifest, until `budget` is
+    /// spent.
+    async fn signatures(
+        &self,
+        discovering: &Discovering<'_>,
+        origin: Origin<'_>,
+        target: &Digest,
+        artifacts: &mut Vec<Artifact>,
+        budget: &mut Budget,
+    ) -> Result<(), Error> {
+        if budget.spent() {
+            return Ok(());
+        }
+        self.referred(discovering, origin, target, artifacts, budget)
+            .await?;
+        if let Origin::Upstream(upstream) = origin
+            && !budget.spent()
+            && let Some(artifact) = self
+                .signature(discovering, upstream, target, budget)
+                .await?
+        {
+            artifacts.push(artifact);
+        }
+        Ok(())
     }
 
     /// The manifest of the node's platform that `index` names, and that manifest's attestation manifests (D49).
@@ -460,6 +514,7 @@ impl Discovery {
         origin: Origin<'_>,
         target: &Digest,
         digest: &Digest,
+        budget: &mut Budget,
     ) -> Result<Option<Artifact>, Error> {
         let Some(bytes) = self.manifest_from(origin, digest).await? else {
             return Ok(None);
@@ -479,8 +534,15 @@ impl Discovery {
         };
         // One whose descriptors lack a size is no referrer, and is kept all the same.
         let manifest = Referrer::parse(&bytes).ok();
-        self.keep(discovering, origin, &bytes, manifest.as_ref(), artifact)
-            .await
+        self.keep(
+            discovering,
+            origin,
+            &bytes,
+            manifest.as_ref(),
+            artifact,
+            budget,
+        )
+        .await
     }
 
     /// The Sigstore bundles that `origin` lists about `target`, and the legacy `.sig` manifests peers list, kept with
@@ -491,6 +553,7 @@ impl Discovery {
         origin: Origin<'_>,
         target: &Digest,
         artifacts: &mut Vec<Artifact>,
+        budget: &mut Budget,
     ) -> Result<(), Error> {
         let (mut descriptors, signatures) = match origin {
             Origin::Upstream(upstream) => (self.referrers(upstream, target).await?, false),
@@ -506,6 +569,9 @@ impl Discovery {
             descriptors.truncate(self.limits.referrers);
         }
         for descriptor in descriptors {
+            if budget.spent() {
+                break;
+            }
             let digest = descriptor.digest;
             let Some(bytes) = self.manifest_from(origin, &digest).await? else {
                 continue;
@@ -536,7 +602,14 @@ impl Discovery {
                 blobs: referrer.blobs().map(|blob| blob.digest.clone()).collect(),
             };
             if let Some(artifact) = self
-                .keep(discovering, origin, &bytes, Some(&referrer), artifact)
+                .keep(
+                    discovering,
+                    origin,
+                    &bytes,
+                    Some(&referrer),
+                    artifact,
+                    budget,
+                )
                 .await?
             {
                 artifacts.push(artifact);
@@ -618,6 +691,7 @@ impl Discovery {
         discovering: &Discovering<'_>,
         upstream: &Upstream,
         target: &Digest,
+        budget: &mut Budget,
     ) -> Result<Option<Artifact>, Error> {
         let path = format!(
             "/{}/manifests/{}",
@@ -640,22 +714,43 @@ impl Discovery {
             blobs: manifest.blobs().map(|blob| blob.digest.clone()).collect(),
         };
         let origin = Origin::Upstream(upstream);
-        self.keep(discovering, origin, &bytes, Some(&manifest), artifact)
-            .await
+        self.keep(
+            discovering,
+            origin,
+            &bytes,
+            Some(&manifest),
+            artifact,
+            budget,
+        )
+        .await
     }
 
     /// Keeps `artifact`, `bytes` being its manifest and `manifest` those bytes read, with its blobs: `None` when a blob
     /// is not upstream, which drops the artifact, and an error when peers do not give it (D336). A blob its manifest
     /// lists above `sbom.max_size` is left out unfetched, its artifact kept, for the verifier to reject by that size
     /// (D150).
+    ///
+    /// What is kept is taken from `budget`. An artifact of more layers than the limit is dropped unfetched, and a
+    /// `.sig` keeps its first ones, which are all the verifier reads (D373); one that needs a blob once the bytes are
+    /// spent is dropped.
     async fn keep(
         &self,
         discovering: &Discovering<'_>,
         origin: Origin<'_>,
         bytes: &[u8],
         manifest: Option<&Referrer>,
-        artifact: Artifact,
+        mut artifact: Artifact,
+        budget: &mut Budget,
     ) -> Result<Option<Artifact>, Error> {
+        // Its blobs are its config, then its layers.
+        let layers = artifact.blobs.len().saturating_sub(1);
+        if layers > self.limits.layers {
+            warn!(manifest = %artifact.manifest, layers, kept = self.limits.layers, "an artifact has too many layers");
+            if artifact.kind != Kind::Signature {
+                return Ok(None);
+            }
+            artifact.blobs.truncate(1 + self.limits.layers);
+        }
         let above: Vec<&Digest> = manifest
             .into_iter()
             .flat_map(Referrer::blobs)
@@ -670,13 +765,19 @@ impl Discovery {
             if discovering.hold(blob) {
                 continue;
             }
+            if budget.bytes == 0 {
+                return Ok(None);
+            }
             let kept = match origin {
-                Origin::Upstream(upstream) => self.blob(discovering, upstream, blob).await?,
+                Origin::Upstream(upstream) => {
+                    self.blob(discovering, upstream, blob, budget).await?
+                }
                 Origin::Peers => {
                     let content = self
                         .nearby_bytes(Wanted::Blob, blob, self.limits.blob)
                         .await?
                         .ok_or_else(unreachable)?;
+                    budget.bytes = budget.bytes.saturating_sub(content.len() as u64);
                     discovering.keep(blob, &content).await?;
                     true
                 }
@@ -686,15 +787,18 @@ impl Discovery {
             }
         }
         discovering.keep(&artifact.manifest, bytes).await?;
+        budget.artifacts = budget.artifacts.saturating_sub(1);
         Ok(Some(artifact))
     }
 
-    /// Fetches the blob `digest` into the store, checking it in flight: whether it is kept.
+    /// Fetches the blob `digest` into the store, checking it in flight: whether it is kept. What it reads is taken from
+    /// `budget`, kept or not.
     async fn blob(
         &self,
         discovering: &Discovering<'_>,
         upstream: &Upstream,
         digest: &Digest,
+        budget: &mut Budget,
     ) -> Result<bool, Error> {
         let path = format!("/{}/blobs/{digest}", upstream.source.repository);
         let Some((response, _)) = self.send(upstream, Method::GET, &path, "*/*").await? else {
@@ -713,6 +817,7 @@ impl Discovery {
                 return Err(unreachable());
             };
             if let Ok(data) = frame.into_data() {
+                budget.bytes = budget.bytes.saturating_sub(data.len() as u64);
                 writer.write(&data).await?;
                 if writer.written() > self.limits.blob {
                     warn!(%digest, max = self.limits.blob, "an artifact blob is larger than sbom.max_size");
@@ -864,6 +969,18 @@ impl Discovery {
         }
         metrics::fetched(&upstream.label, Outcome::Error);
         Ok(None)
+    }
+}
+
+/// What one pass of a root's discovery may still keep: once either is spent, the pass keeps no more.
+struct Budget {
+    artifacts: usize,
+    bytes: u64,
+}
+
+impl Budget {
+    fn spent(&self) -> bool {
+        self.artifacts == 0 || self.bytes == 0
     }
 }
 

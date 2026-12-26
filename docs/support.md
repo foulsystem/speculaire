@@ -88,6 +88,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **The chart's agent** keeps the node's `/etc/resolv.conf` as it started: a node that replaces the file by a rename, as DHCP clients do, reaches the agent at its next restart (D277).
 - **Prewarm:** a node downloads layers it already runs, and on containerd keeps each twice, as a blob and as a snapshot (D195). Upstream pulls of each image grow with the zones, `prewarm.seeds` per zone (D220).
 - **A `.sig` of more than 64 layers** counts by its first 64 signatures only: an image signed again past them needs a Sigstore bundle, which cosign v3 attaches (D373).
+- **An image of more than 64 signatures, attestations and SBOMs,** or of more than 4 × `sbom.max_size` of them, 256 MiB by default, loses those past the bound, and is rejected when its policy needs one of them. Its layers do not count (D379).
 
 ### Node and cluster
 
