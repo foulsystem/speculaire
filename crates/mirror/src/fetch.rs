@@ -406,12 +406,13 @@ impl Pace {
     }
 
     /// Counts a read that waited `took` and brought `bytes`; a window that has brought [`FLOOR`] ends at `stall`, and
-    /// the next starts.
+    /// the next starts, shorter by what this one waited past `stall`: else a byte just before each timeout would halve
+    /// the floor.
     fn count(&mut self, took: Duration, bytes: u64, stall: Duration) {
         self.waited += took;
         self.brought += bytes;
         if self.waited >= stall && self.brought >= FLOOR {
-            self.waited = Duration::ZERO;
+            self.waited -= stall;
             self.brought = 0;
         }
     }
