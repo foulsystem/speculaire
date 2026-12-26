@@ -25,4 +25,4 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: foulsystem/.github/.github/workflows/lint-workflows.yml@d12657e42747559bf5921a1956014cc47153b453 # main
+    uses: foulsystem/.github/.github/workflows/lint-workflows.yml@40101a78af06016247a40402c6eae4c1ecc60efa # main
