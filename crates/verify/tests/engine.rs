@@ -1061,6 +1061,55 @@ async fn a_policy_change_leaves_a_root_whose_discovery_runs_to_its_end() {
     assert!(matches!(run.verdict(key).await, Verdict::Rejected { .. }));
 }
 
+/// A policy change verifies the root again, a second one leaves it matching no policy before upstream answers, and a
+/// third makes it match again.
+#[tokio::test]
+async fn a_root_no_policy_matched_for_a_while_is_verified_once_one_matches_again() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let allowing = policies(&[("a", "reg.test/a", SAN)]);
+    let rejecting = policies(&[("a", "reg.test/a", "https://example.test/another")]);
+    let elsewhere = policies(&[("a", "reg.test/b", SAN)]);
+    let run = Run::start(&fixture.store, allowing.clone(), true, Ok(pinned()));
+    let key = Key {
+        image: root,
+        policies: hash(&allowing, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    let settle = || tokio::time::sleep(Duration::from_millis(200));
+    run.listed(
+        &list(&[(&digest(1), &[("reg.test/a", root)])]),
+        root,
+        Ok(()),
+    );
+    assert_eq!(run.verdict(key).await, Verdict::Allow);
+
+    run.policies
+        .send(Arc::new(rejecting))
+        .expect("the engine runs");
+    settle().await;
+    assert_eq!(
+        run.discovery
+            .asked_again
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len(),
+        1,
+        "upstream is asked once more"
+    );
+    run.policies
+        .send(Arc::new(elsewhere))
+        .expect("the engine runs");
+    settle().await;
+    run.discovery.upstream.add_permits(1);
+    settle().await;
+    run.policies
+        .send(Arc::new(allowing.clone()))
+        .expect("the engine runs");
+
+    assert_eq!(run.verdict(key).await, Verdict::Allow);
+}
+
 #[tokio::test]
 async fn a_change_verifies_the_roots_of_running_containers_first() {
     let fixture = Fixture::load("keyless").await;
