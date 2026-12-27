@@ -699,6 +699,8 @@ impl<D: Discover> Engine<D> {
                     self.verdicts.retain(&digest, &keys);
                     root.names = names;
                     root.keys = keys;
+                    // A new name may be of the repository that holds the signature.
+                    root.asked_again = false;
                     if root.discovered {
                         changed.push(digest);
                     }
@@ -965,9 +967,13 @@ impl<D: Discover> Engine<D> {
         let trust = self.trust_hash();
         let groups = groups(&self.policies, &root.names);
         let outcomes = self.outcomes(digest, &groups, outage).await;
-        let failed = outcomes
+        let failing: Vec<MatchHash> = groups
             .iter()
-            .any(|outcome| matches!(outcome, Outcome::Fail(_)));
+            .zip(&outcomes)
+            .filter(|(_, outcome)| matches!(outcome, Outcome::Fail(_)))
+            .map(|(group, _)| group.hash)
+            .collect();
+        let failed = !failing.is_empty();
         let unverifiable = outcomes
             .iter()
             .any(|outcome| matches!(outcome, Outcome::Unverifiable(_)));
@@ -984,10 +990,15 @@ impl<D: Discover> Engine<D> {
         if asking_again {
             root.asked_again = true;
             root.asking = true;
+            // The repositories whose policies fail first: the record keeps a bounded number of artifacts.
+            let mut names = root.names.clone();
+            names.sort_by_key(|name| {
+                !match_hash(&self.policies, name).is_some_and(|hash| failing.contains(&hash))
+            });
             self.asks.spawn(ask(
                 Arc::clone(&self.discovery),
                 digest.clone(),
-                root.names.clone(),
+                names,
                 Ask::Again,
             ));
         }
