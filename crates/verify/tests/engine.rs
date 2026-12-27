@@ -958,6 +958,82 @@ async fn a_root_no_repository_left_serves_stays_unverifiable() {
     );
 }
 
+/// A rejection rests on the repository that served the root: once it leaves, the others decide.
+#[tokio::test(start_paused = true)]
+async fn a_rejection_does_not_outlive_the_repository_that_served_the_root() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[("a", "reg.test/a/**", "https://example.test/another")]);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    run.discovery
+        .absent
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert("reg.test/a/2".to_owned());
+    run.discovery.upstream.add_permits(1);
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    let named = ["reg.test/a/1", "reg.test/a/2"].map(|name| (name, root));
+    run.listed(&list(&[(&digest(1), &named)]), root, Ok(()));
+    assert!(matches!(run.verdict(key).await, Verdict::Rejected { .. }));
+
+    run.found
+        .send(Found::Roots {
+            listed: roots(&list(&[(&digest(1), &named[1..])])),
+            fetched: Roots::new(),
+        })
+        .expect("the engine runs");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let verdict = run.verdicts.get(key).verdict;
+    assert!(
+        matches!(verdict, Verdict::Unverifiable { .. }),
+        "{verdict:?}"
+    );
+}
+
+/// What a key passed on may have left the record: an artifact that cannot be read there is no ground to doubt it.
+#[tokio::test]
+async fn a_key_that_passed_stays_allowed_when_another_artifact_cannot_be_read() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[
+        ("a", "reg.test/a", SAN),
+        ("b", "reg.test/b", "https://example.test/another"),
+    ]);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    let unreadable = Artifact {
+        target: root.clone(),
+        manifest: digest(20),
+        kind: Kind::Bundle,
+        blobs: vec![digest(21), digest(22)],
+    };
+    run.discovery
+        .serves
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert("reg.test/b".to_owned(), vec![unreadable]);
+    run.discovery.upstream.add_permits(1);
+    let key = |name| Key {
+        image: root,
+        policies: hash(&policies, &[name]),
+        root: Some(pinned().hash()),
+    };
+    let named = ["reg.test/a", "reg.test/b"].map(|name| (name, root));
+
+    run.listed(&list(&[(&digest(1), &named)]), root, Ok(()));
+
+    let verdict = run.verdict(key("b")).await;
+    assert!(
+        matches!(verdict, Verdict::Unverifiable { .. }),
+        "{verdict:?}"
+    );
+    assert_eq!(run.verdicts.get(key("a")).verdict, Verdict::Allow);
+}
+
 /// A rejection is final for the names it was made under: the repository of a new one may hold the signature.
 #[tokio::test]
 async fn a_rejected_root_is_allowed_once_a_new_name_brings_its_signature() {

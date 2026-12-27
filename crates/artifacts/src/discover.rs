@@ -110,22 +110,25 @@ pub enum Error {
 }
 
 impl Error {
-    /// The one of `self` and `other` to ask again first: a failure, else the pause that ends first.
+    /// The one of `self` and `other` to ask again first, a failure, else the pause that ends first, at the earlier of
+    /// their times.
     fn sooner(self, other: Option<Self>) -> Self {
-        let pause = |error: &Self| match error {
-            Self::Unverifiable {
-                reason: Reason::RateLimited { .. },
-                retry_at,
-            } => Some(*retry_at),
-            _ => None,
-        };
-        match other {
-            Some(other)
-                if pause(&self).is_some_and(|own| pause(&other).is_none_or(|at| at <= own)) =>
-            {
-                other
+        let paused = |reason: &Reason| matches!(reason, Reason::RateLimited { .. });
+        match (self, other) {
+            (
+                Self::Unverifiable { reason, retry_at },
+                Some(Self::Unverifiable {
+                    reason: before,
+                    retry_at: at,
+                }),
+            ) => {
+                let keeps = !paused(&reason) || (paused(&before) && retry_at < at);
+                Self::Unverifiable {
+                    reason: if keeps { reason } else { before },
+                    retry_at: retry_at.min(at),
+                }
             }
-            _ => self,
+            (error, _) => error,
         }
     }
 }
@@ -310,7 +313,8 @@ impl Discovery {
     #[instrument(name = "discovery", level = "debug", skip_all, fields(%root, again = true))]
     pub async fn again(&self, root: &Digest, name: &str) -> Result<bool, Error> {
         let discovering = self.store.discovering(root);
-        let held = self.held_in_time(root).await?;
+        // No peer is asked for the manifest: a slow one would cost its time for each name.
+        let held = self.manifest_here(root).await;
         let asked = self.within(self.repository(&discovering, root, name, held.as_ref()));
         let Some((index, mut artifacts)) = asked.await? else {
             return Ok(false);

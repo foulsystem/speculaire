@@ -106,7 +106,8 @@ pub struct Key<'a> {
 }
 
 /// A verdict looked up: the one kept for the key, or, while the key is re-verified after a policy or trust-root change,
-/// the one kept before it, marked stale (D21). A pending verdict is never stale.
+/// the one kept before it, marked stale (D21), as is a rejection in doubt after a change of the image's names or a
+/// restart (D393). A pending verdict is never stale.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lookup {
     /// The verdict.
@@ -430,7 +431,8 @@ impl Again {
         }
     }
 
-    /// Follows the names from `before` to `after`: only a new one is still to ask. Whether there is one.
+    /// Follows the names from `before` to `after`: only a new one is still to ask. Whether a rejection made before is in
+    /// doubt: there is a new one, or none of those left served the root.
     fn rename(&mut self, before: &[String], after: &[String]) -> bool {
         self.left.retain(|name| after.contains(name));
         self.failed.retain(|(name, _)| after.contains(name));
@@ -441,7 +443,7 @@ impl Again {
             .peekable();
         let renamed = new.peek().is_some();
         self.left.extend(new.cloned());
-        renamed
+        renamed || self.served.is_empty()
     }
 
     /// Asks again at this try the names that failed, or every one of `names` when none served the root.
@@ -1128,7 +1130,11 @@ impl<D: Discover> Engine<D> {
             let (verdict, signers) = match outcome {
                 Outcome::Pass(signers) => (Verdict::Allow, signers),
                 Outcome::Fail(_) | Outcome::Unverifiable(_) if asking_again => continue,
-                Outcome::Fail(_) if root.again.passed.contains(&group.hash) => continue,
+                Outcome::Fail(_) | Outcome::Unverifiable(_)
+                    if root.again.passed.contains(&group.hash) =>
+                {
+                    continue;
+                }
                 Outcome::Fail(reason) => (
                     Verdict::Rejected {
                         reason: reason.into(),
