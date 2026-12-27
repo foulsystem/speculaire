@@ -570,6 +570,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - Dropping the record reuses the path a root without record already takes. Reading an absent bundle as no signature instead would turn a local fault into `Rejected`, which D145 and D20 forbid, and would still never fetch the blob.
   - The store syncs a blob before linking it, so only a disk fault or a hand tears one: a rare path, read only by verification.
 - **Cost:** a torn blob costs the root's whole discovery, not that one blob.
+- **Left open:** an image whose names match two policies or more can stay `Rejected` though it is signed. A verification finds a blob of the first policy torn, which drops the record, while the second policy fails and has upstream asked once more (D393). That answer records the root again with one repository's artifacts, so the retry sees a record and discovers nothing. The first policy then fails for good if its repository was asked before. A restart of the agent, or a change of the policies or of the trust root that changes the image's keys, asks every repository again.
 - **Revisit when:** blobs tear often enough that refetching one blob alone pays.
 
 ## D336: An artifact peers name but do not give sends the root upstream, nothing of theirs recorded (amends D126, D322)
