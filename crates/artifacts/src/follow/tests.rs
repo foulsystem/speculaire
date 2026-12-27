@@ -837,6 +837,62 @@ async fn a_manifest_fetched_is_a_root_kept_until_listed_unless_listed_fetched_or
     followed.await.unwrap();
 }
 
+/// An index may list 20,000 manifests: only the first are kept in memory, and one past them is a root of its own.
+#[tokio::test(start_paused = true)]
+async fn only_the_first_manifests_an_index_names_are_known_as_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(dir.path()).unwrap());
+    let manifests: Vec<String> = (100..=228)
+        .map(|n| {
+            format!(
+                r#"{{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"{}","size":2}}"#,
+                digest(n)
+            )
+        })
+        .collect();
+    let index = format!(
+        r#"{{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{}]}}"#,
+        manifests.join(",")
+    );
+    let index_root = speculaire_oci::hash::of("sha256", index.as_bytes()).unwrap();
+    store.keep(&index_root, index.as_bytes()).await.unwrap();
+    store.record(&index_root, &[]).await.unwrap();
+    let asked = Arc::new(Asked::default());
+    let (script, followed, _found, fetched) = start_found(
+        Arc::clone(&store),
+        &asked,
+        std::future::ready(()),
+        None,
+        Duration::from_secs(3600),
+        idle(),
+    );
+    let settle = || tokio::time::sleep(Duration::from_millis(10));
+    let marked = |root: &Digest| {
+        let algorithm = dir.path().join("fetched").join(root.algorithm());
+        algorithm.join(root.encoded()).exists()
+    };
+
+    fetched
+        .send(Fetched {
+            digest: index_root.clone(),
+            name: "reg.test/i".to_owned(),
+        })
+        .unwrap();
+    settle().await;
+    // The 1st, the 128th and the 129th.
+    for n in [100, 227, 228] {
+        fetched.send(fetch(n, "reg.test/i")).unwrap();
+        settle().await;
+    }
+    assert_eq!(
+        [100, 227, 228].map(|n| marked(&digest(n))),
+        [false, false, true]
+    );
+
+    drop(script);
+    followed.await.unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_root_held_nowhere_is_read_once_for_its_children_until_its_discovery_ends() {
     let dir = tempfile::tempdir().unwrap();
