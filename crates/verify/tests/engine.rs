@@ -44,6 +44,8 @@ struct Scripted {
     reads: AtomicUsize,
     /// The roots upstream was asked of once more, in order.
     asked_again: Mutex<Vec<Digest>>,
+    /// The names each was asked under.
+    names_again: Mutex<Vec<Vec<String>>>,
     /// The roots the runtime's containers run.
     running: Mutex<HashSet<Digest>>,
     /// The config digest the node holds for every root, none until the test sets one.
@@ -80,7 +82,15 @@ impl Discover for Scripted {
         }
     }
 
-    fn again(&self, root: &Digest, _: &[String]) -> impl Future<Output = Result<(), Error>> + Send {
+    fn again(
+        &self,
+        root: &Digest,
+        names: &[String],
+    ) -> impl Future<Output = Result<(), Error>> + Send {
+        self.names_again
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(names.to_vec());
         self.asked_again
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -143,6 +153,7 @@ impl Run {
             upstream: Semaphore::new(0),
             reads: AtomicUsize::new(0),
             asked_again: Mutex::default(),
+            names_again: Mutex::default(),
             running: Mutex::default(),
             config: Mutex::default(),
             config_reads: AtomicUsize::new(0),
@@ -406,6 +417,52 @@ async fn a_root_renamed_while_upstream_is_asked_is_rejected_only_once_upstream_a
 
     run.discovery.upstream.add_permits(1);
     assert!(matches!(run.verdict(key).await, Verdict::Rejected { .. }));
+}
+
+/// The repository that holds the signature may be listed after a copy without it, or once the copy is rejected.
+#[tokio::test]
+async fn a_rejection_asks_the_repositories_whose_policy_fails_first_and_again_once_a_name_is_new() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[("a", "reg.test/a/**", "https://example.test/another")]);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    run.discovery.upstream.add_permits(1);
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    let copy = ("copy.test/a", root);
+    run.listed(
+        &list(&[(&digest(1), &[copy, ("reg.test/a/one", root)])]),
+        root,
+        Ok(()),
+    );
+    assert!(matches!(run.verdict(key).await, Verdict::Rejected { .. }));
+
+    let named = [copy, ("reg.test/a/one", root), ("reg.test/a/two", root)];
+    run.listed(&list(&[(&digest(1), &named)]), root, Ok(()));
+    let asked = || {
+        run.discovery
+            .names_again
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    };
+    for _ in 0..200 {
+        if asked().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    assert_eq!(
+        asked(),
+        [
+            vec!["reg.test/a/one", "copy.test/a"],
+            vec!["reg.test/a/one", "reg.test/a/two", "copy.test/a"],
+        ]
+    );
 }
 
 #[tokio::test(start_paused = true)]
