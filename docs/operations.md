@@ -157,6 +157,8 @@ The image of a Kubernetes `image` volume is held to the same policies and exempt
 
 An image rejected for a signature, an attestation or an SBOM it does have may hold more artifacts than a node keeps (D379). Its agent then logs one of these warnings, with the image or the artifact: `the discovery of a root stopped at its caps`, `an index has too many attestation manifests`, `an artifact has too many layers`. Remove the artifacts the image does not need; when their size is the cause, raising `sbom.max_size` raises the bound with it.
 
+A signed image can also stay rejected after a disk fault, in rare cases, when its names match two policies or more (D323). The agent's journal then has the warning `a blob that no longer matches its digest is deleted` before the rejection. Restart the agent: it asks every repository of the image again. Check the disk too.
+
 ## Reflector refusals
 
 A reflector ends an agent's `Announce` stream with a `Refused` frame naming the reason (D105), and counts it in `speculaire_reflector_announce_rejected_total{reason}`; its `warn` log names the node and the cause (D97). The agent tries again after a backoff that grows to a minute (D275), and is refused again until the cause is fixed.
