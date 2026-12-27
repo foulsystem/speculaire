@@ -10,7 +10,7 @@ use speculaire_oci::reference::Reference;
 use x509_parser::prelude::FromDer as _;
 use x509_parser::x509::SubjectPublicKeyInfo;
 
-use crate::glob::Glob;
+use crate::glob::{self, Glob};
 use crate::pattern::Pattern;
 
 /// The policies of a node, in file order.
@@ -29,6 +29,8 @@ const STACKED: usize = 16;
 pub struct Policy {
     name: String,
     images: Vec<Glob>,
+    /// The globs of `images` whose domain is not written as [`glob::plain`] does, written so.
+    plain: Vec<Glob>,
     authorities: Vec<Authority>,
     sbom: Sbom,
     /// The SHA-256 of the document's content, which neither key order, layout nor comments change.
@@ -203,14 +205,16 @@ impl Policies {
                     format!("`{name}` names an earlier policy too"),
                 ));
             }
+            let images: Vec<Glob> = document
+                .spec
+                .images
+                .into_iter()
+                .map(|image| image.glob)
+                .collect();
             policies.push(Policy {
                 name,
-                images: document
-                    .spec
-                    .images
-                    .into_iter()
-                    .map(|image| image.glob)
-                    .collect(),
+                plain: images.iter().filter_map(Glob::plain).collect(),
+                images,
                 authorities: document.spec.authorities,
                 sbom: document.spec.sbom,
                 // Maps print with sorted keys: serde_json's `preserve_order` is off.
@@ -233,15 +237,18 @@ impl Policies {
     /// The policies that match `reference`: those with a glob that matches its name (D11). The image must pass all.
     pub fn matching(&self, reference: &Reference) -> impl Iterator<Item = &Policy> {
         let name = reference.name();
+        let plain = glob::plain(name);
         self.policies
             .iter()
-            .filter(move |policy| policy.matches(name))
+            .filter(move |policy| policy.matches(name, plain.as_deref()))
     }
 
     /// [`MatchHash::of`] the policies that match `name`, a [`Reference::name`]; none when none does. Up to 16 policies,
-    /// it allocates nothing (D107, D189).
+    /// and for a name written as [`glob::plain`] does, it allocates nothing (D107, D189).
     #[must_use]
     pub fn match_hash(&self, name: &str) -> Option<MatchHash> {
+        let plain = glob::plain(name);
+        let plain = plain.as_deref();
         let mut digests = [[0; 32]; STACKED];
         let mut matched = 0;
         for policy in self
@@ -249,7 +256,7 @@ impl Policies {
             .iter()
             .filter_map(|&index| self.policies.get(index))
         {
-            if policy.matches(name) {
+            if policy.matches(name, plain) {
                 if let Some(slot) = digests.get_mut(matched) {
                     *slot = policy.digest;
                 }
@@ -260,16 +267,22 @@ impl Policies {
             Some([]) => None,
             Some(stacked) => Some(MatchHash(sha256(stacked.as_flattened()))),
             None => Some(MatchHash::of(
-                self.policies.iter().filter(|policy| policy.matches(name)),
+                self.policies
+                    .iter()
+                    .filter(|policy| policy.matches(name, plain)),
             )),
         }
     }
 }
 
 impl Policy {
-    /// Whether a glob of the policy matches `name`, a [`Reference::name`].
-    fn matches(&self, name: &str) -> bool {
-        self.images.iter().any(|glob| glob.is_match(name))
+    /// Whether a glob of the policy matches `name`, a [`Reference::name`], or `plain`, its [`glob::plain`] form when it
+    /// has another: neither the case of the domain nor `:443` takes an image out of a policy.
+    fn matches(&self, name: &str, plain: Option<&str>) -> bool {
+        self.images
+            .iter()
+            .chain(&self.plain)
+            .any(|glob| glob.is_match(name) || plain.is_some_and(|plain| glob.is_match(plain)))
     }
 
     /// The policy's `metadata.name`, unique in its file.
@@ -816,6 +829,33 @@ mod tests {
             names(policies.matching(&reference("ghcr.io/myorg/api"))),
             ["org"]
         );
+    }
+
+    /// The registry a name's domain reaches is the same in any case and with HTTPS's port written out.
+    #[test]
+    fn a_domain_in_another_case_or_with_its_default_port_matches_as_the_plain_one() {
+        let text = [
+            policy("plain", "ghcr.io/myorg/**", KEYLESS, ""),
+            policy("port", "ghcr.io:443/myorg/**", KEYLESS, ""),
+        ]
+        .join("---\n");
+        let policies = Policies::parse(&text).unwrap();
+        for (name, expected) in [
+            ("ghcr.io/myorg/app", &["plain", "port"][..]),
+            ("GHCR.io/myorg/app", &["plain", "port"]),
+            ("ghcr.io:443/myorg/app", &["plain", "port"]),
+            ("GHCR.IO:443/myorg/app", &["plain", "port"]),
+            ("ghcr.io:8443/myorg/app", &[]),
+            ("ghcr.io:1443/myorg/app", &[]),
+        ] {
+            let matched: Vec<&Policy> = policies.matching(&reference(name)).collect();
+            assert_eq!(names(matched.iter().copied()), expected, "{name}");
+            assert_eq!(
+                policies.match_hash(name),
+                (!matched.is_empty()).then(|| MatchHash::of(matched)),
+                "{name}"
+            );
+        }
     }
 
     #[test]

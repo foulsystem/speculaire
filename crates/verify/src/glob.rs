@@ -75,6 +75,12 @@ impl Glob {
         })
     }
 
+    /// The glob over [`plain`] names, when this one is written otherwise.
+    pub(crate) fn plain(&self) -> Option<Self> {
+        // The glob it comes from is accepted, and so is one that is shorter or in lower case.
+        plain(&self.text).and_then(|text| Self::new(&text).ok())
+    }
+
     /// Whether the glob matches the name of `reference`.
     #[must_use]
     pub fn matches(&self, reference: &Reference) -> bool {
@@ -87,6 +93,17 @@ impl Glob {
     pub fn is_match(&self, name: &str) -> bool {
         self.regex.is_match(name)
     }
+}
+
+/// `name`, a repository name or a glob, with its domain in lower case and without HTTPS's port: the registry is the same
+/// one. None when it is written so already.
+pub(crate) fn plain(name: &str) -> Option<String> {
+    let (domain, path) = name.split_once('/')?;
+    let host = domain.strip_suffix(":443").unwrap_or(domain);
+    if host == domain && !domain.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return None;
+    }
+    Some(format!("{}/{path}", host.to_ascii_lowercase()))
 }
 
 /// The expression `glob.go:54-63` makes: `.` is literal, `**` any text, `*` any text without `/`, all anchored.
