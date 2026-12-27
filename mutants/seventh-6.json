@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-27",
+  "commit": "e5ded60927ddaa25bb742c33cfd51ff74d19ad2c",
+  "run": "https://github.com/foulsystem/speculaire/actions/runs/52096831640",
+  "caught": 640,
+  "missed": 2,
+  "timeout": 0,
+  "unviable": 171,
+  "untested": 0
+}

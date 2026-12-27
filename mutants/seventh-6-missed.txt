@@ -1,0 +1,2 @@
+crates/runtime/src/registries/crio.rs:173:32: replace match guard !tag.contains('/') with true in source
+crates/verify/src/trust.rs:304:19: replace > with >= in brief
