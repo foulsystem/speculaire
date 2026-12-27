@@ -653,6 +653,43 @@ async fn a_root_with_an_artifact_peers_list_but_fail_goes_upstream_and_records_n
     }
 }
 
+/// A holder that keeps the discovery waiting past its time limit does not keep it from upstream.
+#[tokio::test]
+async fn peers_that_take_too_long_leave_upstream_its_own_time() {
+    let nodes = Nodes::new();
+    let mut local = Held::default();
+    let root = local.put(image("app"));
+    let a = nodes.store("node-a");
+    let slow = bundle(&a, &root, b"slow").await;
+    a.record(&root, std::slice::from_ref(&slow)).await.unwrap();
+    let honest = nodes.peer("node-a", Held::default(), a).await;
+    // It accepts connections and says nothing.
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let holder = Holder {
+        node: "node-c".to_owned(),
+        address: silent.local_addr().unwrap(),
+        zone: None,
+    };
+    let lookup = everyone(&[&honest]);
+    lookup
+        .turns
+        .lock()
+        .unwrap()
+        .insert(slow.blobs[1].clone(), VecDeque::from([vec![holder]]));
+    let limits = Limits {
+        time: std::time::Duration::from_millis(500),
+        ..Limits::new(1024)
+    };
+    let test = nodes.limited(limits, local, lookup).await;
+    test.registry.manifest(&image("app"));
+    let signature = test.signature(&root);
+
+    let artifacts = test.discover(&root).await.unwrap();
+
+    assert_eq!(artifacts.len(), 1);
+    assert_eq!(artifacts[0].manifest, signature);
+}
+
 #[tokio::test]
 async fn peers_list_at_most_the_referrers_cap_per_target() {
     let nodes = Nodes::new();

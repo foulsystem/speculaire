@@ -380,7 +380,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D390 [gate](gate.md): the image of an `image` volume, found from its mount, is held to the policies and exemptions of a container's own; one that leads to no image is `Unverifiable` (amends D9, D172, D173, D175, D189)
 - D391 [gate](gate.md): a rejection always fits the runtime's answer: an error's text is cut to 1 KiB in a reason, a `.sig` payload over 1 MiB is not parsed, and a prewarm refetch ends after 30 minutes (amends D147, D195, D198)
 - D392 [verification](verification.md): the `.sig` manifests of an image share the 64 layers read, taken in turn (amends D373)
-- D393 [verification](verification.md): before a rejection every repository of the image is asked, those whose policies fail first, and a discovery takes 5 minutes at most (amends D126, D151, D379)
+- D393 [verification](verification.md): before a rejection every repository of the image is asked, one at a time and each verified before the next, those whose policies fail first; peers and each repository have 5 minutes at most (amends D126, D151, D379)
 - D394 [verification](verification.md): a policy glob matches a domain in any case, with or without `:443`, and Docker Hub as `index.docker.io`; an exemption matches the name as written (amends D142)
 - D395 [distribution](distribution.md): on CRI-O, a blob larger than 95 % of `blob_cache.max_size` is relayed and not kept (amends D205, D386)
 - D396 [distribution](distribution.md): the agent keeps in memory the first 128 manifests an index names (amends D152)

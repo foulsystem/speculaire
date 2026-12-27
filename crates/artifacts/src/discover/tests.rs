@@ -282,7 +282,7 @@ impl Test {
     }
 
     /// A legacy `.sig` manifest of `target`, served with its blobs.
-    fn signature(&self, target: &Digest) -> Digest {
+    pub(super) fn signature(&self, target: &Digest) -> Digest {
         let config = self.registry.blob(b"sigconfig");
         let payload = self.registry.blob(b"payload");
         let bytes = json!({
@@ -379,19 +379,14 @@ async fn asked_again_upstream_adds_what_it_serves_now_to_the_record() {
     let (bundle, listed) = test.bundle(&root, BUNDLE, b"bundle");
     test.referrers(&format!("/app/referrers/{root}"), &[listed], None);
 
-    let again = test
-        .discovery
-        .again(&root, &[NAME.to_owned()])
-        .await
-        .unwrap();
+    assert!(test.discovery.again(&root, NAME).await.unwrap());
+    let again = test.discovery.store().recorded(&root).unwrap();
 
     assert_eq!(kinds(&first), [(Kind::Signature, signature.clone())]);
     assert_eq!(
         kinds(&again),
         [(Kind::Bundle, bundle), (Kind::Signature, signature)]
     );
-    let store = test.discovery.store();
-    assert_eq!(store.recorded(&root), Some(again));
 }
 
 #[tokio::test]
@@ -402,11 +397,8 @@ async fn asked_again_a_manifest_the_store_holds_is_not_fetched_again() {
     test.referrers(&format!("/app/referrers/{root}"), &[listed], None);
     let first = test.discover(&root).await.unwrap();
 
-    let again = test
-        .discovery
-        .again(&root, &[NAME.to_owned()])
-        .await
-        .unwrap();
+    assert!(test.discovery.again(&root, NAME).await.unwrap());
+    let again = test.discovery.store().recorded(&root).unwrap();
 
     assert_eq!(kinds(&first), [(Kind::Bundle, bundle.clone())]);
     assert_eq!(again, first);
@@ -835,10 +827,7 @@ async fn asked_again_the_record_holds_at_most_two_passes() {
     for content in [&b"first"[..], b"second", b"third"] {
         let (bundle, listed) = test.bundle(&root, BUNDLE, content);
         test.referrers(&format!("/app/referrers/{root}"), &[listed], None);
-        test.discovery
-            .again(&root, &[NAME.to_owned()])
-            .await
-            .unwrap();
+        test.discovery.again(&root, NAME).await.unwrap();
         served.push((Kind::Bundle, bundle));
     }
 
@@ -859,23 +848,28 @@ async fn asked_again_every_repository_that_serves_the_root_gives_its_artifacts()
     let first = test.discovery.discover(&root, &names).await.unwrap();
     assert_eq!(first, Vec::new());
 
-    let again = test.discovery.again(&root, &names).await.unwrap();
+    for name in &names {
+        assert!(test.discovery.again(&root, name).await.unwrap());
+    }
+    let again = test.discovery.store().recorded(&root).unwrap();
 
     assert_eq!(kinds(&again), [(Kind::Signature, signature)]);
+    let unserved = test.discovery.again(&root, "reg.test/none").await;
+    assert!(!unserved.unwrap());
     assert_eq!(test.discovery.store().recorded(&root), Some(again));
 }
 
-/// What the others serve is recorded, and the end says that one did not answer: a rejection would be final.
+/// A repository that fails ends unreachable, and leaves the record as it was: a rejection would be final.
 #[tokio::test]
-async fn asked_again_a_repository_that_fails_ends_it_unreachable_with_the_others_recorded() {
+async fn asked_again_a_repository_that_fails_ends_it_unreachable_and_records_nothing() {
     let test = Test::start().await;
     let root = test.root();
     let signature = test.signature(&root);
     test.registry
         .put(&format!("/down/manifests/{root}"), 503, "");
-    let names = ["reg.test/down".to_owned(), NAME.to_owned()];
+    assert!(test.discovery.again(&root, NAME).await.unwrap());
 
-    let again = test.discovery.again(&root, &names).await;
+    let again = test.discovery.again(&root, "reg.test/down").await;
 
     assert!(
         matches!(
@@ -889,6 +883,24 @@ async fn asked_again_a_repository_that_fails_ends_it_unreachable_with_the_others
     );
     let recorded = test.discovery.store().recorded(&root).unwrap();
     assert_eq!(kinds(&recorded), [(Kind::Signature, signature)]);
+}
+
+/// A repository that has the root and fails its referrers does not hide the next one, which holds the signature.
+#[tokio::test]
+async fn a_repository_that_fails_on_the_way_leaves_the_next_one_to_give_the_artifacts() {
+    let test = Test::start().await;
+    let root = test.root();
+    let signature = test.signature(&root);
+    test.registry
+        .put(&format!("/broken/manifests/{root}"), 200, "");
+    test.registry
+        .put(&format!("/broken/referrers/{root}"), 503, "");
+    let names = ["reg.test/broken".to_owned(), NAME.to_owned()];
+
+    let artifacts = test.discovery.discover(&root, &names).await.unwrap();
+
+    assert_eq!(kinds(&artifacts), [(Kind::Signature, signature)]);
+    assert_eq!(test.discovery.store().recorded(&root), Some(artifacts));
 }
 
 /// A registry that sends a byte at a time never meets the client's stall timeout.
@@ -915,8 +927,8 @@ async fn a_registry_that_answers_a_byte_at_a_time_ends_the_discovery_at_its_time
     let (root, names) = (digest_of(b"root"), [NAME.to_owned()]);
     let ended = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         [
-            test.discovery.discover(&root, &names).await,
-            test.discovery.again(&root, &names).await,
+            test.discovery.discover(&root, &names).await.map(drop),
+            test.discovery.again(&root, NAME).await.map(drop),
         ]
     });
     for ended in ended.await.expect("the discoveries end") {
@@ -1380,5 +1392,29 @@ async fn the_config_digest_is_read_from_the_platform_manifest_the_node_holds() {
             config,
             "{case}"
         );
+    }
+}
+
+#[test]
+fn of_two_failures_the_pause_that_ends_first_says_when_to_ask_again() {
+    let now = Instant::now();
+    let paused = |host: &str, after| Error::Unverifiable {
+        reason: Reason::RateLimited {
+            host: host.to_owned(),
+        },
+        retry_at: now + Duration::from_secs(after),
+    };
+    let soon = || paused("soon", 60);
+    let late = || paused("late", 600);
+    for (error, other, kept) in [
+        (soon(), Some(late()), soon()),
+        (late(), Some(soon()), soon()),
+        (unreachable(), Some(late()), late()),
+        (late(), Some(unreachable()), late()),
+        (late(), None, late()),
+        (unreachable(), None, unreachable()),
+    ] {
+        let case = format!("{error}, {other:?}");
+        assert_eq!(error.sooner(other).to_string(), kept.to_string(), "{case}");
     }
 }
