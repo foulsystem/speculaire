@@ -464,3 +464,11 @@ async fn a_follower_gets_the_blobs_kept_then_each_kept_and_evicted_and_a_listing
     drop(updates);
     following.await.unwrap();
 }
+
+#[test]
+fn a_blob_fits_up_to_what_an_eviction_leaves_room_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::open(dir.path(), 1000).unwrap();
+    assert!(cache.fits(950));
+    assert!(!cache.fits(951));
+}
