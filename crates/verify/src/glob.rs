@@ -95,15 +95,32 @@ impl Glob {
     }
 }
 
-/// `name`, a repository name or a glob, with its domain in lower case and without HTTPS's port: the registry is the same
-/// one. None when it is written so already.
+/// `name`, a repository name or a glob, with its domain spelt the plain way, as the registry is the same one (D394): in
+/// lower case, without HTTPS's port or a port's leading zeros, and Docker Hub as [`DOCKER_HUB`]. None when it is spelt so
+/// already.
 pub(crate) fn plain(name: &str) -> Option<String> {
     let (domain, path) = name.split_once('/')?;
-    let host = domain.strip_suffix(":443").unwrap_or(domain);
-    if host == domain && !domain.bytes().any(|byte| byte.is_ascii_uppercase()) {
+    let (host, port) = match domain.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => {
+            (host, Some(port.trim_start_matches('0')))
+        }
+        _ => (domain, None),
+    };
+    let port = port.filter(|&port| port != "443");
+    let written = host.len() + port.map_or(0, |port| 1 + port.len());
+    let hub = port.is_none() && host.eq_ignore_ascii_case("index.docker.io");
+    if written == domain.len() && !hub && !host.bytes().any(|byte| byte.is_ascii_uppercase()) {
         return None;
     }
-    Some(format!("{}/{path}", host.to_ascii_lowercase()))
+    let host = if hub {
+        "docker.io".to_owned()
+    } else {
+        host.to_ascii_lowercase()
+    };
+    Some(match port {
+        Some(port) => format!("{host}:{port}/{path}"),
+        None => format!("{host}/{path}"),
+    })
 }
 
 /// The expression `glob.go:54-63` makes: `.` is literal, `**` any text, `*` any text without `/`, all anchored.
