@@ -3414,6 +3414,7 @@ name = "speculaire-verify"
 version = "0.3.2"
 dependencies = [
  "aws-lc-rs",
+ "base64 0.23.1",
  "fastrand",
  "gungraun",
  "jiff",

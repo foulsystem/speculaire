@@ -296,7 +296,7 @@ fn metadata_expiry(trusted: &TrustedMetadataSet) -> Timestamp {
 }
 
 /// The longest text of an error kept in a reason, in bytes.
-const BRIEF: usize = 1 << 10;
+pub(crate) const BRIEF: usize = 1 << 10;
 
 /// `text`, an error's, cut to 1 KiB: a parser may quote what it refuses whole, and a reason is kept, cached and sent to
 /// the runtime, which takes no message over 4 MiB.

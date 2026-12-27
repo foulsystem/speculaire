@@ -524,7 +524,7 @@ impl<'a> Reader<'a> {
         };
         let attests = match self.byte("signature attestation")? {
             0 => None,
-            1 => Some(self.text("signature attestation")?.to_owned()),
+            1 => signature::kept_type(self.text("signature attestation")?),
             _ => return Err(Refused::Malformed("signature attestation")),
         };
         let packages = match self.byte("signature packages")? {
