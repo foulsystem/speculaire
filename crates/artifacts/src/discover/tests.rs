@@ -20,6 +20,7 @@ use speculaire_runtime::content::{self, Blob, Content};
 use speculaire_runtime::registries::{
     Credentials, Endpoint, Error as ConfigError, Reloaded, Source,
 };
+use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpListener;
 
 use super::*;
@@ -844,6 +845,91 @@ async fn asked_again_the_record_holds_at_most_two_passes() {
     let recorded = test.discovery.store().recorded(&root).unwrap();
 
     assert_eq!(kinds(&recorded), [served[2].clone(), served[1].clone()]);
+}
+
+/// A copy of a signed image in a repository without its signature, listed first, does not hide the signature (D126).
+#[tokio::test]
+async fn asked_again_every_repository_that_serves_the_root_gives_its_artifacts() {
+    let test = Test::start().await;
+    let root = test.root();
+    let signature = test.signature(&root);
+    test.registry
+        .put(&format!("/copy/manifests/{root}"), 200, "");
+    let names = ["reg.test/copy".to_owned(), NAME.to_owned()];
+    let first = test.discovery.discover(&root, &names).await.unwrap();
+    assert_eq!(first, Vec::new());
+
+    let again = test.discovery.again(&root, &names).await.unwrap();
+
+    assert_eq!(kinds(&again), [(Kind::Signature, signature)]);
+    assert_eq!(test.discovery.store().recorded(&root), Some(again));
+}
+
+/// What the others serve is recorded, and the end says that one did not answer: a rejection would be final.
+#[tokio::test]
+async fn asked_again_a_repository_that_fails_ends_it_unreachable_with_the_others_recorded() {
+    let test = Test::start().await;
+    let root = test.root();
+    let signature = test.signature(&root);
+    test.registry
+        .put(&format!("/down/manifests/{root}"), 503, "");
+    let names = ["reg.test/down".to_owned(), NAME.to_owned()];
+
+    let again = test.discovery.again(&root, &names).await;
+
+    assert!(
+        matches!(
+            again,
+            Err(Error::Unverifiable {
+                reason: Reason::Unreachable,
+                ..
+            })
+        ),
+        "{again:?}"
+    );
+    let recorded = test.discovery.store().recorded(&root).unwrap();
+    assert_eq!(kinds(&recorded), [(Kind::Signature, signature)]);
+}
+
+/// A registry that sends a byte at a time never meets the client's stall timeout.
+#[tokio::test]
+async fn a_registry_that_answers_a_byte_at_a_time_ends_the_discovery_at_its_time_limit() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let slow = Endpoint::new(false, listener.local_addr().unwrap().to_string());
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let head = b"HTTP/1.1 200 OK\r\nx-slow: ";
+                let _ = stream.write_all(head).await;
+                while stream.write_all(b"x").await.is_ok() {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            });
+        }
+    });
+    let limits = Limits {
+        time: std::time::Duration::from_millis(200),
+        ..Limits::new(1024)
+    };
+    let test = Test::with(limits, |_| vec![slow]).await;
+    let (root, names) = (digest_of(b"root"), [NAME.to_owned()]);
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        [
+            test.discovery.discover(&root, &names).await,
+            test.discovery.again(&root, &names).await,
+        ]
+    });
+    for ended in ended.await.expect("the discoveries end") {
+        let unreachable = matches!(
+            ended,
+            Err(Error::Unverifiable {
+                reason: Reason::Unreachable,
+                ..
+            })
+        );
+        assert!(unreachable, "{ended:?}");
+    }
+    assert_eq!(test.discovery.store().recorded(&root), None);
 }
 
 #[tokio::test]
