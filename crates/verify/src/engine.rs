@@ -947,6 +947,13 @@ impl<D: Discover> Engine<D> {
     /// the engine it does nothing: the answer verifies. `outage` is the failure of upstream asked once more.
     #[instrument(name = "verification", level = "debug", skip_all, fields(image = %digest))]
     async fn verify(&mut self, digest: &Digest, outage: Option<&Error>) {
+        // Left as it is, the trigger says the root is queued, and the next change that gives it a key would not queue it.
+        if let Some(root) = self.roots.get_mut(digest)
+            && root.keys.is_empty()
+            && root.trigger == Trigger::Reverify
+        {
+            root.trigger = Trigger::Event;
+        }
         let Some(root) = self
             .roots
             .get(digest)
