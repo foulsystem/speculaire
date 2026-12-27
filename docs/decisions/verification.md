@@ -674,15 +674,15 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 
 - **Decision:** the verifier reads 64 layers of all the `.sig` manifests of a target together, in the order they are recorded: those of the repository asked last come first (D393). It logs one warning, with the target and the layer count, when it leaves some out.
 - **Because:** D373 bounded each `.sig`, and a discovery keeps 64 artifacts (D379). A peer can list any `.sig` under any target (D126), so one image could still cost 4,096 payloads, while the engine verifies one root at a time (D151). Taking the first layer of each, then the second of each, would let 64 `.sig` a peer lists hide the second layer of the one upstream serves. In the order recorded, no peer takes the place of a layer of the repository just asked.
-- **Cost:** an image signed more than 64 times over its `.sig` manifests passes only by a signature among those read.
+- **Cost:** an image signed more than 64 times over its `.sig` manifests passes only by a signature among those read. When no repository holds all a policy asks for, say the `.sig` in one and the SBOM in another, one asked between them that serves a `.sig` of 64 layers can have the image rejected.
 - **Revisit when:** as D373.
 
 ## D393: Before a rejection, every repository of the image is asked, one at a time, each for 5 minutes at most (amends D126, D151, D379)
 
 - **Decision:**
   - When upstream is asked once more, the names of the root are asked one at a time, those whose policies fail first. What each gives is recorded before the artifacts known so far, within 128 of them, and verified before the next is asked. No other is asked once every policy passes, and a policy that passed is not rejected for what another repository gives. A change of the policies or of the trust root that changes the image's keys starts over.
-  - When none is left, a policy that still fails is `Rejected`, or `Unverifiable` when a repository failed or none served the root (D382). The next try asks only the repositories that failed, or every one when none served the root. It waits for the end of a pause only when every repository that failed is paused.
-  - A name listed later is asked too. Until it answers, a rejection already made still denies, and what the name gives may replace it. So may the first verification after a start replace one that `cache.bin` kept.
+  - When none is left, a policy that still fails is `Rejected`, or `Unverifiable` when a repository failed or none served the root (D382). The next try asks only the repositories that failed, or every one when none served the root. It waits for the end of a pause only when every repository that failed is paused; one is when any of its hosts is and no other serves it.
+  - A name listed later is asked too. Until it answers, a rejection already made still denies, and what the name gives may replace it. When the repositories that served the root all leave the list, the rejection gives way to `Unverifiable`. So may the first verification after a start replace one that `cache.bin` kept.
   - A discovery asks peers for the root's manifest, then for its artifacts, each for 5 minutes at most (`speculaire_artifacts::discover::Limits::time`), then the repositories in list order, each for 5 minutes at most, until one gives its answer. One that fails or takes longer leaves the next to be asked. No config key.
 - **Because:**
   - Discovery stopped at the first repository that served the root. A copy of a signed image in a repository without its signature, listed first, had the original rejected.

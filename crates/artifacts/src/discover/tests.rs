@@ -1411,10 +1411,31 @@ fn of_two_failures_the_one_to_ask_again_first_is_kept() {
         (late(), Some(soon()), soon()),
         (unreachable(), Some(late()), unreachable()),
         (late(), Some(unreachable()), unreachable()),
+        (paused("tie", 60), Some(soon()), soon()),
         (late(), None, late()),
         (unreachable(), None, unreachable()),
     ] {
         let case = format!("{error}, {other:?}");
         assert_eq!(error.sooner(other).to_string(), kept.to_string(), "{case}");
+    }
+}
+
+#[test]
+fn a_failure_kept_over_a_pause_is_asked_again_as_the_pause_ends() {
+    let end = Instant::now() + Duration::from_secs(30);
+    let paused = || Error::Unverifiable {
+        reason: Reason::RateLimited {
+            host: "reg.test".to_owned(),
+        },
+        retry_at: end,
+    };
+    for kept in [
+        unreachable().sooner(Some(paused())),
+        paused().sooner(Some(unreachable())),
+    ] {
+        let Error::Unverifiable { reason, retry_at } = kept else {
+            panic!("{kept:?}");
+        };
+        assert_eq!((reason, retry_at), (Reason::Unreachable, end));
     }
 }
