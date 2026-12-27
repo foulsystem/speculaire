@@ -24,7 +24,7 @@ use tracing::warn;
 
 use crate::policy::{Authority, PublicKey, Signer, sha256};
 use crate::statement::Statement;
-use crate::trust::{Absent, RootHash, TrustRoot, brief, chain};
+use crate::trust::{Absent, BRIEF, RootHash, TrustRoot, brief, chain};
 use crate::{legacy, sbom};
 
 /// The signature results kept at most: past it the cache starts over, and each signature is verified again once.
@@ -379,7 +379,7 @@ impl Signatures {
                                     .filter(|_| result.is_ok())
                                     .and_then(sbom::count),
                                 attests: statement
-                                    .map(|statement| statement.predicate_type().to_owned()),
+                                    .and_then(|statement| kept_type(statement.predicate_type())),
                                 signed: result,
                             }
                         }
@@ -396,7 +396,8 @@ impl Signatures {
                     } => Kept {
                         signed: Err(Failure::Oversize(size)),
                         attests: predicate_type
-                            .filter(|predicate_type| predicate_type != COSIGN_SIGNATURE),
+                            .filter(|predicate_type| predicate_type != COSIGN_SIGNATURE)
+                            .and_then(|predicate_type| kept_type(&predicate_type)),
                         packages: None,
                     },
                 }
@@ -548,6 +549,11 @@ fn by_certificate<'a>(
             "its certificate names no identity or no OIDC issuer".to_owned(),
         )),
     }
+}
+
+/// The predicate type kept of a bundle, whose signature may be invalid: none over 1 KiB, which then attests nothing.
+pub(crate) fn kept_type(predicate_type: &str) -> Option<String> {
+    (predicate_type.len() <= BRIEF).then(|| predicate_type.to_owned())
 }
 
 /// The signatures among `artifacts` whose target is `target`: each bundle, and each of the first [`LAYERS`] layers of

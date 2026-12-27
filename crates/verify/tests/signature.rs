@@ -9,11 +9,13 @@ mod sbom;
 
 use std::path::Path;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use recorded::{Recorded, expired, pinned};
 use speculaire_artifacts::testing::{FIXTURES, Fixture, GITHUB_PRIVATE};
 use speculaire_artifacts::{Artifact, Kind, Store};
 use speculaire_verify::signature::{AuthorityResult, Failure, Signatures, Signed, Unmet};
-use speculaire_verify::{Policies, Policy, TrustRoot};
+use speculaire_verify::{MatchHash, Policies, Policy, TrustRoot, Verdicts, cache};
 
 /// The workflow that signed every keyless case.
 const SAN: &str =
@@ -501,6 +503,89 @@ async fn a_blob_that_is_no_bundle_is_an_invalid_signature() {
         ),
         "{results:?}"
     );
+}
+
+/// The size of the file `signatures` is saved in, which holds all the text it keeps.
+fn saved(signatures: &Signatures, policy: &Policy) -> usize {
+    let mut file = Vec::new();
+    cache::save(
+        &Verdicts::default(),
+        signatures,
+        MatchHash::of(std::iter::once(policy)),
+        tokio::time::Instant::now(),
+        &mut file,
+    );
+    file.len()
+}
+
+/// `serde_json` quotes the string it refuses: 6 MB for this payload, once for each layer (D391).
+#[tokio::test]
+async fn a_sig_listing_one_malformed_payload_64_times_keeps_short_reasons() {
+    let mut fixture = Fixture::load("unsigned").await;
+    let payload = format!(r#"{{"critical":"{}"}}"#, "\u{7f}".repeat((1 << 20) - 16));
+    let layer = speculaire_oci::hash::of("sha256", payload.as_bytes()).expect("sha256");
+    let listed = format!(
+        r#"{{"mediaType":"application/vnd.dev.cosign.simplesigning.v1+json","digest":"{layer}","size":{},"annotations":{{"dev.cosignproject.cosign/signature":""}}}}"#,
+        payload.len()
+    );
+    let manifest = format!(
+        r#"{{"schemaVersion":2,"config":{listed},"layers":[{}]}}"#,
+        vec![listed.as_str(); 64].join(",")
+    );
+    let digest = speculaire_oci::hash::of("sha256", manifest.as_bytes()).expect("sha256");
+    for (digest, bytes) in [(&layer, &payload), (&digest, &manifest)] {
+        let kept = fixture.store.keep(digest, bytes.as_bytes()).await;
+        kept.expect("the store keeps a blob");
+    }
+    fixture.artifacts = vec![Artifact {
+        target: fixture.root.clone(),
+        manifest: digest,
+        kind: Kind::Signature,
+        blobs: vec![layer; 65],
+    }];
+    let policy = policy(&[keyless(&format!("subject: {SAN}"))]);
+    let signatures = Signatures::new(MAX_SIZE);
+
+    let results = check(&signatures, &fixture, &policy).await;
+
+    assert!(
+        matches!(
+            &results[..],
+            [Err(Unmet::Signature(Failure::Invalid(reason)))]
+                if reason.starts_with("its simple signing payload: ") && reason.len() < 2048
+        ),
+        "not a short reason"
+    );
+    let saved = saved(&signatures, &policy);
+    assert!((64 << 10..128 << 10).contains(&saved), "{saved} bytes");
+}
+
+/// The predicate type is read before the signature is known to be valid (D391).
+#[tokio::test]
+async fn a_bundle_s_long_predicate_type_is_not_kept() {
+    let statement = format!(
+        r#"{{"_type":"https://in-toto.io/Statement/v1","subject":[],"predicateType":"{}","predicate":{{}}}}"#,
+        "x".repeat(1 << 20)
+    );
+    let fixture = Fixture::load("provenance").await;
+    let bundle = fixture.artifacts.iter().find(|a| a.kind == Kind::Bundle);
+    let bundle = bundle.and_then(|a| a.blobs.last()).expect("a bundle");
+    let bundle = fixture.store.read(bundle).await.expect("the store reads");
+    let mut bundle: serde_json::Value =
+        serde_json::from_slice(&bundle.expect("the bundle is kept")).expect("a bundle is JSON");
+    bundle["dsseEnvelope"]["payload"] = STANDARD.encode(statement).into();
+    let fixture = Fixture::bundled("provenance", &bundle.to_string()).await;
+    let policy = policy(&[attesting(
+        keyless(&format!("subject: {SAN}")),
+        &[PROVENANCE],
+    )]);
+    let signatures = Signatures::new(MAX_SIZE);
+
+    let results = check(&signatures, &fixture, &policy).await;
+
+    assert!(results[0].is_err());
+    let saved = saved(&signatures, &policy);
+    assert!(saved < 16 << 10, "{saved} bytes");
 }
 
 /// `spdx`'s SBOM bundle is 16 250 bytes and its signature bundle 10 702 (D150).
