@@ -842,6 +842,39 @@ mod tests {
         assert!(matches!(end, End::Closed), "{end}");
     }
 
+    /// The refusal of an unknown method names it, so a request at ttrpc's maximum has an answer past it.
+    #[tokio::test]
+    async fn an_answer_that_does_not_fit_a_message_ends_the_session() {
+        let recorder = Arc::new(Recorder::default());
+        let mut runtime = Runtime::registered(&recorder).await;
+        // The fields of the request beside the method: the service, and the header of each of the two.
+        let beside = ttrpc::PLUGIN_SERVICE.len() + 2 + 5;
+        let method = "x".repeat(usize::try_from(ttrpc::MAX_MESSAGE).unwrap() - beside);
+        runtime.send(&method, &Empty {}, Duration::ZERO).await;
+        let end = tokio::time::timeout(5 * SECOND, runtime.end).await;
+        let end = end.expect("the session ends").unwrap();
+        assert!(matches!(end, End::Unsent(_)), "{end}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_the_trunk_does_not_take_ends_the_session_as_the_trunk_does() {
+        let (plugin, mut runtime) = tokio::io::duplex(1 << 16);
+        let (reader, writer) = tokio::io::split(plugin);
+        let (mux, connections) = Mux::new(reader, writer);
+        let request = create("nginx").encode_to_vec();
+        let call = crate::testing::call(1, "CreateContainer", &request, SECOND);
+        runtime.write_all(&call).await.unwrap();
+        // The request is read and the trunk goes before its answer.
+        let _ = tokio::time::timeout(Duration::from_millis(50), mux.run()).await;
+        let recorder = Recorder::default();
+        let serving = serve_requests(connections.plugin_service, &recorder);
+        let stop = tokio::time::timeout(5 * SECOND, serving).await;
+        assert!(matches!(
+            stop.expect("the session ends"),
+            Stop::Trunk { shutdown: false }
+        ));
+    }
+
     #[tokio::test]
     async fn an_oversized_message_ends_the_session() {
         let recorder = Arc::new(Recorder::default());
