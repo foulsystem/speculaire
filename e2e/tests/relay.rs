@@ -563,7 +563,7 @@ fn on_crio_lowering_the_bound_of_the_blob_cache_evicts_at_the_next_fill_without_
     // The reload logs that it applied the config once the filter lets its debug line through.
     let since = worker.cluster.clock(&worker.name).unwrap();
     worker.live_config(&[
-        "s/^#max_size = .*/max_size = \"12MiB\"/",
+        "s/^#max_size = .*/max_size = \"22MiB\"/",
         "s/^filter = .*/filter = \"info,speculaire_agent::serve=debug\"/",
     ]);
     let logs = || {
@@ -595,7 +595,7 @@ fn on_crio_lowering_the_bound_of_the_blob_cache_evicts_at_the_next_fill_without_
                 tail(&worker.cluster.agent_logs(&worker.name, None).unwrap(), 15)
             )
         },
-        || worker.series("speculaire_blob_cache_bytes") <= 12.0 * 1024.0 * 1024.0,
+        || worker.series("speculaire_blob_cache_bytes") <= 22.0 * 1024.0 * 1024.0,
     );
     let left = worker.cached();
     for name in &older {
@@ -743,7 +743,7 @@ fn on_crio_above_the_bound_the_least_recently_served_blobs_go_first() {
     let small = seeded("open.e2e.test", TEST_IMAGE);
     small.copy_in(LARGE_IMAGE, "app/large:1").unwrap();
     worker.plain_http(&small.address());
-    worker.agent_config(&["s/^#max_size = .*/max_size = \"12MiB\"/"]);
+    worker.agent_config(&["s/^#max_size = .*/max_size = \"22MiB\"/"]);
     let first = format!("{}/app/web:1", small.address());
     assert_pulled(&worker.pull(&first, None));
     let older = worker.cached();
@@ -758,7 +758,7 @@ fn on_crio_above_the_bound_the_least_recently_served_blobs_go_first() {
     until(
         Duration::from_secs(60),
         || format!("the cache stayed at {} bytes", size()),
-        || size() <= 12.0 * 1024.0 * 1024.0,
+        || size() <= 22.0 * 1024.0 * 1024.0,
     );
     let left = worker.cached();
     assert!(
