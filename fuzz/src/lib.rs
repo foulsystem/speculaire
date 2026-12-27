@@ -1254,10 +1254,11 @@ pub fn policy(data: &[u8]) {
             );
         }
         let (domain, path) = reference.name().split_once('/').expect("a domain");
-        let port = if domain.contains(':') { "" } else { ":443" };
+        let port = |port| if domain.contains(':') { "" } else { port };
         for spelt in [
             format!("{}/{path}", domain.to_ascii_uppercase()),
-            format!("{domain}{port}/{path}"),
+            format!("{domain}{}/{path}", port(":443")),
+            format!("{domain}{}/{path}", port(":80")),
         ] {
             let other = Reference::parse_docker_ref(&spelt).expect("a valid reference");
             let other = matching(&other);

@@ -30,7 +30,7 @@ A glob matches the image's normalised repository name, without its tag or digest
 - `nginx` in a pod spec is `docker.io/library/nginx`, and `myorg/app` is `docker.io/myorg/app`. `index.docker.io/` at the start of a glob reads as `docker.io/`.
 - `*` matches any run of characters but `/`, and `**` any run at all. The glob matches the whole name: `ghcr.io/myorg/*` covers `ghcr.io/myorg/app`, not `ghcr.io/myorg/app/api`; `ghcr.io/myorg/**` covers both.
 - `*` alone is `docker.io/library/*`, and `*/*` is `docker.io/*/*`, as in policy-controller.
-- The domain matches in any case, and with or without `:443`: `ghcr.io/myorg/*` covers `GHCR.io/myorg/app` and `ghcr.io:443/myorg/app` (D394).
+- The domain matches in any case, and with or without `:443` or `:80`: `ghcr.io/myorg/*` covers `GHCR.io/myorg/app` and `ghcr.io:443/myorg/app` (D394).
 - A glob holds letters, digits and `-_:/*.` only. One that names a tag or a digest, a `:` in its last segment or any `@`, is refused: it would match nothing.
 
 On CRI-O, which passes no image name to the gate, every name of the image chooses the policies (D65, D179). `gate.exempt.images` uses the same globs (D18), but matches the domain only as it is written (D394).
