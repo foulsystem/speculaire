@@ -96,8 +96,8 @@ impl Glob {
 }
 
 /// `name`, a repository name or a glob, with its domain spelt the plain way, as the registry is the same one (D394): in
-/// lower case, without HTTPS's port or a port's leading zeros, and Docker Hub as [`DOCKER_HUB`]. None when it is spelt so
-/// already.
+/// lower case, without the port of HTTPS or HTTP or a port's leading zeros, and Docker Hub as [`DOCKER_HUB`], an image of
+/// one segment in its `library/`. None when it is spelt so already.
 pub(crate) fn plain(name: &str) -> Option<String> {
     let (domain, path) = name.split_once('/')?;
     let (host, port) = match domain.rsplit_once(':') {
@@ -106,7 +106,7 @@ pub(crate) fn plain(name: &str) -> Option<String> {
         }
         _ => (domain, None),
     };
-    let port = port.filter(|&port| port != "443");
+    let port = port.filter(|port| !["443", "80"].contains(port));
     let written = host.len() + port.map_or(0, |port| 1 + port.len());
     let hub = port.is_none() && host.eq_ignore_ascii_case("index.docker.io");
     if written == domain.len() && !hub && !host.bytes().any(|byte| byte.is_ascii_uppercase()) {
@@ -117,9 +117,15 @@ pub(crate) fn plain(name: &str) -> Option<String> {
     } else {
         host.to_ascii_lowercase()
     };
+    // A glob's `**` may cover more than `library/`: it stays.
+    let library = if port.is_none() && host == "docker.io" && !path.contains(['/', '*']) {
+        "library/"
+    } else {
+        ""
+    };
     Some(match port {
         Some(port) => format!("{host}:{port}/{path}"),
-        None => format!("{host}/{path}"),
+        None => format!("{host}/{library}{path}"),
     })
 }
 
@@ -171,6 +177,29 @@ impl TryFrom<String> for Glob {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_name_has_no_default_port_and_names_docker_hubs_library() {
+        for (name, spelt) in [
+            ("reg.test:80/app", "reg.test/app"),
+            ("reg.test:0080/app", "reg.test/app"),
+            ("reg.test:0443/app", "reg.test/app"),
+            ("reg.test:08080/app", "reg.test:8080/app"),
+            ("INDEX.docker.io/nginx", "docker.io/library/nginx"),
+            ("INDEX.docker.io/org/app", "docker.io/org/app"),
+            ("INDEX.docker.io/**", "docker.io/**"),
+        ] {
+            assert_eq!(plain(name).as_deref(), Some(spelt), "{name}");
+        }
+        for name in [
+            "reg.test/app",
+            "reg.test:8080/app",
+            "reg.test:0*/app",
+            "docker.io/library/nginx",
+        ] {
+            assert_eq!(plain(name), None, "{name}");
+        }
+    }
 
     fn matches(glob: &str, image: &str) -> bool {
         let reference = Reference::parse_docker_ref(image).unwrap();
