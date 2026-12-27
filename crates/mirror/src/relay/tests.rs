@@ -1964,6 +1964,39 @@ async fn a_blob_of_no_known_size_is_relayed_and_the_cache_writes_none_of_it() {
     assert!(got.error.is_none() && got.body == layer.as_ref());
 }
 
+/// A blob the cache has no room for even when empty is relayed, and the cache writes no byte of it: its bytes in flight
+/// would evict every blob kept.
+#[tokio::test]
+async fn a_blob_larger_than_the_cache_is_relayed_and_evicts_nothing() {
+    let node = Node::new().await;
+    let image = Image::new(&node.registry, &[20_000, 300_000]);
+    let (small, large) = (sha(&image.layers[0]), sha(&image.layers[1]));
+    let relay = node.relay(64 * 1024);
+    // The relay serves the blobs of the manifests it served.
+    read(
+        relay
+            .pull(pull(Kind::Manifest, &tag("1.0"), false, None))
+            .await,
+    )
+    .await
+    .unwrap();
+    assert!(keeps(&relay, &image.manifest_digest).await);
+    let kept = read(relay.pull(pull(Kind::Blob, &by(&small), false, None)).await)
+        .await
+        .unwrap();
+    assert!(kept.error.is_none());
+    assert!(keeps(&relay, &small).await);
+
+    let answer = relay.pull(pull(Kind::Blob, &by(&large), false, None)).await;
+    let tmp = node.dir.path().join("blobs/tmp");
+    let files = std::fs::read_dir(tmp).unwrap().count();
+    assert_eq!(files, 0, "the cache writes a blob larger than its bound");
+    let got = read(answer).await.unwrap();
+    assert!(got.error.is_none() && got.body == image.layers[1]);
+    assert!(relay.cache().contains(&small));
+    assert!(!relay.cache().contains(&large));
+}
+
 #[tokio::test]
 async fn a_tag_from_peers_that_upstream_does_not_name_comes_from_upstream() {
     let node = Node::new().await;
