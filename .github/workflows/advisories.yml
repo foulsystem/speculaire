@@ -48,7 +48,7 @@ jobs:
           protoc: ""
       # The stable of rust-toolchain.toml: cargo-deny reads `cargo metadata`.
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-deny@${{ env.CARGO_DENY_VERSION }}
           fallback: none
