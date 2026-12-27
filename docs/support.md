@@ -84,7 +84,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **CRI-O:** the agent relays every pull from a mirrored registry; while it is down, CRI-O pulls from upstream (D66).
 - **CRI-O:** the blob cache takes up to `blob_cache.max_size` of disk beside CRI-O's storage, and 10 to 18 ms of CPU per MB relayed (D67). A pull of a blob while its data is synced after its body ended, or after a stop that cut that sync, fetches it again (D337).
 - **A peer slower than 64 KiB per `peer.stall_timeout`,** 13 KB/s by default, is left for the next peer or upstream (D306).
-- **CRI-O:** a blob whose manifest gives no size comes from upstream only (D306), and is not kept in the blob cache when upstream sends no `Content-Length` either (D386).
+- **CRI-O:** a blob whose manifest gives no size comes from upstream only (D306), and is not kept in the blob cache when upstream sends no `Content-Length` either (D386). A blob larger than 95 % of `blob_cache.max_size` is not kept either (D395).
 - **CRI-O:** it watches `registries.conf.d` only if the directory existed when it started, else reads `configure`'s drop-in at its next restart. A pull within 200 ms of `unconfigure` fails over to its next source (D201).
 - **A registry that answers 5xx** to one request of an image's artifact discovery leaves the image `Unverifiable` until it answers again, even when its other artifacts would pass it (D322).
 - **A signature that fails while upstream does not answer** leaves the image `Unverifiable`, not `Rejected`, until upstream answers: denied all the same under `enforce`, under the other reason and metric label (D382).
@@ -93,7 +93,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **Registries learn the agent's version** from its `User-Agent` (D111).
 - **The chart's agent** keeps the node's `/etc/resolv.conf` as it started: a node that replaces the file by a rename, as DHCP clients do, reaches the agent at its next restart (D277).
 - **Prewarm:** a node downloads layers it already runs, and on containerd keeps each twice, as a blob and as a snapshot (D195). Upstream pulls of each image grow with the zones, `prewarm.seeds` per zone (D220). An agent keeps at most 256 pushed images waiting for their pull, and drops a push past them until the image's next wave (D389).
-- **A `.sig` of more than 64 layers** counts by its first 64 signatures only: an image signed again past them needs a Sigstore bundle, which cosign v3 attaches (D373).
+- **An image of more than 64 `.sig` signatures** counts by 64 of them only, the first of each `.sig` manifest first: one signed again past them needs a Sigstore bundle, which cosign v3 attaches (D373, D392).
 - **An image of more than 64 signatures, attestations and SBOMs,** or of more than 4 × `sbom.max_size` of them, 256 MiB by default, loses those past the bound, and is rejected when its policy needs one of them. Its layers do not count (D379).
 
 ### Node and cluster

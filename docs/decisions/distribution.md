@@ -468,7 +468,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - `unconfigure` deletes the certificates before CRI-O's 200 ms debounce ends. A pull in that window fails its handshake with the mirror, and CRI-O takes its next source, as with a stopped mirror (D66).
 - **Revisit when:** CRI-O turns `auto_reload_registries` on by default, or drops the watcher.
 
-## D205: On containerd, a peer blob's head goes out at once and its body once checked; blobs in flight count against `blob_cache.max_size` (amends D67, D102; amended by D244, D306, D366, D386)
+## D205: On containerd, a peer blob's head goes out at once and its body once checked; blobs in flight count against `blob_cache.max_size` (amends D67, D102; amended by D244, D306, D366, D386, D395)
 
 - **Decision:**
   - **Head first (containerd):** a `GET` without `Range` of a blob the node lacks is answered `200`, with the size the first peer gave as `Content-Length`, as soon as a peer answers and the space below holds that size. The body waits until the blob is whole in `staging/` and matches its digest, as in D102, then streams from the staging file. When no peer sends it right, D102's 3 rounds over, the body fails before its first byte: hyper resets the connection.
@@ -748,7 +748,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** a node that uses more than 1024 hosts and scopes within their tokens' lifetimes asks for them again, one request to the realm each. Whoever fills the cache makes every other pull ask for its token once more.
 - **Revisit when:** a node is seen asking realms for tokens it held.
 
-## D386: On CRI-O, a blob of no known size is relayed and not kept (amends D205, D306)
+## D386: On CRI-O, a blob of no known size is relayed and not kept (amends D205, D306; amended by D395)
 
 - **Decision:** (proposed, 2026-12-26) the relay writes a blob to the blob cache only when it knows its size: the manifest's, else upstream's `Content-Length`. A blob with neither is relayed to CRI-O, hashed and held back by one chunk as any other, and no byte of it goes under `blob_cache.directory`. `speculaire_mirror::cache::Cache::writer` takes the size, so a cache write without a bound cannot be written.
 - **Because:**
@@ -765,3 +765,17 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Because:** an index may list 20 000 manifests (`speculaire_oci::manifest::MAX_DESCRIPTORS`) and each one opened took a place among the 4096 verdicts kept. One pull by tag of an index of 4096 children filled them, and D298 then drops them all: every other image on the node lost its verdict, and with it the open verdict that keeps it served while upstream fails (review of 2026-12-26, `a_long_index_leaves_the_checks_of_other_images_kept`). An image has a manifest and an attestation per platform, so 128 covers 64 platforms.
 - **Cost:** a runtime whose platform sits after the 128th manifest of an index sends one more check per 5 minutes. 32 pulls of such indexes still fill the verdicts, as 4096 references in pod specs do.
 - **Revisit when:** an index in use lists more than 128 manifests, or the verdicts kept are seen dropped.
+
+## D395: On CRI-O, a blob larger than the blob cache is relayed and not kept (amends D205, D386)
+
+- **Decision:** the relay writes a blob to the cache only when its size is within 95 % of `blob_cache.max_size`, what an eviction brings the cache down to (D366). A larger one is relayed to CRI-O, hashed and held back by one chunk as any other.
+- **Because:** making room for such a blob evicted every blob kept, then the blob itself.
+- **Cost:** as D386: it is fetched from upstream at each pull, and no peer gets it from this node.
+- **Revisit when:** images in use have layers larger than the cache.
+
+## D396: An agent remembers 128 of the manifests an index names (amends D152)
+
+- **Decision:** for each root listed or fetched, the agent keeps in memory the first 128 manifests its index names (`speculaire_artifacts::follow`), which it does not discover as roots of their own.
+- **Because:** an index may name 20,000, and each index fetched kept them all. 128 is D387's bound: 64 platforms with an attestation each.
+- **Cost:** a manifest past the 128th that the runtime fetches is discovered as a root of its own.
+- **Revisit when:** as D387.

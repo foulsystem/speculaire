@@ -217,8 +217,8 @@ struct Unlisted {
     roots: Roots,
     /// When the first grace the store keeps ends (D153).
     ends: Option<SystemTime>,
-    /// The first [`CHILDREN`] manifests each root names, once read: those an index names are its own to discover (D22). A root held
-    /// nowhere names none until its discovery ends, which may keep it.
+    /// The first [`CHILDREN`] manifests each root names, once read: those an index names are its own to discover (D22).
+    /// A root held nowhere names none until its discovery ends, which may keep it.
     children: HashMap<Digest, Vec<Digest>>,
 }
 
