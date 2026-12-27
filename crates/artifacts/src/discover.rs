@@ -69,7 +69,7 @@ pub struct Limits {
     pub layers: usize,
     /// Bytes of blobs fetched per root in one pass, kept or not; the blob that passes them is the last fetched.
     pub root: u64,
-    /// How long a discovery may take, and each repository asked once more: a source that sends a little at a time never
+    /// How long peers may take, and each repository asked upstream: a source that sends a little at a time never
     /// meets the client's stall timeout.
     pub time: Duration,
 }
@@ -106,6 +106,27 @@ pub enum Error {
     /// The artifact store failed.
     #[error(transparent)]
     Store(#[from] store::Error),
+}
+
+impl Error {
+    /// The one of `self` and `other` that says when to ask again: the pause that ends first, else a failure.
+    fn sooner(self, other: Option<Self>) -> Self {
+        let pause = |error: &Self| match error {
+            Self::Unverifiable {
+                reason: Reason::RateLimited { .. },
+                retry_at,
+            } => Some(*retry_at),
+            _ => None,
+        };
+        match other {
+            Some(other)
+                if pause(&other).is_some_and(|at| pause(&self).is_none_or(|own| at <= own)) =>
+            {
+                other
+            }
+            _ => self,
+        }
+    }
 }
 
 /// Why discovery could not end.
@@ -238,52 +259,61 @@ impl Discovery {
     ///
     /// # Errors
     ///
-    /// When peers give no artifact and no source serves the root's manifest, a request upstream on the way fails, a host
-    /// refuses to serve more for now, it takes longer than [`Limits::time`], or the store fails.
+    /// When peers give no artifact and no source serves the root's manifest, each repository that serves it
+    /// fails, refuses to serve more for now or takes longer than [`Limits::time`], or the store fails.
     #[instrument(name = "discovery", level = "debug", skip_all, fields(%root, again = false))]
     pub async fn discover(&self, root: &Digest, names: &[String]) -> Result<Vec<Artifact>, Error> {
-        self.within(self.first(root, names)).await
-    }
-
-    /// Asks upstream for the artifacts of `root` once more, whatever peers give, and records them beside those
-    /// recorded: what a verdict about to be `Rejected` asks first (D126).
-    ///
-    /// Each repository of `names` that serves the root is asked, in order: the first one may hold a copy without the
-    /// signature.
-    ///
-    /// # Errors
-    ///
-    /// As [`Discovery::discover`], when no source serves the root's manifest. When one of `names` fails, what the others
-    /// gave is recorded first.
-    #[instrument(name = "discovery", level = "debug", skip_all, fields(%root, again = true))]
-    pub async fn again(&self, root: &Digest, names: &[String]) -> Result<Vec<Artifact>, Error> {
-        let discovering = self.store.discovering(root);
-        let mut index = self.held(root).await?;
-        let mut artifacts = Vec::new();
-        let mut served = false;
+        let mut discovering = self.store.discovering(root);
+        let index = self.held(root).await?;
+        let peers = self.artifacts(&discovering, Origin::Peers, root, index.as_deref());
+        let artifacts = match self.within(peers).await {
+            // Peers failed an artifact, or took too long: upstream decides, as when peers give none (D336).
+            Err(Error::Unverifiable { .. }) => {
+                debug!(%root, "peers did not give an artifact they named: upstream is asked");
+                Vec::new()
+            }
+            found => found?,
+        };
+        if !artifacts.is_empty() {
+            self.keep_index(&discovering, root, index.as_ref()).await?;
+            self.store.record(root, &artifacts).await?;
+            return Ok(artifacts);
+        }
         let mut failed = None;
         for name in names {
             let asked = self.within(self.repository(&discovering, root, name, index.as_ref()));
             match asked.await {
-                Ok(Some((fetched, found))) => {
-                    served = true;
-                    index = index.or(fetched);
-                    for artifact in found {
-                        if !artifacts.contains(&artifact) {
-                            artifacts.push(artifact);
-                        }
-                    }
+                Ok(Some((index, artifacts))) => {
+                    self.keep_index(&discovering, root, index.as_ref()).await?;
+                    self.store.record(root, &artifacts).await?;
+                    return Ok(artifacts);
                 }
                 Ok(None) => {}
-                Err(e @ Error::Unverifiable { .. }) => {
-                    failed.get_or_insert(e);
-                }
+                Err(e @ Error::Unverifiable { .. }) => failed = Some(e.sooner(failed)),
                 Err(e) => return Err(e),
             }
+            // What a repository gave before it failed is not held while the next is asked.
+            discovering = self.store.discovering(root);
         }
-        if !served {
-            return Err(failed.unwrap_or_else(unreachable));
-        }
+        Err(failed.unwrap_or_else(unreachable))
+    }
+
+    /// Asks the repository `name` upstream for the artifacts of `root` once more, whatever peers give, and records them
+    /// before those recorded: what a verdict about to be `Rejected` asks first, of each name (D126, D393). False when
+    /// the repository does not serve the root, and nothing is recorded.
+    ///
+    /// # Errors
+    ///
+    /// When a request upstream fails, a host refuses to serve more for now, it takes longer than [`Limits::time`], or
+    /// the store fails.
+    #[instrument(name = "discovery", level = "debug", skip_all, fields(%root, again = true))]
+    pub async fn again(&self, root: &Digest, name: &str) -> Result<bool, Error> {
+        let discovering = self.store.discovering(root);
+        let held = self.held(root).await?;
+        let asked = self.within(self.repository(&discovering, root, name, held.as_ref()));
+        let Some((index, mut artifacts)) = asked.await? else {
+            return Ok(false);
+        };
         self.keep_index(&discovering, root, index.as_ref()).await?;
         for artifact in self.store.recorded(root).unwrap_or_default() {
             if !artifacts.contains(&artifact) {
@@ -293,7 +323,7 @@ impl Discovery {
         // Two passes' worth, those upstream serves now first: an upstream that changes its answers grows no record.
         artifacts.truncate(self.limits.artifacts.saturating_mul(2));
         self.store.record(root, &artifacts).await?;
-        failed.map_or(Ok(artifacts), Err)
+        Ok(true)
     }
 
     /// The root's manifest, when an index, and its artifacts, as the repository `name` serves them; none when it does not
@@ -302,10 +332,10 @@ impl Discovery {
         &self,
         discovering: &Discovering<'_>,
         root: &Digest,
-        name: &String,
+        name: &str,
         held: Option<&Bytes>,
     ) -> Result<Option<(Option<Bytes>, Vec<Artifact>)>, Error> {
-        let served = self.root(root, std::slice::from_ref(name), held).await?;
+        let served = self.root(root, name, held).await?;
         let Some((upstream, index)) = served else {
             return Ok(None);
         };
@@ -324,35 +354,6 @@ impl Discovery {
                 info!(limit = ?self.limits.time, "artifacts take too long to come");
                 Err(unreachable())
             })
-    }
-
-    /// Discovers `root`, peers first.
-    async fn first(&self, root: &Digest, names: &[String]) -> Result<Vec<Artifact>, Error> {
-        let discovering = self.store.discovering(root);
-        let mut index = self.held(root).await?;
-        let mut artifacts = match self
-            .artifacts(&discovering, Origin::Peers, root, index.as_deref())
-            .await
-        {
-            // Peers failed an artifact: upstream decides, as when peers give none (D336).
-            Err(Error::Unverifiable { .. }) => {
-                debug!(%root, "peers did not give an artifact they named: upstream is asked");
-                Vec::new()
-            }
-            found => found?,
-        };
-        if artifacts.is_empty() {
-            let served = self.root(root, names, index.as_ref()).await?;
-            let (upstream, fetched) = served.ok_or_else(unreachable)?;
-            index = fetched;
-            let origin = Origin::Upstream(&upstream);
-            artifacts = self
-                .artifacts(&discovering, origin, root, index.as_deref())
-                .await?;
-        }
-        self.keep_index(&discovering, root, index.as_ref()).await?;
-        self.store.record(root, &artifacts).await?;
-        Ok(artifacts)
     }
 
     /// Keeps the root's manifest when it is an index.
@@ -455,7 +456,7 @@ impl Discovery {
         Some((platform.clone(), attestations))
     }
 
-    /// The first source, of each name in order, that serves the root's manifest, and the manifest: `held` when given,
+    /// The first source of `name` that serves the root's manifest, and the manifest: `held` when given,
     /// else only when it is an index. None when every source answers that it does not serve it.
     ///
     /// The root is asked by `HEAD`, and fetched only when it is not held and its media type is an index's: Docker Hub
@@ -465,50 +466,48 @@ impl Discovery {
     async fn root(
         &self,
         root: &Digest,
-        names: &[String],
+        name: &str,
         held: Option<&Bytes>,
     ) -> Result<Option<(Upstream, Option<Bytes>)>, Error> {
         let text = root.to_string();
         let mut limited: Option<Paused> = None;
         let mut failed = false;
-        for name in names {
-            let sources = match self.registries.sources(name, Reference::Digest(&text)) {
-                Ok(sources) => sources,
-                Err(e) => {
-                    warn!(name, error = %e, "the registry config has no source of the name");
+        let sources = match self.registries.sources(name, Reference::Digest(&text)) {
+            Ok(sources) => sources,
+            Err(e) => {
+                warn!(name, error = %e, "the registry config has no source of the name");
+                return Ok(None);
+            }
+        };
+        let host = name.split_once('/').map_or(name, |(host, _)| host);
+        let label = if self.registries.configured(host) {
+            host.to_owned()
+        } else {
+            OTHER.to_owned()
+        };
+        for mut source in sources {
+            source
+                .candidates
+                .retain(|endpoint| endpoint.authority != self.mirror);
+            if source.candidates.is_empty() {
+                continue;
+            }
+            let upstream = Upstream {
+                source,
+                label: label.clone(),
+            };
+            let path = format!("/{}/manifests/{text}", upstream.source.repository);
+            let fetched = match self.index(&upstream, path, root, held).await {
+                Ok(fetched) => fetched,
+                Err(met) => {
+                    limited = Some(met.earliest(limited));
                     continue;
                 }
             };
-            let host = name.split_once('/').map_or(name.as_str(), |(host, _)| host);
-            let label = if self.registries.configured(host) {
-                host.to_owned()
-            } else {
-                OTHER.to_owned()
-            };
-            for mut source in sources {
-                source
-                    .candidates
-                    .retain(|endpoint| endpoint.authority != self.mirror);
-                if source.candidates.is_empty() {
-                    continue;
-                }
-                let upstream = Upstream {
-                    source,
-                    label: label.clone(),
-                };
-                let path = format!("/{}/manifests/{text}", upstream.source.repository);
-                let fetched = match self.index(&upstream, path, root, held).await {
-                    Ok(fetched) => fetched,
-                    Err(met) => {
-                        limited = Some(met.earliest(limited));
-                        continue;
-                    }
-                };
-                match fetched {
-                    Fetched::Got(index) => return Ok(Some((upstream, index))),
-                    Fetched::Missing => {}
-                    Fetched::Failed => failed = true,
-                }
+            match fetched {
+                Fetched::Got(index) => return Ok(Some((upstream, index))),
+                Fetched::Missing => {}
+                Fetched::Failed => failed = true,
             }
         }
         match limited {

@@ -677,23 +677,25 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Cost:** an image signed more than 64 times over its `.sig` manifests passes only by a signature among those read.
 - **Revisit when:** as D373.
 
-## D393: Before a rejection, every repository of the image is asked, each for 5 minutes at most (amends D126, D151, D379)
+## D393: Before a rejection, every repository of the image is asked, one at a time, each for 5 minutes at most (amends D126, D151, D379)
 
 - **Decision:**
-  - When upstream is asked once more, each name of the root is asked, in list order, those whose policies fail first. What they give is recorded together, within D379's 128 artifacts. When one of them fails, what the others gave is recorded, and a policy that still fails is `Unverifiable` (D382).
-  - A name listed later makes upstream be asked once more again.
-  - A discovery takes 5 minutes at most (`speculaire_artifacts::discover::Limits::time`), and so does each repository asked once more. Past them it ends `artifacts unreachable`. No config key.
+  - When upstream is asked once more, the names of the root are asked one at a time, those whose policies fail first. What each gives is recorded before the artifacts known so far, within 128 of them, and verified before the next is asked. No other is asked once every policy passes, and a policy that passed stays passed.
+  - When none is left, a policy that still fails is `Rejected`, or `Unverifiable` when a repository failed or none served the root (D382). The next try asks only the repositories that failed.
+  - A name listed later is asked too. Until it answers, a rejection already made still denies, and what the name gives may replace it.
+  - A discovery asks peers for 5 minutes at most (`speculaire_artifacts::discover::Limits::time`), then the repositories in list order, each for 5 minutes at most, until one gives its answer. One that fails or takes longer leaves the next to be asked. No config key.
 - **Because:**
   - Discovery stopped at the first repository that served the root. A copy of a signed image in a repository without its signature, listed first, had the original rejected.
-  - A registry that sends a little at a time never meets the client's stall timeout. It held its lane (D146), and the discoveries queued behind it, for as long as it liked: what D379 left open.
-- **Cost:** an image of many names costs a request or more to each of its repositories before it is rejected. Artifacts that take more than 5 minutes to fetch, 256 MiB below 0.9 MB/s, never arrive in one pass; the blobs already stored are not fetched again.
+  - Recorded together, the artifacts of two repositories fill the 128, and a third's signature is dropped: whoever runs a copy of the image could have the original rejected.
+  - A registry or a peer that sends a little at a time never meets the client's stall timeout. It held its lane (D146), and the discoveries queued behind it, for as long as it liked: what D379 left open. One limit over peers and upstream would let a slow peer keep upstream from being asked.
+- **Cost:** an image of many names costs a request or more to each of its repositories, and up to 5 minutes for each slow one, before it is rejected. D379's bounds hold for each repository, not for all of them. Artifacts that take more than 5 minutes to fetch, 256 MiB below 0.9 MB/s, never arrive in one pass; the blobs fetched by then help the next try only when it comes before the next listing, which deletes them.
 - **Left open:** the store has no bound over all its images (D379).
 - **Revisit when:** a real image meets the limit.
 
 ## D394: A policy's glob matches a domain however it is spelt (amends D142)
 
-- **Decision:** a policy's glob is matched against the image's name as written, and against the name with its domain spelt the plain way: in lower case, without `:443` or a port's leading zeros, and `index.docker.io` as `docker.io`. A glob whose own domain is written otherwise also matches in that form. `gate.exempt.images` does not: it matches the name as written.
-- **Because:** `GHCR.io/a` and `ghcr.io:443/a` reach the registry that `ghcr.io/a` does, and no policy on `ghcr.io/**` matched them. `INDEX.docker.io/a`, which no parser rewrites, reaches Docker Hub. With `gate.unmatched = "allow"`, that spelling started the image unverified. An exemption lets an image through, so it stays strict.
-- **Cost:** an image pulled under such a spelling may now be refused. A name written so costs an allocation at each match; the others cost none.
+- **Decision:** a policy's glob is matched against the image's name as written, and against the name with its domain spelt the plain way: in lower case, without `:443`, `:80` or a port's leading zeros, and `index.docker.io` as `docker.io`, with `library/` before a name of one segment. A glob whose own domain is written otherwise also matches in that form. `gate.exempt.images` does not: it matches the name as written.
+- **Because:** `GHCR.io/a` and `ghcr.io:443/a` reach the registry that `ghcr.io/a` does, and no policy on `ghcr.io/**` matched them. `INDEX.docker.io/a`, which no parser rewrites, reaches Docker Hub. `reg.test:80/a` reaches the registry of `reg.test/a` when the runtime speaks HTTP to it. With `gate.unmatched = "allow"`, such a spelling started the image unverified. An exemption lets an image through, so it stays strict.
+- **Cost:** an image pulled under such a spelling may now be refused. A policy on `reg.test:80/**` or `reg.test:443/**` covers `reg.test/**` too, and one on `*:443/org/**` covers `org/` at any port: stricter, never looser. A name written so costs an allocation at each match; the others cost none.
 - **Left open:** another host name of the same registry, such as `registry-1.docker.io`, is another domain: a policy names it, or `gate.unmatched = "deny"` refuses it.
 - **Revisit when:** a registry serves other images on another spelling of its name.

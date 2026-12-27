@@ -557,7 +557,7 @@ pub(crate) fn kept_type(predicate_type: &str) -> Option<String> {
 }
 
 /// The signatures among `artifacts` whose target is `target`: each bundle, and [`LAYERS`] layers of its `.sig`s at most,
-/// the first of each `.sig`, then the second of each, so that none hides another's.
+/// the first of each `.sig`, then the second of each: none of the first [`LAYERS`] hides another's.
 pub(crate) fn sources(target: &Digest, artifacts: &[Artifact]) -> Vec<Source> {
     let of = |kind| {
         artifacts

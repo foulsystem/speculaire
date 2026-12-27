@@ -643,7 +643,8 @@ impl Writer {
             discovering.held(&mut store.pending(), &self.digest);
         }
         // A link fails on a blob held already, which a rename would replace while another root reads it.
-        match tokio::fs::hard_link(&self.path, &target).await {
+        // Without an await up to the count: a discovery that ends at its time limit leaves no blob uncounted.
+        match std::fs::hard_link(&self.path, &target) {
             Ok(()) => {
                 let bytes = store.bytes.fetch_add(self.written, Ordering::Relaxed) + self.written;
                 metrics::store_bytes(bytes);

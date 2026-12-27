@@ -1,6 +1,6 @@
 //! The verdict engine over the recorded fixtures of step 01, offline, with discovery scripted (D20, D151).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -45,7 +45,13 @@ struct Scripted {
     /// The roots upstream was asked of once more, in order.
     asked_again: Mutex<Vec<Digest>>,
     /// The names each was asked under.
-    names_again: Mutex<Vec<Vec<String>>>,
+    names_again: Mutex<Vec<String>>,
+    /// What the repository of a name gives, recorded in place of what was once it is asked.
+    serves: Mutex<HashMap<String, Vec<Artifact>>>,
+    /// The names whose repository fails.
+    fails: Mutex<HashSet<String>>,
+    /// When the pause of a repository that fails ends, if it is rate limited.
+    paused: Mutex<Option<Instant>>,
     /// The roots the runtime's containers run.
     running: Mutex<HashSet<Digest>>,
     /// The config digest the node holds for every root, none until the test sets one.
@@ -82,23 +88,45 @@ impl Discover for Scripted {
         }
     }
 
-    fn again(
-        &self,
-        root: &Digest,
-        names: &[String],
-    ) -> impl Future<Output = Result<(), Error>> + Send {
+    fn again(&self, root: &Digest, name: &str) -> impl Future<Output = Result<bool, Error>> + Send {
         self.names_again
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(names.to_vec());
+            .push(name.to_owned());
         self.asked_again
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(root.clone());
-        let answer = self.answer(&self.again);
+        let mut answer = self.answer(&self.again);
+        if self
+            .fails
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(name)
+        {
+            let paused = *self.paused.lock().unwrap_or_else(PoisonError::into_inner);
+            answer = Err(
+                paused.map_or_else(unreachable, |retry_at| Error::Unverifiable {
+                    reason: Reason::RateLimited {
+                        host: "reg.test".to_owned(),
+                    },
+                    retry_at,
+                }),
+            );
+        }
+        let served = self
+            .serves
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned();
+        let root = root.clone();
         async move {
             let _answers = self.upstream.acquire().await;
-            answer
+            if let Some(served) = served {
+                self.store.record(&root, &served).await?;
+            }
+            answer.map(|()| true)
         }
     }
 
@@ -154,6 +182,9 @@ impl Run {
             reads: AtomicUsize::new(0),
             asked_again: Mutex::default(),
             names_again: Mutex::default(),
+            serves: Mutex::default(),
+            fails: Mutex::default(),
+            paused: Mutex::default(),
             running: Mutex::default(),
             config: Mutex::default(),
             config_reads: AtomicUsize::new(0),
@@ -450,7 +481,7 @@ async fn a_rejection_asks_the_repositories_whose_policy_fails_first_and_again_on
             .clone()
     };
     for _ in 0..200 {
-        if asked().len() == 2 {
+        if asked().len() == 3 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -458,11 +489,286 @@ async fn a_rejection_asks_the_repositories_whose_policy_fails_first_and_again_on
 
     assert_eq!(
         asked(),
-        [
-            vec!["reg.test/a/one", "copy.test/a"],
-            vec!["reg.test/a/one", "reg.test/a/two", "copy.test/a"],
-        ]
+        ["reg.test/a/one", "copy.test/a", "reg.test/a/two",]
     );
+}
+
+/// Each repository's artifacts are verified before the next one's may push them out, and none is asked once a policy
+/// passes.
+#[tokio::test]
+async fn a_repository_that_holds_the_signature_is_verified_before_the_next_is_asked() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let signed = fixture
+        .store
+        .recorded(root)
+        .expect("the fixture is recorded");
+    fixture
+        .store
+        .record(root, &[])
+        .await
+        .expect("the store writes");
+    let policies = policies(&[("a", "reg.test/a/**", SAN)]);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    run.discovery
+        .serves
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .extend([
+            ("reg.test/a/1".to_owned(), Vec::new()),
+            ("reg.test/a/2".to_owned(), signed),
+            ("reg.test/a/3".to_owned(), Vec::new()),
+        ]);
+    run.discovery.upstream.add_permits(1);
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    let named = ["reg.test/a/1", "reg.test/a/2", "reg.test/a/3"].map(|name| (name, root));
+
+    run.listed(&list(&[(&digest(1), &named)]), root, Ok(()));
+
+    assert_eq!(run.verdict(key).await, Verdict::Allow);
+    let asked = run
+        .discovery
+        .names_again
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert_eq!(asked, ["reg.test/a/1", "reg.test/a/2"]);
+}
+
+/// Upstream asked once more under each name: only the one that failed is asked again, and nothing is rejected before
+/// it answers (D382).
+#[tokio::test(start_paused = true)]
+async fn only_the_repository_that_failed_is_asked_at_the_next_try() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    fixture
+        .store
+        .record(root, &[])
+        .await
+        .expect("the store writes");
+    let policies = policies(&[("a", "reg.test/a/**", SAN)]);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    run.discovery
+        .fails
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert("reg.test/a/1".to_owned());
+    run.discovery.upstream.add_permits(1);
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    let named = ["reg.test/a/1", "reg.test/a/2"].map(|name| (name, root));
+
+    run.listed(&list(&[(&digest(1), &named)]), root, Ok(()));
+
+    assert!(matches!(
+        run.verdict(key).await,
+        Verdict::Unverifiable { .. }
+    ));
+    run.discovery
+        .fails
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    let lookup = lookup_until(&run.verdicts, key, |lookup| {
+        matches!(lookup.verdict, Verdict::Rejected { .. })
+    })
+    .await;
+    assert!(
+        matches!(lookup.verdict, Verdict::Rejected { .. }),
+        "{lookup:?}"
+    );
+    let asked = run
+        .discovery
+        .names_again
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert_eq!(asked, ["reg.test/a/1", "reg.test/a/2", "reg.test/a/1"]);
+}
+
+/// A repository that is rate limited says when it is asked again.
+#[tokio::test(start_paused = true)]
+async fn a_repository_paused_before_a_rejection_sets_the_next_try() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[("a", "reg.test/a", "https://example.test/another")]);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    let retry_at = Instant::now() + Duration::from_mins(1);
+    *run.discovery
+        .paused
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(retry_at);
+    run.discovery
+        .fails
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert("reg.test/a".to_owned());
+    run.discovery.upstream.add_permits(1);
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+
+    run.listed(
+        &list(&[(&digest(1), &[("reg.test/a", root)])]),
+        root,
+        Ok(()),
+    );
+
+    assert_eq!(
+        run.verdict(key).await,
+        Verdict::Unverifiable {
+            reason: "upstream rate limited: reg.test".into(),
+            retry_at,
+        }
+    );
+}
+
+/// The failure of a repository the image has left meanwhile holds no rejection back.
+#[tokio::test]
+async fn a_name_gone_while_its_repository_is_asked_is_not_waited_for() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[("a", "reg.test/a/**", "https://example.test/another")]);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    run.discovery
+        .fails
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert("reg.test/a/1".to_owned());
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    let named = ["reg.test/a/1", "reg.test/a/2"].map(|name| (name, root));
+    run.listed(&list(&[(&digest(1), &named)]), root, Ok(()));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    run.found
+        .send(Found::Roots {
+            listed: roots(&list(&[(&digest(1), &named[1..])])),
+            fetched: Roots::new(),
+        })
+        .expect("the engine runs");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    run.discovery.upstream.add_permits(1);
+
+    let verdict = run.verdict(key).await;
+    assert!(matches!(verdict, Verdict::Rejected { .. }), "{verdict:?}");
+    let asked = run
+        .discovery
+        .names_again
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert_eq!(asked, ["reg.test/a/1", "reg.test/a/2"]);
+}
+
+/// What another repository gives may push out of the record what a key passed on: it stays allowed.
+#[tokio::test]
+async fn a_key_that_passed_stays_allowed_while_another_is_rejected() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[
+        ("a", "reg.test/a", SAN),
+        ("b", "reg.test/b", "https://example.test/another"),
+    ]);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    run.discovery
+        .serves
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert("reg.test/b".to_owned(), Vec::new());
+    run.discovery.upstream.add_permits(1);
+    let key = |name| Key {
+        image: root,
+        policies: hash(&policies, &[name]),
+        root: Some(pinned().hash()),
+    };
+    let named = ["reg.test/a", "reg.test/b"].map(|name| (name, root));
+
+    run.listed(&list(&[(&digest(1), &named)]), root, Ok(()));
+
+    assert!(matches!(
+        run.verdict(key("b")).await,
+        Verdict::Rejected { .. }
+    ));
+    assert_eq!(fixture.store.recorded(root), Some(Vec::new()));
+    assert_eq!(run.verdicts.get(key("a")).verdict, Verdict::Allow);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_allowed_root_is_not_verified_again_by_itself() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let policies = policies(&[("a", "reg.test/a", SAN)]);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    run.listed(
+        &list(&[(&digest(1), &[("reg.test/a", root)])]),
+        root,
+        Ok(()),
+    );
+    assert_eq!(run.verdict(key).await, Verdict::Allow);
+    let reads = run.discovery.reads.load(Ordering::Relaxed);
+
+    tokio::time::sleep(RETRY_MAX * 2).await;
+
+    assert_eq!(run.discovery.reads.load(Ordering::Relaxed), reads);
+}
+
+/// A rejection is final for the names it was made under: the repository of a new one may hold the signature.
+#[tokio::test]
+async fn a_rejected_root_is_allowed_once_a_new_name_brings_its_signature() {
+    let fixture = Fixture::load("keyless").await;
+    let root = &fixture.root;
+    let signed = fixture
+        .store
+        .recorded(root)
+        .expect("the fixture is recorded");
+    fixture
+        .store
+        .record(root, &[])
+        .await
+        .expect("the store writes");
+    let policies = policies(&[("a", "reg.test/a/**", SAN)]);
+    let run = Run::start(&fixture.store, policies.clone(), true, Ok(pinned()));
+    run.discovery.upstream.add_permits(1);
+    let key = Key {
+        image: root,
+        policies: hash(&policies, &["a"]),
+        root: Some(pinned().hash()),
+    };
+    let copy = ("reg.test/a/copy", root);
+    run.listed(&list(&[(&digest(1), &[copy])]), root, Ok(()));
+    assert!(matches!(run.verdict(key).await, Verdict::Rejected { .. }));
+
+    fixture
+        .store
+        .record(root, &signed)
+        .await
+        .expect("the store writes");
+    let named = [copy, ("reg.test/a/signed", root)];
+    run.listed(&list(&[(&digest(1), &named)]), root, Ok(()));
+
+    let lookup = lookup_until(&run.verdicts, key, |lookup| {
+        lookup.verdict == Verdict::Allow
+    })
+    .await;
+    assert_eq!(lookup.verdict, Verdict::Allow);
 }
 
 #[tokio::test(start_paused = true)]

@@ -39,7 +39,7 @@ exclude_re = [
   'node\.rs:\d+:\d+: replace Agent::stop -> anyhow::Result<\(\)> with Ok\(\(\)\)$',
   # The engine's one-line calls into discovery: `crates/artifacts` tests `Discovery::discover` and `again`, the e2e test
   # of an unverifiable verdict sees the engine call `discover`, and an engine test of them would need a registry (D151).
-  'engine\.rs:\d+:\d+: replace <impl Discover for Discovery>::(discover|again) -> Result<\(\), Error> with Ok\(\(\)\)$',
+  'engine\.rs:\d+:\d+: replace <impl Discover for Discovery>::(discover -> Result<\(\), Error> with Ok\(\(\)\)|again -> Result<bool, Error> with Ok\((true|false)\))$',
   # `crates/artifacts` tests `Discovery::config`, and the e2e test of a rejected image on CRI-O sees the engine call
   # it (D172).
   'engine\.rs:\d+:\d+: replace <impl Discover for Discovery>::config -> Option<Digest> with None$',
