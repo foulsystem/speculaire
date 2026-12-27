@@ -160,7 +160,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** M5 adds the manifest-fetch trigger; or a real image has more than 64 bundles.
 
 
-## D126: Discovery asks the artifact store, then peers, then upstream; peers list referrers from a target's first 4 holders (amends D102, D121; amended by D134, D147, D151, D336)
+## D126: Discovery asks the artifact store, then peers, then upstream; peers list referrers from a target's first 4 holders (amends D102, D121; amended by D134, D147, D151, D336, D393)
 
 - **Decision:**
   - **Order:** for each root, each target's manifests and blobs come from the artifact store, else from peers, else not at all; upstream (D121) is asked only when the store and peers give no artifact of the root. The root's manifest comes from the node's content (containerd's, or the relay's blob cache), else the store, else peers; an index fetched so is kept in the store, so that the node serves it on (D49, D124).
@@ -258,7 +258,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** a fixture's expired certificate or TUF metadata breaks a test that cannot pin the verification time, or sigstore-go's testing CA embeds SCTs.
 
 
-## D142: The policy file holds `ClusterImagePolicy` documents of a subset, matched on the repository name (amends D11; amended by D248)
+## D142: The policy file holds `ClusterImagePolicy` documents of a subset, matched on the repository name (amends D11; amended by D248, D394)
 
 - **Decision:**
   - The policy file is one or more YAML documents, each a `ClusterImagePolicy` of `apiVersion: policy.sigstore.dev/v1beta1` holding only the fields below. Any other field, kind or version refuses the file, naming its document and field path (`document 1, spec.authorities[0].keyless.url`). An empty document is skipped; two policies with one `metadata.name` refuse the file. `serde-saphyr` 2.2 reads the YAML, duplicate keys refused.
@@ -393,7 +393,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** SPDX 3 or CycloneDX 2 JSON shows up in attestations, or content rules (D12's later) need the packages themselves.
 
 
-## D151: The engine keeps verdicts in memory, per listed root, retried 10 s doubling to 5 min by its own discovery (amends D20, D121, D126; amended by D152, D154, D323, D382)
+## D151: The engine keeps verdicts in memory, per listed root, retried 10 s doubling to 5 min by its own discovery (amends D20, D121, D126; amended by D152, D154, D323, D382, D393)
 
 - **Decision:**
   - **Feed:** `speculaire_artifacts::follow` tells the engine, on an unbounded channel, each change of the listed roots and their names (`Found::Listed`) and the end of each discovery or a root found recorded (`Found::Ended`). The engine in `speculaire_verify::engine` verifies one root at a time in its own task.
@@ -412,7 +412,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** a peer's announcement should end a wait early (D20), or the gate needs verdicts across restarts before M6.
 
 
-## D152: A manifest the mirror is asked for by digest, or serves by tag, is a discovery root before it is listed (amends D22, D66, D121, D146, D151)
+## D152: A manifest the mirror is asked for by digest, or serves by tag, is a discovery root before it is listed (amends D22, D66, D121, D146, D151; amended by D396)
 
 - **Decision:**
   - **Requests:** the mirror tells discovery of each `GET` of a manifest by digest, before it answers and whatever it answers, and of each `GET` by tag it serves, under the digest it serves (`Docker-Content-Digest`). A `HEAD` never triggers. The name is the repository with its registry: containerd's `ns` before the path, CRI-O's path as it is. The mirror sends on an unbounded channel and never waits.
@@ -618,7 +618,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Cost:** the start waits for one read of the cache, under 0.1 s (D143).
 - **Revisit when:** the first refresh ends before `cache.bin` loads.
 
-## D373: The first 64 layers of a `.sig` are read (amends D147)
+## D373: The first 64 layers of a `.sig` are read (amends D147; amended by D392)
 
 - **Decision:** (the user, 2026-12-24) the verifier reads the first 64 layers of a `.sig`, and logs one warning, with the manifest and its layer count, each time it leaves some out.
 - **Because:**
@@ -637,7 +637,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Cost:** with `verify.cache` on a disk, a crash of the node can lose or tear the last save; the agent then starts with an older file's verdicts, or none.
 - **Revisit when:** `cache.bin` must survive a crash of the node.
 
-## D379: One discovery of a root keeps at most 64 artifacts and 4 × `sbom.max_size` of blobs, signatures first (amends D121)
+## D379: One discovery of a root keeps at most 64 artifacts and 4 × `sbom.max_size` of blobs, signatures first (amends D121; amended by D393)
 
 - **Decision:** (the user, 2026-12-26) beside D121's caps, one pass over a root, from peers or from upstream, has a budget over all its targets:
   - **Artifacts:** 64 kept. At most 64 attestation manifests of the index are tried.
@@ -669,3 +669,31 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Because:** D143, `docs/security.md` and `docs/operations.md` say that expired TUF metadata leaves the node with no trust root, and an agent that restarts holds none from an expired cache (D371). An agent that kept running held its root for as long as `verify.tuf_url` did not answer: whoever serves or blocks that URL could keep a node on a root whose keys Sigstore had since retired, with no end, and two nodes with the same cache decided differently by their uptime (review of 2026-12-26, `the_root_the_cdn_served_is_held_from_the_cache_at_the_next_start`). D154 meant the refresh that fails for a while, which the cache already answers until the metadata expires.
 - **Cost:** a node that cannot reach `verify.tuf_url` for longer than its metadata lasts, 7 days for the public-good timestamp, has every image verified again without a root, as a restart at that moment would: each ends `unverifiable`, which `enforce` denies at the next container it creates, where the agent went on allowing before; the expiry gauge warns 3 days ahead (`docs/operations.md`).
 - **Revisit when:** an outage of the TUF repository outlasts its metadata.
+
+## D392: The `.sig` manifests of an image share 64 layers (amends D373)
+
+- **Decision:** the verifier reads 64 layers of all the `.sig` manifests of a target together: the first layer of each, then the second of each, and so on. It logs one warning, with the target and the layer count, when it leaves some out.
+- **Because:** D373 bounded each `.sig`, and a discovery keeps 64 artifacts (D379). A peer can list any `.sig` under any target (D126), so one image could still cost 4,096 payloads, while the engine verifies one root at a time (D151). Taking the layers in turn keeps one `.sig` from hiding another's signature.
+- **Cost:** an image signed more than 64 times over its `.sig` manifests passes only by a signature among those read.
+- **Revisit when:** as D373.
+
+## D393: Before a rejection, every repository of the image is asked, each for 5 minutes at most (amends D126, D151, D379)
+
+- **Decision:**
+  - When upstream is asked once more, each name of the root is asked, in list order, those whose policies fail first. What they give is recorded together, within D379's 128 artifacts. When one of them fails, what the others gave is recorded, and a policy that still fails is `Unverifiable` (D382).
+  - A name listed later makes upstream be asked once more again.
+  - A discovery takes 5 minutes at most (`speculaire_artifacts::discover::Limits::time`), and so does each repository asked once more. Past them it ends `artifacts unreachable`. No config key.
+- **Because:**
+  - Discovery stopped at the first repository that served the root. A copy of a signed image in a repository without its signature, listed first, had the original rejected.
+  - A registry that sends a little at a time never meets the client's stall timeout. It held its lane (D146), and the discoveries queued behind it, for as long as it liked: what D379 left open.
+- **Cost:** an image of many names costs a request or more to each of its repositories before it is rejected. Artifacts that take more than 5 minutes to fetch, 256 MiB below 0.9 MB/s, never arrive in one pass; the blobs already stored are not fetched again.
+- **Left open:** the store has no bound over all its images (D379).
+- **Revisit when:** a real image meets the limit.
+
+## D394: A policy's glob matches a domain however it is spelt (amends D142)
+
+- **Decision:** a policy's glob is matched against the image's name as written, and against the name with its domain spelt the plain way: in lower case, without `:443` or a port's leading zeros, and `index.docker.io` as `docker.io`. A glob whose own domain is written otherwise also matches in that form. `gate.exempt.images` does not: it matches the name as written.
+- **Because:** `GHCR.io/a` and `ghcr.io:443/a` reach the registry that `ghcr.io/a` does, and no policy on `ghcr.io/**` matched them. `INDEX.docker.io/a`, which no parser rewrites, reaches Docker Hub. With `gate.unmatched = "allow"`, that spelling started the image unverified. An exemption lets an image through, so it stays strict.
+- **Cost:** an image pulled under such a spelling may now be refused. A name written so costs an allocation at each match; the others cost none.
+- **Left open:** another host name of the same registry, such as `registry-1.docker.io`, is another domain: a policy names it, or `gate.unmatched = "deny"` refuses it.
+- **Revisit when:** a registry serves other images on another spelling of its name.
