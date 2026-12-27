@@ -206,6 +206,10 @@ pub struct Fetching {
     pub grace: Duration,
 }
 
+/// The most manifests kept of those a root names: an index may list 20,000. One past them is a root of its own when
+/// fetched, which costs a discovery.
+const CHILDREN: usize = 128;
+
 /// The roots fetched through the mirror and not listed (D152).
 #[derive(Default)]
 struct Unlisted {
@@ -213,7 +217,7 @@ struct Unlisted {
     roots: Roots,
     /// When the first grace the store keeps ends (D153).
     ends: Option<SystemTime>,
-    /// The manifests each root names, once read: those an index names are its own to discover (D22). A root held
+    /// The first [`CHILDREN`] manifests each root names, once read: those an index names are its own to discover (D22). A root held
     /// nowhere names none until its discovery ends, which may keep it.
     children: HashMap<Digest, Vec<Digest>>,
 }
@@ -234,7 +238,9 @@ impl Unlisted {
         }
         for root in listed.keys().chain(self.roots.keys()) {
             if !self.children.contains_key(root) {
-                let children = discovery.children(root).await.unwrap_or_default();
+                let mut children = discovery.children(root).await.unwrap_or_default();
+                children.truncate(CHILDREN);
+                children.shrink_to_fit();
                 self.children.insert(root.clone(), children);
             }
         }
