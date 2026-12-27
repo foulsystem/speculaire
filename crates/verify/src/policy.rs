@@ -244,7 +244,7 @@ impl Policies {
     }
 
     /// [`MatchHash::of`] the policies that match `name`, a [`Reference::name`]; none when none does. Up to 16 policies,
-    /// and for a name whose domain is in lower case and without `:443`, it allocates nothing (D107, D189).
+    /// and for a name whose domain is in lower case and without `:443` or `:80`, it allocates nothing (D107, D189).
     #[must_use]
     pub fn match_hash(&self, name: &str) -> Option<MatchHash> {
         let plain = glob::plain(name);
@@ -277,7 +277,7 @@ impl Policies {
 
 impl Policy {
     /// Whether a glob of the policy matches `name`, a [`Reference::name`], or `plain`, its [`glob::plain`] form when it
-    /// has another: neither the case of the domain nor `:443` takes an image out of a policy.
+    /// has another: neither the case of the domain nor `:443` or `:80` takes an image out of a policy.
     fn matches(&self, name: &str, plain: Option<&str>) -> bool {
         self.images
             .iter()

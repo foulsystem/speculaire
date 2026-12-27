@@ -691,6 +691,40 @@ async fn peers_that_take_too_long_leave_upstream_its_own_time() {
 }
 
 #[tokio::test]
+async fn a_peer_that_holds_back_the_root_s_manifest_leaves_upstream_its_own_time() {
+    let nodes = Nodes::new();
+    let root = Held::default().put(image("app"));
+    // It accepts connections and says nothing.
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let holder = Holder {
+        node: "node-c".to_owned(),
+        address: silent.local_addr().unwrap(),
+        zone: None,
+    };
+    let lookup = everyone(&[]);
+    lookup
+        .turns
+        .lock()
+        .unwrap()
+        .insert(root.clone(), VecDeque::from([vec![holder]]));
+    let limits = Limits {
+        time: std::time::Duration::from_millis(500),
+        ..Limits::new(1024)
+    };
+    let test = nodes.limited(limits, Held::default(), lookup).await;
+    test.registry.manifest(&image("app"));
+    let signature = test.signature(&root);
+    let start = std::time::Instant::now();
+
+    let artifacts = test.discover(&root).await.unwrap();
+
+    assert_eq!(artifacts.len(), 1);
+    assert_eq!(artifacts[0].manifest, signature);
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(3), "{took:?}");
+}
+
+#[tokio::test]
 async fn peers_list_at_most_the_referrers_cap_per_target() {
     let nodes = Nodes::new();
     let mut local = Held::default();

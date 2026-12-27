@@ -414,12 +414,10 @@ struct Root {
 struct Again {
     /// The names not asked yet.
     left: Vec<String>,
-    /// The names whose repository failed, asked again at the next try.
-    failed: Vec<String>,
-    /// Why the first of them did.
-    error: Option<Error>,
-    /// Whether a repository served the root.
-    served: bool,
+    /// The names whose repository failed, asked again at the next try, and why.
+    failed: Vec<(String, Error)>,
+    /// The names whose repository served the root.
+    served: Vec<String>,
     /// The keys that passed: artifacts recorded since may have pushed out what they passed on.
     passed: Vec<MatchHash>,
 }
@@ -435,7 +433,8 @@ impl Again {
     /// Follows the names from `before` to `after`: only a new one is still to ask. Whether there is one.
     fn rename(&mut self, before: &[String], after: &[String]) -> bool {
         self.left.retain(|name| after.contains(name));
-        self.failed.retain(|name| after.contains(name));
+        self.failed.retain(|(name, _)| after.contains(name));
+        self.served.retain(|name| after.contains(name));
         let mut new = after
             .iter()
             .filter(|name| !before.contains(name))
@@ -447,23 +446,22 @@ impl Again {
 
     /// Asks again at this try the names that failed, or every one of `names` when none served the root.
     fn retry(&mut self, names: &[String]) {
-        if self.served {
-            self.left.append(&mut self.failed);
-        } else {
+        let failed = self.failed.drain(..).map(|(name, _)| name);
+        if self.served.is_empty() {
             self.left = names.to_vec();
-            self.failed.clear();
+        } else {
+            self.left.extend(failed);
         }
-        self.error = None;
     }
 
     /// Takes in the `outcomes` of `groups`. When a key fails that never passed, gives the name to ask next; with none
-    /// left, the failure of upstream, if any, which makes each such key unverifiable (D382).
+    /// left and upstream failing, each such key is unverifiable (D382), and it gives when a pause allows the next try.
     fn settle(
         &mut self,
         policies: &Policies,
         groups: &[Group<'_>],
         outcomes: &mut [Outcome],
-    ) -> (Option<String>, Option<Error>) {
+    ) -> (Option<String>, Option<Instant>) {
         let mut failing = Vec::new();
         for (group, outcome) in groups.iter().zip(outcomes.iter()) {
             // What a key passed on may have left the record since: its verdict stays.
@@ -484,35 +482,31 @@ impl Again {
             let next = next(policies, &self.left, &failing);
             return (Some(self.left.remove(next)), None);
         }
-        let outage = self.outage();
-        if let Some(error) = &outage {
-            for (group, outcome) in groups.iter().zip(outcomes) {
-                if failing.contains(&group.hash) {
-                    *outcome = Outcome::Unverifiable(undiscovered(error));
-                }
+        let Some((reason, paused)) = self.outage() else {
+            return (None, None);
+        };
+        for (group, outcome) in groups.iter().zip(outcomes) {
+            if failing.contains(&group.hash) {
+                *outcome = Outcome::Unverifiable(reason.clone());
             }
         }
-        (None, outage)
+        (None, paused)
     }
 
-    /// Why a policy that fails is not rejected yet, once no name is left to ask.
-    fn outage(&self) -> Option<Error> {
-        if self.served && self.failed.is_empty() {
-            return None;
+    /// Why a policy that fails is not rejected yet, once no name is left to ask, and the end of the pause that ends
+    /// first when every repository that failed is paused.
+    fn outage(&self) -> Option<(String, Option<Instant>)> {
+        // A failure without a pause sorts first.
+        let failed = self
+            .failed
+            .iter()
+            .map(|(_, error)| error)
+            .min_by_key(|error| floor(error));
+        match failed {
+            Some(error) => Some((undiscovered(error), floor(error))),
+            None if self.served.is_empty() => Some((Reason::Unreachable.to_string(), None)),
+            None => None,
         }
-        Some(match &self.error {
-            Some(Error::Unverifiable {
-                reason: Reason::RateLimited { host },
-                retry_at,
-            }) => Error::Unverifiable {
-                reason: Reason::RateLimited { host: host.clone() },
-                retry_at: *retry_at,
-            },
-            _ => Error::Unverifiable {
-                reason: Reason::Unreachable,
-                retry_at: Instant::now(),
-            },
-        })
     }
 }
 
@@ -734,7 +728,8 @@ impl<D: Discover> Engine<D> {
                 continue;
             }
             self.verdicts.rekey(digest, trust, &keys, since);
-            root.again.passed.clear();
+            // What the repositories gave was verified under the keys before.
+            root.again = Again::of(&root.names);
             root.keys = keys.into_iter().map(|(hash, _)| hash).collect();
             // A root asking verifies as discovery answers, and one not discovered as its discovery ends.
             if root.discovered
@@ -743,7 +738,6 @@ impl<D: Discover> Engine<D> {
                 && root.trigger != Trigger::Reverify
             {
                 root.trigger = Trigger::Reverify;
-                root.again = Again::of(&root.names);
                 self.reverify.push_back(digest.clone());
             }
         }
@@ -814,6 +808,7 @@ impl<D: Discover> Engine<D> {
                 Some(root) if root.names == names => {}
                 Some(root) => {
                     self.verdicts.retain(&digest, &keys);
+                    root.again.passed.retain(|hash| keys.contains(hash));
                     // A new name may be of the repository that holds the signature: a rejection waits for it.
                     if root.again.rename(&root.names, &names) {
                         self.verdicts.doubt(&digest, Instant::now());
@@ -896,6 +891,8 @@ impl<D: Discover> Engine<D> {
             asked.names.clone(),
             Ask::Discover,
         ));
+        // One `cache.bin` kept may have been made under fewer names.
+        self.verdicts.doubt(entry.key(), Instant::now());
         entry.insert(Root {
             again: Again::of(&asked.names),
             names: asked.names,
@@ -945,16 +942,17 @@ impl<D: Discover> Engine<D> {
                 self.verify(digest).await;
             }
             // Upstream adding nothing leaves the rejection as the store's artifacts give it.
-            (Ask::Again(_), Ok(served)) => {
-                root.again.served |= served;
+            (Ask::Again(name), Ok(served)) => {
+                if served && root.names.contains(&name) {
+                    root.again.served.push(name);
+                }
                 self.verify(digest).await;
             }
             // Upstream failing has not answered: it is asked at the next try (D382).
             (Ask::Again(name), Err(e)) => {
                 info!("discovery of {digest} upstream once more, as {name}: {e}");
                 if root.names.contains(&name) && !root.again.left.contains(&name) {
-                    root.again.failed.push(name);
-                    root.again.error.get_or_insert(e);
+                    root.again.failed.push((name, e));
                 }
                 self.verify(digest).await;
             }
@@ -968,11 +966,12 @@ impl<D: Discover> Engine<D> {
         for (digest, root) in &mut self.roots {
             if root.retry_at.is_some_and(|at| at <= now) {
                 root.retry_at = None;
-                root.again.retry(&root.names);
                 // A record dropped since, for a torn blob, is discovered again (D323).
                 if root.discovered && self.discovery.store().is_recorded(digest) {
+                    root.again.retry(&root.names);
                     due.push(digest.clone());
                 } else {
+                    root.again = Again::of(&root.names);
                     root.asking = true;
                     self.asks.spawn(ask(
                         Arc::clone(&self.discovery),
@@ -1090,7 +1089,7 @@ impl<D: Discover> Engine<D> {
         let Some(root) = self.roots.get_mut(digest) else {
             return;
         };
-        let (next, outage) = root.again.settle(&self.policies, &groups, &mut outcomes);
+        let (next, paused) = root.again.settle(&self.policies, &groups, &mut outcomes);
         let asking_again = next.is_some();
         let unverifiable = outcomes
             .iter()
@@ -1111,7 +1110,7 @@ impl<D: Discover> Engine<D> {
             ));
         }
         let retry_at = if unverifiable && !asking_again {
-            retry(root, outage.as_ref().and_then(floor))
+            retry(root, paused)
         } else {
             // An outage's tries back off until upstream answers.
             if !asking_again {

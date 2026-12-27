@@ -672,18 +672,18 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 
 ## D392: The `.sig` manifests of an image share 64 layers (amends D373)
 
-- **Decision:** the verifier reads 64 layers of all the `.sig` manifests of a target together: the first layer of each, then the second of each, and so on. It logs one warning, with the target and the layer count, when it leaves some out.
-- **Because:** D373 bounded each `.sig`, and a discovery keeps 64 artifacts (D379). A peer can list any `.sig` under any target (D126), so one image could still cost 4,096 payloads, while the engine verifies one root at a time (D151). Taking the layers in turn keeps one `.sig` from hiding another's signature.
+- **Decision:** the verifier reads 64 layers of all the `.sig` manifests of a target together, in the order they are recorded: those of the repository asked last come first (D393). It logs one warning, with the target and the layer count, when it leaves some out.
+- **Because:** D373 bounded each `.sig`, and a discovery keeps 64 artifacts (D379). A peer can list any `.sig` under any target (D126), so one image could still cost 4,096 payloads, while the engine verifies one root at a time (D151). Taking the first layer of each, then the second of each, would let 64 `.sig` a peer lists hide the second layer of the one upstream serves. In the order recorded, no peer takes the place of a layer of the repository just asked.
 - **Cost:** an image signed more than 64 times over its `.sig` manifests passes only by a signature among those read.
 - **Revisit when:** as D373.
 
 ## D393: Before a rejection, every repository of the image is asked, one at a time, each for 5 minutes at most (amends D126, D151, D379)
 
 - **Decision:**
-  - When upstream is asked once more, the names of the root are asked one at a time, those whose policies fail first. What each gives is recorded before the artifacts known so far, within 128 of them, and verified before the next is asked. No other is asked once every policy passes, and a policy that passed stays passed.
-  - When none is left, a policy that still fails is `Rejected`, or `Unverifiable` when a repository failed or none served the root (D382). The next try asks only the repositories that failed.
-  - A name listed later is asked too. Until it answers, a rejection already made still denies, and what the name gives may replace it.
-  - A discovery asks peers for 5 minutes at most (`speculaire_artifacts::discover::Limits::time`), then the repositories in list order, each for 5 minutes at most, until one gives its answer. One that fails or takes longer leaves the next to be asked. No config key.
+  - When upstream is asked once more, the names of the root are asked one at a time, those whose policies fail first. What each gives is recorded before the artifacts known so far, within 128 of them, and verified before the next is asked. No other is asked once every policy passes, and a policy that passed is not rejected for what another repository gives. A change of the policies or of the trust root that changes the image's keys starts over.
+  - When none is left, a policy that still fails is `Rejected`, or `Unverifiable` when a repository failed or none served the root (D382). The next try asks only the repositories that failed, or every one when none served the root. It waits for the end of a pause only when every repository that failed is paused.
+  - A name listed later is asked too. Until it answers, a rejection already made still denies, and what the name gives may replace it. So may the first verification after a start replace one that `cache.bin` kept.
+  - A discovery asks peers for the root's manifest, then for its artifacts, each for 5 minutes at most (`speculaire_artifacts::discover::Limits::time`), then the repositories in list order, each for 5 minutes at most, until one gives its answer. One that fails or takes longer leaves the next to be asked. No config key.
 - **Because:**
   - Discovery stopped at the first repository that served the root. A copy of a signed image in a repository without its signature, listed first, had the original rejected.
   - Recorded together, the artifacts of two repositories fill the 128, and a third's signature is dropped: whoever runs a copy of the image could have the original rejected.
@@ -696,6 +696,6 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 
 - **Decision:** a policy's glob is matched against the image's name as written, and against the name with its domain spelt the plain way: in lower case, without `:443`, `:80` or a port's leading zeros, and `index.docker.io` as `docker.io`, with `library/` before a name of one segment. A glob whose own domain is written otherwise also matches in that form. `gate.exempt.images` does not: it matches the name as written.
 - **Because:** `GHCR.io/a` and `ghcr.io:443/a` reach the registry that `ghcr.io/a` does, and no policy on `ghcr.io/**` matched them. `INDEX.docker.io/a`, which no parser rewrites, reaches Docker Hub. `reg.test:80/a` reaches the registry of `reg.test/a` when the runtime speaks HTTP to it. With `gate.unmatched = "allow"`, such a spelling started the image unverified. An exemption lets an image through, so it stays strict.
-- **Cost:** an image pulled under such a spelling may now be refused. A policy on `reg.test:80/**` or `reg.test:443/**` covers `reg.test/**` too, and one on `*:443/org/**` covers `org/` at any port: stricter, never looser. A name written so costs an allocation at each match; the others cost none.
+- **Cost:** an image pulled under such a spelling may now be refused. A policy on `reg.test:80/**` or `reg.test:443/**` covers `reg.test/**` too, and one on `*:443/org/**` covers `org/` at any port. With `gate.unmatched = "deny"`, an image such a policy covers now starts when it meets the policy, where it was refused as unmatched. A name written so costs an allocation at each match; the others cost none.
 - **Left open:** another host name of the same registry, such as `registry-1.docker.io`, is another domain: a policy names it, or `gate.unmatched = "deny"` refuses it.
 - **Revisit when:** a registry serves other images on another spelling of its name.
