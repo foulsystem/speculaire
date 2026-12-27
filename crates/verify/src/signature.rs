@@ -30,7 +30,7 @@ use crate::{legacy, sbom};
 /// The signature results kept at most: past it the cache starts over, and each signature is verified again once.
 const LIMIT: usize = 16_384;
 
-/// The layers of one `.sig` read at most (D373).
+/// The layers read at most of the `.sig`s of one target, together (D373, D392).
 const LAYERS: usize = 64;
 
 /// The predicate type of a cosign v3 signature (cosign v3.1.3 `pkg/types/predicate.go:19`): never an attestation.
@@ -556,36 +556,39 @@ pub(crate) fn kept_type(predicate_type: &str) -> Option<String> {
     (predicate_type.len() <= BRIEF).then(|| predicate_type.to_owned())
 }
 
-/// The signatures among `artifacts` whose target is `target`: each bundle, and each of the first [`LAYERS`] layers of
-/// each `.sig`.
+/// The signatures among `artifacts` whose target is `target`: each bundle, and [`LAYERS`] layers of its `.sig`s at most,
+/// the first of each `.sig`, then the second of each, so that none hides another's.
 pub(crate) fn sources(target: &Digest, artifacts: &[Artifact]) -> Vec<Source> {
-    let mut sources = Vec::new();
-    for artifact in artifacts
-        .iter()
-        .filter(|artifact| artifact.target == *target)
-    {
-        match artifact.kind {
-            Kind::Bundle => sources.extend(artifact.blobs.last().map(|bundle| Source::Bundle {
+    let of = |kind| {
+        artifacts
+            .iter()
+            .filter(move |artifact| artifact.target == *target && artifact.kind == kind)
+    };
+    let mut sources: Vec<Source> = of(Kind::Bundle)
+        .filter_map(|artifact| {
+            Some(Source::Bundle {
                 manifest: artifact.manifest.clone(),
-                bundle: bundle.clone(),
-            })),
-            Kind::Signature => {
-                // Its blobs are its config, then its layers.
-                let layers = artifact.blobs.iter().skip(1);
-                if layers.len() > LAYERS {
-                    warn!(%target, manifest = %artifact.manifest, layers = layers.len(), read = LAYERS, "a .sig has too many layers");
-                }
-                sources.extend(layers.take(LAYERS).enumerate().map(|(index, payload)| {
-                    Source::Layer {
-                        manifest: artifact.manifest.clone(),
-                        index,
-                        payload: payload.clone(),
-                    }
-                }));
-            }
-            Kind::Attestation => {}
-        }
+                bundle: artifact.blobs.last()?.clone(),
+            })
+        })
+        .collect();
+    // The blobs of a `.sig` are its config, then its layers.
+    let layers: usize = of(Kind::Signature)
+        .map(|sig| sig.blobs.len().saturating_sub(1))
+        .sum();
+    if layers > LAYERS {
+        warn!(%target, layers, read = LAYERS, "the .sig manifests of an image have too many layers");
     }
+    let ranked = (0..layers.min(LAYERS)).flat_map(|index| {
+        of(Kind::Signature).filter_map(move |sig| {
+            Some(Source::Layer {
+                manifest: sig.manifest.clone(),
+                index,
+                payload: sig.blobs.get(index + 1)?.clone(),
+            })
+        })
+    });
+    sources.extend(ranked.take(LAYERS));
     sources
 }
 
@@ -705,6 +708,46 @@ mod tests {
             ));
             assert_eq!(capture.text().lines().count(), warnings, "{layers} layers");
         }
+    }
+
+    /// A peer may name as many `.sig` manifests as discovery keeps artifacts: 64 of 64 layers would be 4,096 payloads.
+    #[test]
+    fn the_sigs_of_a_target_give_64_layers_together_shared_between_them() {
+        let digest = |bytes: &[u8]| speculaire_oci::hash::of("sha256", bytes).expect("sha256");
+        let target = digest(b"image");
+        let sigs = |layers: &[usize]| -> Vec<Artifact> {
+            let sigs = layers.iter().zip(0_u8..).map(|(layers, n)| Artifact {
+                target: target.clone(),
+                manifest: digest(&[n]),
+                kind: Kind::Signature,
+                blobs: vec![target.clone(); layers + 1],
+            });
+            sigs.collect()
+        };
+        for (layers, read) in [
+            (vec![64, 3], vec![61, 3]),
+            (vec![64, 64], vec![32, 32]),
+            (vec![64; 64], vec![1; 64]),
+            (vec![2, 0, 1], vec![2, 0, 1]),
+        ] {
+            let sources = sources(&target, &sigs(&layers));
+            let of = |n: usize| {
+                let sig = digest(&[u8::try_from(n).expect("a small rank")]);
+                sources
+                    .iter()
+                    .filter(|source| matches!(source, Source::Layer { manifest, .. } if *manifest == sig))
+                    .count()
+            };
+            let counts: Vec<usize> = (0..layers.len()).map(of).collect();
+            assert_eq!(counts, read);
+        }
+    }
+
+    #[test]
+    fn an_error_s_text_is_cut_past_1_kib_only() {
+        let whole = "x".repeat(BRIEF);
+        assert_eq!(brief(whole.clone()), whole);
+        assert_eq!(brief(format!("{whole}x")), format!("{whole}…"));
     }
 
     #[test]
