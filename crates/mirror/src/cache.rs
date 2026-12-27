@@ -235,6 +235,18 @@ impl Cache {
         })
     }
 
+    /// What an eviction brings the cache down to: 95 % of the bound.
+    fn target(&self) -> u64 {
+        let max = self.max();
+        max - max / 20
+    }
+
+    /// Whether the cache, emptied, has room for a blob of `size`: writing a larger one would evict every blob kept.
+    #[must_use]
+    pub fn fits(&self, size: u64) -> bool {
+        size <= self.target()
+    }
+
     /// Evicts until what is kept and what is in flight are within 95 % of the bound, so that the next blobs find room
     /// without another eviction (D366): the least recently served blobs first, except those in `protected`, which go
     /// only when nothing else is left.
@@ -242,8 +254,7 @@ impl Cache {
     /// Returns the digests evicted.
     pub fn evict(&self, protected: &HashSet<Digest>) -> Vec<Digest> {
         let mut evicted = Vec::new();
-        let max = self.max();
-        let target = max - max / 20;
+        let target = self.target();
         // Ordered once, not per victim: the state is locked meanwhile, and every hit takes it.
         let mut order: Vec<(bool, u64, Digest)> = self
             .state()
