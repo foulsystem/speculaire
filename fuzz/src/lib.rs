@@ -1203,7 +1203,8 @@ pub fn duration(data: &[u8]) {
 /// The policy file (D11, D142).
 ///
 /// A file that parses has, in each policy, a glob and an authority, and a keyless authority has an identity; parsing it
-/// again gives the same policies, and a match hash does not depend on the order of the policies.
+/// again gives the same policies, and a match hash does not depend on the order of the policies. A policy whose glob
+/// matches a name applies to it, and to the same name with its domain spelt otherwise (D394).
 ///
 /// # Panics
 ///
@@ -1239,12 +1240,32 @@ pub fn policy(data: &[u8]) {
         "{text}"
     );
     for image in ["nginx", "ghcr.io/myorg/app:v1", "registry.example:5000/a/b"] {
+        let matching = |reference: &Reference| -> Vec<String> {
+            let names = policies.matching(reference).map(Policy::name);
+            names.map(str::to_owned).collect()
+        };
         let reference = Reference::parse_docker_ref(image).expect("a valid reference");
-        assert!(
-            policies
-                .matching(&reference)
-                .all(|policy| policy.images().iter().any(|glob| glob.matches(&reference)))
-        );
+        let matched = matching(&reference);
+        for policy in policies.iter() {
+            assert!(
+                !policy.images().iter().any(|glob| glob.matches(&reference))
+                    || matched.iter().any(|name| name == policy.name()),
+                "{image}: {text}"
+            );
+        }
+        let (domain, path) = reference.name().split_once('/').expect("a domain");
+        let port = if domain.contains(':') { "" } else { ":443" };
+        for spelt in [
+            format!("{}/{path}", domain.to_ascii_uppercase()),
+            format!("{domain}{port}/{path}"),
+        ] {
+            let other = Reference::parse_docker_ref(&spelt).expect("a valid reference");
+            let other = matching(&other);
+            assert!(
+                matched.iter().all(|name| other.contains(name)),
+                "{spelt}: {text}"
+            );
+        }
     }
 }
 

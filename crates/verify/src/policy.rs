@@ -244,7 +244,7 @@ impl Policies {
     }
 
     /// [`MatchHash::of`] the policies that match `name`, a [`Reference::name`]; none when none does. Up to 16 policies,
-    /// and for a name written as [`glob::plain`] does, it allocates nothing (D107, D189).
+    /// and for a name whose domain is in lower case and without `:443`, it allocates nothing (D107, D189).
     #[must_use]
     pub fn match_hash(&self, name: &str) -> Option<MatchHash> {
         let plain = glob::plain(name);
@@ -837,6 +837,8 @@ mod tests {
         let text = [
             policy("plain", "ghcr.io/myorg/**", KEYLESS, ""),
             policy("port", "ghcr.io:443/myorg/**", KEYLESS, ""),
+            policy("hub", "docker.io/myorg/*", KEYLESS, ""),
+            policy("other", "reg.test:5000/**", KEYLESS, ""),
         ]
         .join("---\n");
         let policies = Policies::parse(&text).unwrap();
@@ -845,6 +847,10 @@ mod tests {
             ("GHCR.io/myorg/app", &["plain", "port"]),
             ("ghcr.io:443/myorg/app", &["plain", "port"]),
             ("GHCR.IO:443/myorg/app", &["plain", "port"]),
+            ("ghcr.io:0443/myorg/app", &["plain", "port"]),
+            ("INDEX.docker.io/myorg/app", &["hub"]),
+            ("index.docker.io:443/myorg/app", &["hub"]),
+            ("REG.test:05000/myorg/app", &["other"]),
             ("ghcr.io:8443/myorg/app", &[]),
             ("ghcr.io:1443/myorg/app", &[]),
         ] {
