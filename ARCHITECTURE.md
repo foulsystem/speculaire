@@ -30,7 +30,7 @@ These words have one meaning everywhere: in code, docs, metrics and commits.
 | *image identity* | The image target digest (index or manifest) that a container is created from; on CRI-O, the image ID, which is the config digest of its platform manifest. The gate derives it per D15 and D65. |
 | *policy match* | The set of policies whose globs match the normalised pod-spec image name (D11); on CRI-O, any name of the image (D65). When it is empty, `gate.unmatched` decides (D23). |
 | *verdict* | `Allow`, `Rejected`, `Unverifiable` or `Pending`, for one key `(image identity, matched-policies hash, trust-root hash)` (D20). |
-| *stale verdict* | The previous verdict for an image, still served while re-verification runs after a policy or trust-root change (D21). |
+| *stale verdict* | The previous verdict for an image, still served while re-verification runs after a policy or trust-root change (D21), or, for a rejection, after a new name of the image or a restart (D393). |
 | *gate* | The NRI `CreateContainer` handler. It only reads local state and never touches the network. |
 | *node identity* | The node name in the kubelet client certificate, `CN=system:node:<name>` (D16). |
 | *withhold, never forge* | The trust rule for peers. A peer can fail to provide content, but cannot get bad bytes accepted, because everything is checked against its digest or its signature. |
@@ -85,7 +85,7 @@ The verifier works asynchronously, so the gate never waits on the network.
    BuildKit attestation manifests come from the image index itself (D49).
 3. **Store and announce.** Put every artifact in the artifact store and announce it like any other digest.
 4. **Verify offline** with `sigstore-verify` against the trust root, then evaluate every matching policy, including the SBOM rules (D12). Cache the verdict (D20).
-5. **Before a final `Rejected`, try upstream once.** A peer's referrers index is a hint, not content-addressed, so the peer set may be incomplete (*withhold, never forge*).
+5. **Before a final `Rejected`, ask each repository of the image upstream.** A peer's referrers index is a hint, not content-addressed, so the peer set may be incomplete (*withhold, never forge*).
 6. **On a policy or trust-root change,** re-verify every image in the runtime's image store in the background, running containers first (D21).
 
 ### Gate

@@ -2,16 +2,17 @@
 //! (D17, D43, D49, D126).
 //!
 //! The root's manifest comes from the node's content, else the store or peers, and an index is kept in the store. The
-//! artifacts come from peers first; upstream is asked only when they give none. There, the root's manifest is asked
-//! of each source of each repository the image list names it in, in order, the node's own mirror skipped; the first source that serves it is the upstream of the root's artifacts. The targets are the
-//! root and, when it is an index, its manifest of the node's platform and that manifest's attestation manifests. Per
-//! target, in order: the referrers API, the referrers fallback tag when the API answers 404, then the legacy `.sig`
-//! tag. A tag is asked by `HEAD` first and fetched only when it exists (D38).
+//! artifacts come from peers first; upstream is asked only when they give none. There, the repositories the image list
+//! names the root in are asked in order, until one gives its answer (D393). In each, the root's manifest is asked of
+//! each source in order, the node's own mirror skipped; the first that serves it is the upstream of the root's
+//! artifacts. The targets are the root and, when it is an index, its manifest of the node's platform and that manifest's
+//! attestation manifests. Per target, in order: the referrers API, the referrers fallback tag when the API answers 404,
+//! then the legacy `.sig` tag. A tag is asked by `HEAD` first and fetched only when it exists (D38).
 //!
-//! A host that refuses to serve more for now is paused, for every root, and the discovery it refused ends
+//! A host that refuses to serve more for now is paused, for every root, and the repository it refused ends
 //! [`Reason::RateLimited`] (D38, D128). A request on the way that gets no answer, a 5xx or a body cut short ends it
-//! [`Reason::Unreachable`]; a 404 or another 4xx leaves out what it names (D322). Either way an ended discovery records
-//! nothing, as a recorded root is not asked again (D121).
+//! [`Reason::Unreachable`]; a 404 or another 4xx leaves out what it names (D322). Nothing of a repository that ended so is
+//! recorded, as a recorded root is not discovered again (D121), and the next one is asked (D393).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -109,7 +110,7 @@ pub enum Error {
 }
 
 impl Error {
-    /// The one of `self` and `other` that says when to ask again: the pause that ends first, else a failure.
+    /// The one of `self` and `other` to ask again first: a failure, else the pause that ends first.
     fn sooner(self, other: Option<Self>) -> Self {
         let pause = |error: &Self| match error {
             Self::Unverifiable {
@@ -120,7 +121,7 @@ impl Error {
         };
         match other {
             Some(other)
-                if pause(&other).is_some_and(|at| pause(&self).is_none_or(|own| at <= own)) =>
+                if pause(&self).is_some_and(|own| pause(&other).is_none_or(|at| at <= own)) =>
             {
                 other
             }
@@ -264,7 +265,7 @@ impl Discovery {
     #[instrument(name = "discovery", level = "debug", skip_all, fields(%root, again = false))]
     pub async fn discover(&self, root: &Digest, names: &[String]) -> Result<Vec<Artifact>, Error> {
         let mut discovering = self.store.discovering(root);
-        let index = self.held(root).await?;
+        let index = self.held_in_time(root).await?;
         let peers = self.artifacts(&discovering, Origin::Peers, root, index.as_deref());
         let artifacts = match self.within(peers).await {
             // Peers failed an artifact, or took too long: upstream decides, as when peers give none (D336).
@@ -309,7 +310,7 @@ impl Discovery {
     #[instrument(name = "discovery", level = "debug", skip_all, fields(%root, again = true))]
     pub async fn again(&self, root: &Digest, name: &str) -> Result<bool, Error> {
         let discovering = self.store.discovering(root);
-        let held = self.held(root).await?;
+        let held = self.held_in_time(root).await?;
         let asked = self.within(self.repository(&discovering, root, name, held.as_ref()));
         let Some((index, mut artifacts)) = asked.await? else {
             return Ok(false);
@@ -344,6 +345,14 @@ impl Discovery {
             .artifacts(discovering, origin, root, index.as_deref())
             .await?;
         Ok(Some((index, artifacts)))
+    }
+
+    /// [`Self::held`], none when peers take longer than [`Limits::time`] to give it: upstream has it.
+    async fn held_in_time(&self, root: &Digest) -> Result<Option<Bytes>, Error> {
+        match self.within(self.held(root)).await {
+            Err(Error::Unverifiable { .. }) => Ok(None),
+            held => held,
+        }
     }
 
     /// What `asked` comes to, or [`Reason::Unreachable`] past [`Limits::time`].

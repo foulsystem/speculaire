@@ -557,7 +557,7 @@ pub(crate) fn kept_type(predicate_type: &str) -> Option<String> {
 }
 
 /// The signatures among `artifacts` whose target is `target`: each bundle, and [`LAYERS`] layers of its `.sig`s at most,
-/// the first of each `.sig`, then the second of each: none of the first [`LAYERS`] hides another's.
+/// in the order recorded: those of the repository asked last come first (D392).
 pub(crate) fn sources(target: &Digest, artifacts: &[Artifact]) -> Vec<Source> {
     let of = |kind| {
         artifacts
@@ -579,16 +579,15 @@ pub(crate) fn sources(target: &Digest, artifacts: &[Artifact]) -> Vec<Source> {
     if layers > LAYERS {
         warn!(%target, layers, read = LAYERS, "the .sig manifests of an image have too many layers");
     }
-    let ranked = (0..layers.min(LAYERS)).flat_map(|index| {
-        of(Kind::Signature).filter_map(move |sig| {
-            Some(Source::Layer {
-                manifest: sig.manifest.clone(),
-                index,
-                payload: sig.blobs.get(index + 1)?.clone(),
-            })
+    let layers = of(Kind::Signature).flat_map(|sig| {
+        let payloads = sig.blobs.iter().skip(1).enumerate();
+        payloads.map(|(index, payload)| Source::Layer {
+            manifest: sig.manifest.clone(),
+            index,
+            payload: payload.clone(),
         })
     });
-    sources.extend(ranked.take(LAYERS));
+    sources.extend(layers.take(LAYERS));
     sources
 }
 
@@ -711,8 +710,9 @@ mod tests {
     }
 
     /// A peer may name as many `.sig` manifests as discovery keeps artifacts: 64 of 64 layers would be 4,096 payloads.
+    /// None of them takes the place of a layer of the first, which the repository just asked gave.
     #[test]
-    fn the_sigs_of_a_target_give_64_layers_together_shared_between_them() {
+    fn the_sigs_of_a_target_give_64_layers_together_the_first_recorded_first() {
         let digest = |bytes: &[u8]| speculaire_oci::hash::of("sha256", bytes).expect("sha256");
         let target = digest(b"image");
         let sigs = |layers: &[usize]| -> Vec<Artifact> {
@@ -725,9 +725,9 @@ mod tests {
             sigs.collect()
         };
         for (layers, read) in [
-            (vec![64, 3], vec![61, 3]),
-            (vec![64, 64], vec![32, 32]),
-            (vec![64; 64], vec![1; 64]),
+            (vec![64, 3], vec![64, 0]),
+            (vec![2, 64], vec![2, 62]),
+            (vec![2, 1, 64, 64], vec![2, 1, 61, 0]),
             (vec![2, 0, 1], vec![2, 0, 1]),
         ] {
             let sources = sources(&target, &sigs(&layers));

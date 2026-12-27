@@ -1396,7 +1396,7 @@ async fn the_config_digest_is_read_from_the_platform_manifest_the_node_holds() {
 }
 
 #[test]
-fn of_two_failures_the_pause_that_ends_first_says_when_to_ask_again() {
+fn of_two_failures_the_one_to_ask_again_first_is_kept() {
     let now = Instant::now();
     let paused = |host: &str, after| Error::Unverifiable {
         reason: Reason::RateLimited {
@@ -1409,8 +1409,8 @@ fn of_two_failures_the_pause_that_ends_first_says_when_to_ask_again() {
     for (error, other, kept) in [
         (soon(), Some(late()), soon()),
         (late(), Some(soon()), soon()),
-        (unreachable(), Some(late()), late()),
-        (late(), Some(unreachable()), late()),
+        (unreachable(), Some(late()), unreachable()),
+        (late(), Some(unreachable()), unreachable()),
         (late(), None, late()),
         (unreachable(), None, unreachable()),
     ] {
