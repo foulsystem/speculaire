@@ -194,7 +194,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Decision:** the musl build of `speculaire` uses plain mimalloc, without the `mimalloc` crate's `secure` feature (D217; `MI_SECURE=4` before), as its `#[global_allocator]`, through a `[target.'cfg(target_env = "musl")'.dependencies]` entry. Tool builds (Miri, fuzz, mutants) and non-musl builds keep the system allocator. The build image sets `SOURCE_DATE_EPOCH=0`.
 - **Because:**
   - dedens measured it (dedens D152, D154): no gain for the attacker in any probe case, at 0.89 of the fastest allocator against mallocng's 0.68. A cargo feature would ship two binaries with different safety, and only one of them tested.
-  - mimalloc's `options.c` embeds `__DATE__` and `__TIME__`; without `SOURCE_DATE_EPOCH=0` the reproducible double build (D27) differs.
+  - mimalloc's `options.c` embedded `__DATE__` and `__TIME__` up to 3.3.2; without `SOURCE_DATE_EPOCH=0` the reproducible double build (D27) differed. 3.7.3 embeds neither: the variable stays for any C dependency that does.
 - **Cost:** a higher churn peak (dedens: 184 MiB against mallocng's 94) and about 16k lines of C built by `cc`.
 - **Revisit when:** `just bench` (D35) shows the allocator costing more than the 5% release bar.
 
@@ -1392,9 +1392,9 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Because:**
   - Resident memory that grows while every gauge holds had no readable cause (#464). The committed bytes follow the heap: the pages mimalloc gave it, live blocks and freed ones it keeps, resident or not, 21.5 MiB at start against 7.4 MiB of anonymous memory. Resident memory that grows while they hold is thread stacks or the C libraries' allocations. Only the process knows them, as with D116's task gauges.
   - The relay's map was the largest structure without a gauge: up to 200 000 digests with their names, tens of MiB.
-  - A heap profile needs a profiling allocator. mimalloc has none; jemalloc's would replace D46's allocator, and a counting `GlobalAlloc` wrapper needs `unsafe` and costs each allocation on the hot path (D107). Building mimalloc with `MI_STAT` changes D46's build. `just valgrind` profiles the heap of a local agent (D116).
-- **Cost:** the live heap stays unread, as mimalloc's release builds count no allocation (3.3.2 `include/mimalloc/types.h:81-86`); a glibc build, which runs only in tests and tools, has no allocator gauge.
-- **Revisit when:** an issue shows memory that neither gauge nor `just valgrind` explains, or mimalloc gains a sampling heap profile.
+  - A heap profile needs a profiling allocator. mimalloc had none when this was decided. 3.7.3 has a sampling one, not tried on the musl build: its API is experimental, and calling it from Rust needs the crate's `profile` feature and `unsafe`. jemalloc's would replace D46's allocator, and a counting `GlobalAlloc` wrapper needs `unsafe` and costs each allocation on the hot path (D107). `just valgrind` profiles the heap of a local agent (D116).
+- **Cost:** the live heap stays unread. mimalloc's release builds count it since the update to 3.7.3 (`MI_STATS` 1, `include/mimalloc/config.h:77-84`), page by page, in the JSON each scrape already reads: a gauge could show it. A glibc build, which runs only in tests and tools, has no allocator gauge.
+- **Revisit when:** an issue shows memory that neither gauge nor `just valgrind` explains, or mimalloc's profiling API is no longer experimental.
 
 ## D289: The coverage job fails under 80 % of lines (amends D72; amended by D376)
 
