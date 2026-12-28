@@ -60,9 +60,9 @@ exclude_re = [
   'crio/images\.rs:\d+:\d+: replace \| with \^ in watch_blocking$',
   # The stand-in `watch` off Linux: Linux, where mutants run, compiles it out, and elsewhere `Lost` has no `Default`.
   'crio/images\.rs:\d+:\d+: replace watch -> Lost with Default::default\(\)$',
-  # The allocator's committed bytes, read on musl only (D273): CI's glibc runner compiles them out. In the dev image,
+  # The allocator's counts, read on musl only (D273, D397): CI's glibc runner compiles them out. In the dev image,
   # `each_scrape_reads_the_memory_the_allocator_holds` catches each.
-  'telemetry\.rs:\d+:\d+: replace committed -> Option<f64> with ',
+  'telemetry\.rs:\d+:\d+: replace heap -> Option<Heap> with ',
   # A directory left unsynced after a change in it: only a crash before the kernel writes it back loses the change.
   'files\.rs:\d+:\d+: replace sync_parent -> io::Result<\(\)> with Ok\(\(\)\)$',
   # The children of more roots forgotten: a cache, read again from the store or the node as a manifest is fetched.
