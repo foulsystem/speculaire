@@ -1386,14 +1386,14 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a prewarm, zone or IPv6 bug reaches `main` and waits for the nightly. The nightly's unit legs take what `main`'s took, up to 30 min once (run 48597106787, a slow arm64 runner), against the job's 30.
 - **Revisit when:** a leg passes its budget again, the pull requests' DaemonSet leg passing 19.5 min first, or a nightly unit leg reaches its job's timeout.
 
-## D273: The agent exports the memory its allocator holds, and the relay's digests (amends D34, D46, D116; amended by D384)
+## D273: The agent exports the memory its allocator holds, and the relay's digests (amends D34, D46, D116; amended by D384, D397)
 
 - **Decision:** on musl, each scrape reads mimalloc's committed bytes into `speculaire_allocator_committed_bytes`, from `mi_stats_get_json` through the `mimalloc` crate's `stats_json`. The relay's `speculaire_relay_known_digests` counts the digests it remembers serving (D66). There is no heap profile.
 - **Because:**
   - Resident memory that grows while every gauge holds had no readable cause (#464). The committed bytes follow the heap: the pages mimalloc gave it, live blocks and freed ones it keeps, resident or not, 21.5 MiB at start against 7.4 MiB of anonymous memory. Resident memory that grows while they hold is thread stacks or the C libraries' allocations. Only the process knows them, as with D116's task gauges.
   - The relay's map was the largest structure without a gauge: up to 200 000 digests with their names, tens of MiB.
   - A heap profile needs a profiling allocator. mimalloc had none when this was decided. 3.7.3 has a sampling one, not tried on the musl build: its API is experimental, and calling it from Rust needs the crate's `profile` feature and `unsafe`. jemalloc's would replace D46's allocator, and a counting `GlobalAlloc` wrapper needs `unsafe` and costs each allocation on the hot path (D107). `just valgrind` profiles the heap of a local agent (D116).
-- **Cost:** the live heap stays unread. mimalloc's release builds count it since the update to 3.7.3 (`MI_STATS` 1, `include/mimalloc/config.h:77-84`), page by page, in the JSON each scrape already reads: a gauge could show it. A glibc build, which runs only in tests and tools, has no allocator gauge.
+- **Cost:** a glibc build, which runs only in tests and tools, has no allocator gauge.
 - **Revisit when:** an issue shows memory that neither gauge nor `just valgrind` explains, or mimalloc's profiling API is no longer experimental.
 
 ## D289: The coverage job fails under 80 % of lines (amends D72; amended by D376)
@@ -1941,3 +1941,13 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Because:** foulwaf had the same job and fok needed a third; the shared workflow was written from the two. A fix to it, the `pipefail` among them, then reaches each repository through Renovate's bump of the pin (D315).
 - **Cost:** the job's text is in another repository, at the pinned commit.
 - **Revisit when:** speculaire needs an alert the shared workflow's `push` input cannot say, such as a run started by hand.
+
+## D397: The agent exports the live part of its heap, whose threads report every 64 KiB (amends D273)
+
+- **Decision:** on musl, each scrape also reads mimalloc's allocated bytes into `speculaire_allocator_live_bytes`, from the JSON D273 reads. At start, the agent sets mimalloc's `stats_merge_threshold` to 64 KiB, over `MIMALLOC_STATS_MERGE_THRESHOLD`. A count below zero reads 0.
+- **Because:**
+  - Committed bytes that grow are either in use or kept by the allocator, and nothing told which. mimalloc's release builds count the live bytes since 3.7.3 (`MI_STATS` 1).
+  - Each thread counts for itself, and reports once it has allocated and freed 4 MiB: more than an agent's whole heap, about 1 MiB live. Against a counting allocator, an agent serving a peer read from -3.7 to 5.8 MiB, and an idle one 0.
+  - At 64 KiB, an agent reads 0.2 to 0.7 MiB low, and a reflector at D33's load, 235 MiB live, from 1.3 MiB low to 7 MiB high. What remains is mostly blocks of pages not full yet, which mimalloc counts late.
+- **Cost:** the threads take the shared counters more often. D33's load and 64 MiB pulls from a peer showed no difference, on a busy machine: resync 39.4 s against 38.7 s, the means of four runs each.
+- **Revisit when:** mimalloc counts its live bytes exactly, or a profile shows the merge.

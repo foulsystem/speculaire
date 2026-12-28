@@ -281,7 +281,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D270 [gate](gate.md): the preflight and `check-config` refuse a `config_path` list, containerd's default when unset, while CRI pulls through the transfer service, which reads it as one directory; how CRI pulls comes from the config file on 2.3 and 2.4 (amends D15, D86)
 - D271 [build](build.md): the pull requests' DaemonSet leg leaves out `prewarm` and `verify` besides `zones`, which `main`, the nightly and the unit legs run, to keep it under 21 minutes (amends D225; amended by D272)
 - D272 [build](build.md): pull requests' and `main`'s unit legs run the IPv4 pass without `prewarm` and `zones`, their DaemonSet legs without `zones`, `prewarm`, `verify` and `relay`; `e2e-nightly.yml` adds the 14 unit legs in both passes, so every suite runs nightly (amends D190, D208, D225, D271; amended by D360, D374, D376)
-- D273 [build](build.md): each scrape reads mimalloc's committed bytes on musl, `speculaire_allocator_committed_bytes`, and the relay counts its known digests; no heap profile (amends D34, D46, D116; amended by D384)
+- D273 [build](build.md): each scrape reads mimalloc's committed bytes on musl, `speculaire_allocator_committed_bytes`, and the relay counts its known digests; no heap profile (amends D34, D46, D116; amended by D384, D397)
 - D274 [reflector](reflector.md): a load run whose resync misses D33's 60 s restarts the reflector once more and fails only when both miss; a single miss is a warning in the job summary (amends D33)
 - D275 [reflector](reflector.md): a failed reconnect, to a member or the load balancer, waits with full jitter below a bound doubling from 1 s to 10 s; a refusal another attempt does not fix keeps 1 s to 60 s (amends D33, D98)
 - D276 [agent](agent.md): once a stop has ended every task, the agent removes its four caches when the mirror's directory holds no certificate, which only `unconfigure` takes out; the empty directories stay (amends D39, D212, D262; amended by D308)
@@ -384,3 +384,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D394 [verification](verification.md): a policy glob matches a domain in any case, with or without `:443` or `:80`, and Docker Hub as `index.docker.io`; an exemption matches the name as written (amends D142)
 - D395 [distribution](distribution.md): on CRI-O, a blob larger than 95 % of `blob_cache.max_size` is relayed and not kept (amends D205, D386)
 - D396 [distribution](distribution.md): the agent keeps in memory the first 128 manifests an index names (amends D152)
+- D397 [build](build.md): each scrape reads mimalloc's live bytes on musl, `speculaire_allocator_live_bytes`, whose threads report every 64 KiB (amends D273)

@@ -47,6 +47,8 @@ pub const RUNTIME_ALIVE_TASKS: &str = "speculaire_runtime_alive_tasks";
 pub const RUNTIME_GLOBAL_QUEUE_DEPTH: &str = "speculaire_runtime_global_queue_depth";
 /// `speculaire_allocator_committed_bytes`: the memory mimalloc committed, on musl builds (D46, D273).
 pub const ALLOCATOR_COMMITTED: &str = "speculaire_allocator_committed_bytes";
+/// `speculaire_allocator_live_bytes`: the memory in use in mimalloc's heaps, on musl builds (D397).
+pub const ALLOCATOR_LIVE: &str = "speculaire_allocator_live_bytes";
 
 /// How often the recorder drains histogram samples; the exporter's own listener uses the same period.
 pub const UPKEEP_PERIOD: Duration = Duration::from_secs(5);
@@ -205,6 +207,11 @@ fn describe() {
         metrics::Unit::Bytes,
         "Memory the allocator committed to its heaps, resident or not"
     );
+    describe_gauge!(
+        ALLOCATOR_LIVE,
+        metrics::Unit::Bytes,
+        "Memory in use in the allocator's heaps, up to what its threads have yet to report"
+    );
 }
 
 /// The gauges read at each scrape from inside the process, where node-exporter cannot see: the async runtime's tasks,
@@ -214,16 +221,30 @@ pub(crate) struct Sampled {
     queued: Gauge,
     #[cfg(target_env = "musl")]
     committed: Gauge,
+    #[cfg(target_env = "musl")]
+    live: Gauge,
 }
 
+/// The bytes a thread allocates and frees before mimalloc adds its counts to the process's (D397). At mimalloc's 4 MiB, an
+/// agent's threads keep back more than its whole heap.
+#[cfg(target_env = "musl")]
+const MERGE_THRESHOLD: std::ffi::c_long = 64 << 10;
+
 impl Sampled {
-    /// Registers every gauge.
+    /// Registers every gauge, and has mimalloc's threads report often enough for [`ALLOCATOR_LIVE`].
     pub(crate) fn new() -> Self {
+        #[cfg(target_env = "musl")]
+        mimalloc::option_set(
+            mimalloc::sys::mi_option_stats_merge_threshold,
+            MERGE_THRESHOLD,
+        );
         Self {
             alive: gauge!(RUNTIME_ALIVE_TASKS),
             queued: gauge!(RUNTIME_GLOBAL_QUEUE_DEPTH),
             #[cfg(target_env = "musl")]
             committed: gauge!(ALLOCATOR_COMMITTED),
+            #[cfg(target_env = "musl")]
+            live: gauge!(ALLOCATOR_LIVE),
         }
     }
 
@@ -233,28 +254,43 @@ impl Sampled {
         self.alive.set(value(runtime.num_alive_tasks()));
         self.queued.set(value(runtime.global_queue_depth()));
         #[cfg(target_env = "musl")]
-        if let Some(bytes) = committed() {
-            self.committed.set(bytes);
+        if let Some(heap) = heap() {
+            self.committed.set(heap.process.commit_current);
+            // Below zero when a thread reported what it freed before another what it allocated.
+            self.live.set(heap.allocated.current.max(0.0));
         }
     }
 }
 
-/// The bytes mimalloc has committed, which only the process knows: the pages it gave its heaps, with live blocks and
-/// freed ones it keeps, counted on Linux from their first use whether or not they are resident (mimalloc 3.7.3
-/// `src/arena/arena-alloc.c:74-83`); not the memory C libraries take from musl's allocator, nor thread stacks.
+/// What mimalloc counts of its heaps, which only the process knows: the part of `mi_stats_get_json` read here (mimalloc
+/// 3.7.3 `src/util/stats.c:792-862`). Neither count has the memory C libraries take from musl's allocator, nor thread
+/// stacks.
 #[cfg(target_env = "musl")]
-fn committed() -> Option<f64> {
-    /// The part of `mi_stats_get_json` read here (`src/util/stats.c:792-862`).
-    #[derive(serde::Deserialize)]
-    struct Stats {
-        process: Process,
-    }
-    #[derive(serde::Deserialize)]
-    struct Process {
-        commit_current: f64,
-    }
-    let stats: Stats = serde_json::from_str(&mimalloc::stats_json()?).ok()?;
-    Some(stats.process.commit_current)
+#[derive(serde::Deserialize)]
+struct Heap {
+    process: Process,
+    allocated: Allocated,
+}
+
+#[cfg(target_env = "musl")]
+#[derive(serde::Deserialize)]
+struct Process {
+    /// The bytes of the pages mimalloc gave its heaps, with live blocks and freed ones it keeps, counted on Linux from
+    /// their first use whether or not they are resident (`src/arena/arena-alloc.c:74-83`).
+    commit_current: f64,
+}
+
+#[cfg(target_env = "musl")]
+#[derive(serde::Deserialize)]
+struct Allocated {
+    /// The bytes of the live blocks, which each thread counts a page at a time and reports past [`MERGE_THRESHOLD`]
+    /// (`src/alloc/page.c:212-280`).
+    current: f64,
+}
+
+#[cfg(target_env = "musl")]
+fn heap() -> Option<Heap> {
+    serde_json::from_str(&mimalloc::stats_json()?).ok()
 }
 
 #[cfg(test)]
