@@ -71,7 +71,7 @@ RUN rustup toolchain install "$NIGHTLY" --profile minimal --component rustfmt
 
 # perf and Valgrind follow glibc's allocator and the frame pointers of a glibc build, where Valgrind does not follow the
 # static musl binary's (D46). The tag is rust-toolchain.toml's channel; Renovate keeps the digest.
-FROM docker.io/library/rust:1.100.1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS profile
+FROM docker.io/library/rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS profile
 
 # linux-perf: the sampler of `just profile`; procps: `kill`, with which the load stops agents; protobuf-compiler and
 # libprotobuf-dev: protoc and its well-known types (D34). `unshare` and `mount`, for the peer pull's holder, are in the
