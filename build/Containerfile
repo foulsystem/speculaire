@@ -28,7 +28,7 @@ ARG RUST_AUDIT_INFO_VERSION=0.5.4
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=tmpfs,target=/usr/local/cargo/registry/index \
     cargo install --locked cargo-auditable@"$CARGO_AUDITABLE_VERSION" rust-audit-info@"$RUST_AUDIT_INFO_VERSION"
 
-# Constant time: mimalloc's `options.c` embeds `__DATE__` and `__TIME__`, which gcc takes from this variable (D46).
+# Constant time: gcc takes `__DATE__` and `__TIME__` from this variable, for C dependencies that embed them (D46).
 # `.cargo/config.toml` remaps the paths.
 ENV SOURCE_DATE_EPOCH=0
 WORKDIR /src
