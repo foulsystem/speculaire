@@ -228,7 +228,7 @@ pub(crate) struct Sampled {
 /// The bytes a thread allocates and frees before mimalloc adds its counts to the process's (D397). At mimalloc's 4 MiB, an
 /// agent's threads keep back more than its whole heap.
 #[cfg(target_env = "musl")]
-const MERGE_THRESHOLD: std::ffi::c_long = 64 << 10;
+const MERGE_THRESHOLD: std::ffi::c_long = 65_536;
 
 impl Sampled {
     /// Registers every gauge, and has mimalloc's threads report often enough for [`ALLOCATOR_LIVE`].
