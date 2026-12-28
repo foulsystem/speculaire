@@ -75,7 +75,7 @@ tokio-rustls.workspace = true
 
 # D273: the memory the allocator of the musl build holds, `src/telemetry.rs`.
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = { workspace = true, features = ["extended"] }
+mimalloc.workspace = true
 
 [[bench]]
 name = "micro"

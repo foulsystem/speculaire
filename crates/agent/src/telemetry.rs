@@ -240,13 +240,11 @@ impl Sampled {
 }
 
 /// The bytes mimalloc has committed, which only the process knows: the pages it gave its heaps, with live blocks and
-/// freed ones it keeps, counted on Linux from their first use whether or not they are resident (mimalloc 3.3.2
-/// `src/arena.c:268-272`); not the memory C libraries take from musl's allocator, nor thread stacks. A release build
-/// counts no live heap apart (`include/mimalloc/types.h:81-86`, `MI_STAT` 0); its committed bytes are an atomic counter
-/// (`src/stats.c:544-556`).
+/// freed ones it keeps, counted on Linux from their first use whether or not they are resident (mimalloc 3.7.3
+/// `src/arena/arena-alloc.c:74-83`); not the memory C libraries take from musl's allocator, nor thread stacks.
 #[cfg(target_env = "musl")]
 fn committed() -> Option<f64> {
-    /// The part of `mi_stats_get_json` read here (`src/stats.c:728-762`).
+    /// The part of `mi_stats_get_json` read here (`src/util/stats.c:792-862`).
     #[derive(serde::Deserialize)]
     struct Stats {
         process: Process,
@@ -255,8 +253,7 @@ fn committed() -> Option<f64> {
     struct Process {
         commit_current: f64,
     }
-    let json = mimalloc::MiMalloc::stats_json().ok()?;
-    let stats: Stats = serde_json::from_slice(json.to_bytes()).ok()?;
+    let stats: Stats = serde_json::from_str(&mimalloc::stats_json()?).ok()?;
     Some(stats.process.commit_current)
 }
 

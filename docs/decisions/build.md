@@ -1388,7 +1388,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 
 ## D273: The agent exports the memory its allocator holds, and the relay's digests (amends D34, D46, D116; amended by D384)
 
-- **Decision:** on musl, each scrape reads mimalloc's committed bytes into `speculaire_allocator_committed_bytes`, from `mi_stats_get_json` through the `mimalloc` crate's `extended` feature, which adds Rust bindings and no C. The relay's `speculaire_relay_known_digests` counts the digests it remembers serving (D66). There is no heap profile.
+- **Decision:** on musl, each scrape reads mimalloc's committed bytes into `speculaire_allocator_committed_bytes`, from `mi_stats_get_json` through the `mimalloc` crate's `stats_json`. The relay's `speculaire_relay_known_digests` counts the digests it remembers serving (D66). There is no heap profile.
 - **Because:**
   - Resident memory that grows while every gauge holds had no readable cause (#464). The committed bytes follow the heap: the pages mimalloc gave it, live blocks and freed ones it keeps, resident or not, 21.5 MiB at start against 7.4 MiB of anonymous memory. Resident memory that grows while they hold is thread stacks or the C libraries' allocations. Only the process knows them, as with D116's task gauges.
   - The relay's map was the largest structure without a gauge: up to 200 000 digests with their names, tens of MiB.

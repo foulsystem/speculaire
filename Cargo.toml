@@ -111,7 +111,7 @@ serde_json = "1.0.154"
 serde_ignored = "0.1.14"
 serde_path_to_error = "0.1.20"
 # D142: the policy file; serde_yaml and serde_yml fail `cargo deny`.
-serde-saphyr = { version = "2.2.0", default-features = false, features = [
+serde-saphyr = { version = "3.2.0", default-features = false, features = [
   "deserialize",
 ] }
 # D8, D143: the trust root, without HTTP client (the TUF transport is ours) and on aws-lc-rs (D13).
@@ -199,7 +199,7 @@ hashbrown = { version = "0.17.1", default-features = false }
 # (`just shuttle`).
 shuttle = "0.9.10"
 # D46, D217: the global allocator of the musl binaries, plain: no `secure` feature.
-mimalloc = "0.1.52"
+mimalloc = "3.7.3"
 # D107: fixed binary layouts, such as D105's frame length, read and written as typed bytes.
 zerocopy = "0.8.63"
 
