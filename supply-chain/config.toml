@@ -387,7 +387,7 @@ version = "0.11.8"
 criteria = "safe-to-deploy"
 
 [[exemptions.libc]]
-version = "0.2.191"
+version = "0.2.192"
 criteria = "safe-to-deploy"
 
 [[exemptions.libm]]
@@ -475,7 +475,7 @@ version = "0.9.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.mio]]
-version = "1.2.4"
+version = "1.2.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.multimap]]
@@ -839,7 +839,7 @@ version = "0.25.22+spec-1.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.tonic]]
-version = "0.14.10"
+version = "0.14.11"
 criteria = "safe-to-deploy"
 
 [[exemptions.tonic-build]]
@@ -847,7 +847,7 @@ version = "0.14.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.tonic-prost]]
-version = "0.14.10"
+version = "0.14.11"
 criteria = "safe-to-deploy"
 
 [[exemptions.tonic-prost-build]]
