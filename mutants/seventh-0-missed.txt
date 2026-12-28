@@ -1,0 +1,4 @@
+crates/agent/src/config.rs:766:54: replace + with - in parse
+crates/artifacts/src/discover.rs:409:35: replace > with < in Discovery::artifacts
+crates/artifacts/src/discover.rs:409:35: replace > with == in Discovery::artifacts
+crates/artifacts/src/discover.rs:409:35: replace > with >= in Discovery::artifacts
