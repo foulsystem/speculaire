@@ -16,7 +16,7 @@ pub const REGISTRY_IMAGE: &str = "docker.io/library/registry:3.1.5@sha256:b16f50
 /// The token server of the Bearer registry.
 pub const TOKEN_SERVER_IMAGE: &str = "docker.io/cesanta/docker_auth:1.14.0@sha256:98e0307e0d2dcbafe10098814a97d248143b78ca478693f78c3c0d67fe776ab4";
 /// The image that copies images between registries.
-pub const COPY_IMAGE: &str = "docker.io/regclient/regctl:v0.12.0-alpine@sha256:9e642a78893563b4c1d067b7bd2b633a49159811558028ac96218519eb211a24";
+pub const COPY_IMAGE: &str = "docker.io/regclient/regctl:v0.12.1-alpine@sha256:bf2e879cfff70af635d958c9ad7b7026453f7316545dc358a05715fe9d47c017";
 /// The image that has `htpasswd`.
 pub const HTPASSWD_IMAGE: &str = "docker.io/library/httpd:2.4.72-alpine@sha256:5f1037c652aeef1cba075073b478cccb3427c3926acf939f838f3eba33425b34";
 /// The image the proxy runs in.
