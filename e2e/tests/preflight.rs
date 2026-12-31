@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The agent's preflight on the nodes' real runtimes (D15, D41, D54, D55, D86, D270).
 //!
 //! The agents run already, so these start a second `speculaire agent` on a worker, with a config of its own, and expect

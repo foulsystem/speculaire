@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Files the verifier reads again as the agent's config is (D30, D93): the policy file and a pinned trust root. A
 //! change swaps in the new content whole, and the verdict engine verifies again (D21).
 

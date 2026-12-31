@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Pinning prewarmed images in containerd, so the kubelet's image garbage collection keeps them (D191).
 //!
 //! containerd's CRI plugin reports an image as pinned when one of its names carries `io.cri-containerd.pinned=pinned`

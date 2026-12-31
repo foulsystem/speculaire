@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Which agents hold which digests: soft state, as the agents' streams announce it (D2).
 //!
 //! Each node and each digest gets a small integer, so that a digest's holders and a node's digests are roaring

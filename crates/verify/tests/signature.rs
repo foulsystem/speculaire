@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The signature check over the recorded fixtures of step 01 (D139), offline: which authorities a bundle satisfies,
 //! with the attestations they require (D149), and the SBOM a policy can require (D150).
 

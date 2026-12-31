@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The peer API (D14, D24, D39): what this node holds, by digest, to the agents of other nodes, over mutual TLS with
 //! node identities (D16).
 //!

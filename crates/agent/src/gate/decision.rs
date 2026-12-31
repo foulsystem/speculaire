@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The decision on each `CreateContainer`, from the cached verdict of its image (D18, D22, D23, D41, D54, D172).
 //!
 //! An exempt namespace allows first, before the image identity is read; then an exempt image, then an image no policy

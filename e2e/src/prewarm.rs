@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `prewarm.images` on both reflectors (D51, D186): a suite writes the list into their config, which each polls every
 //! second, and reads what each node's runtime lists.
 

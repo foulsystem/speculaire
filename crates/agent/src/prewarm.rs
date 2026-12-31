@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! How a reflector resolves `prewarm.images`: through the node's registry config (D17), its own mirror left out, to
 //! the platform manifests of each image and their layers, which agents announce once they pulled it (D185). A refetch
 //! fetches a layer upstream the same way (D195).

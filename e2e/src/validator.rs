@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The runtime's default validator requiring `speculaire` on a node, as an admin turns on fail-closed (D44, D84).
 
 use crate::{Cluster, Failure, Runtime};

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Pulling an image as the kubelet does, how full the filesystem it lands on is, and pinning it: the same CRI calls on
 //! containerd and CRI-O but the pin, behind [`Pull`] so the agent's prewarm worker can be tested without a runtime
 //! (D90, D188, D191).

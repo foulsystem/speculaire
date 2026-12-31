@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The polls of the registry config (D93), a lookup in the image store (D15), the gate's copy of the image list (D169),
 //! and containerd 2.3's identity check (D170): `just bench-micro`. A blob's reads run on tokio's blocking pool, which
 //! counts zero: `just bench` times them (D344).

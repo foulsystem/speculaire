@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The upstream registry client (D17, D88): what the agent asks a registry on behalf of the runtime.
 //!
 //! An [`Endpoint`](speculaire_runtime::registries::Endpoint) says where a registry is and how to trust it, from the node's registry config (D89). [`Client::send`]

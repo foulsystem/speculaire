@@ -1,3 +1,7 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 # D35's reset of a node, run in its host namespaces: no mirror, no bench image, a cold page cache. check.sh then
 # checks what it left.
 set -euo pipefail

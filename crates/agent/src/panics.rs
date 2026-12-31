@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The panic hook (D296): a panic in any thread of the agent, such as in one of its tasks, is logged and counted
 //! before the default hook prints it, so that a task that died shows in the logs and in `speculaire_panics_total`.
 

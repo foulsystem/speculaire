@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Reloading the unit (D30, D39). A test binary of its own, so that no other suite sees the unit in `reloading`.
 
 use e2e::Cluster;

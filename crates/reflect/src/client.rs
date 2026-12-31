@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The agent's side of the reflector API (D2, D33, D36, D98, D105): it learns the members through the load balancer,
 //! keeps one connection to each that announces what the node holds, asks the members it is connected to where a
 //! digest is, and hands over what they push (D184).

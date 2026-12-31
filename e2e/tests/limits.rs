@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Upstream rate limits (D38, D128): a `429` to discovery pauses that registry host for every image until its
 //! `Retry-After`, and discovery takes up both images it held back on its own once the window ends.
 //!

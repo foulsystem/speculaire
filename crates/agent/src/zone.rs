@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The node's zone (D196, D219, D223): `peer.zone` names it, or with `"auto"` the agent reads the
 //! `topology.kubernetes.io/zone` label of its own `Node` from the API server, as the node.
 

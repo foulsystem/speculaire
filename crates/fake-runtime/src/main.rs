@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `fake-runtime <socket> <NRI socket> [<containerd version>]`: a fake containerd on `socket` and its NRI on
 //! `NRI socket` until it is killed, for the conformance run, where no runtime exists (D87, D168).
 

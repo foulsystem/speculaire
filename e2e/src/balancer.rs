@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The reflectors' load balancer (D2, D94). `just e2e-up` starts it as `<cluster>-lb`: Envoy, passing TCP through on
 //! port 7483 to `reflector.listen` of [`Cluster::reflectors`], round robin, with a TCP health check every second.
 //! Every agent's `reflector.url` names its address.

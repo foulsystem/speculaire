@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! An in-memory copy of containerd's image store in `k8s.io`: each image name and the digest it targets (D15).
 //!
 //! The gate looks an image up while it holds the runtime's NRI call, so a lookup reads a snapshot that the follower

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The mirror's metrics (D34); `docs/metrics.md` lists them.
 //!
 //! Each owner registers its series once, when it is built, and keeps the handles: a request never looks a series up

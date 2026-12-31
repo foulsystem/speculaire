@@ -1,4 +1,8 @@
 #!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 # The distribution-spec conformance suite against the mirror (D85), run by `just conformance` in the Go image, in a
 # container of its own: `speculaire configure` and the agent act on the container's root, as on a node.
 #

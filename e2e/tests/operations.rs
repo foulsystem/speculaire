@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `docs/install.md` § systemd unit then `docs/operations.md` followed as written on the control-plane node, from a fresh
 //! install: § systemd unit, § Before turning on `enforce`, then § Break glass steps 1 to 3, each checked for the result
 //! the document states.

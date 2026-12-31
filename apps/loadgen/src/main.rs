@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `speculaire-loadgen`: D33's load scenario against one reflector or two with a prewarm wave (D193), and D116's pulls from a peer, through
 //! `speculaire-load` (D62, D104).
 

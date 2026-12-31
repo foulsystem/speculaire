@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The runtime's image list, followed once for the relay's eviction (D67), the tags the node announces and the tags its
 //! peer API resolves (D123).
 

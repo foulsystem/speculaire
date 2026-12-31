@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 # D35's benchmark, as D106 runs it: spegel-org/benchmark's `measure` of each image set with no mirror, then with
 # Spegel, then with speculaire, its gate in audit with a policy that every bench image fails (D178), on the cluster of a
 # cluster-admin kubeconfig, the three runs repeated in BENCH_ROUNDS rounds (D227). Each node is reset and checked before

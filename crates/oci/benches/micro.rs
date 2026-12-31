@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Digest and reference parsing, which every mirror request and reflector message goes through (D107), the chain ID the
 //! gate computes on containerd 2.3 (D15), and the reading of a manifest the mirror serves: `just bench-micro`.
 //!

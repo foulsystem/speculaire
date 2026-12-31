@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Platforms, normalized and matched as containerd does (D15, D81).
 //!
 //! Ported from `github.com/containerd/platforms` v1.0.0-rc.5, as containerd v2.4.2 vendors it (`platforms.go`,

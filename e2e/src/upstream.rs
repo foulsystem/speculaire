@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The cluster's upstream registries (D94, D112). `just e2e-up` starts each as `<cluster>-<role>.e2e.test`, on the
 //! default port of its scheme, pushes the test images to each, and points every node's runtime at them; the agents
 //! mirror them like any registry. Their access logs are the oracle of the suites: a blob a node got from a peer is a

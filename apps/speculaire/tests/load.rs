@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! D33's load scenario, scaled down, against `speculaire agent` as the reflector: `just load`'s path end to end (D104).
 //! And the pulls from a peer that `just profile peer` profiles, two of them (D116).
 #![cfg(target_os = "linux")]

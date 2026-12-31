@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! ttrpc's unary calls, as NRI makes them (D166): a 10-byte header, then a protobuf `Request` or `Response`.
 
 // Ported from containerd/ttrpc v1.2.7 `channel.go:30-155` (the header, `messageLengthMax`), `server.go:340-470` (a

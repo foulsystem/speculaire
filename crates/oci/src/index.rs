@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! An image index read for discovery: the manifest the node runs, and `BuildKit`'s attestation manifests of it (D49).
 //!
 //! `BuildKit` lists an attestation manifest after the runnable ones, with the platform `unknown/unknown` and two

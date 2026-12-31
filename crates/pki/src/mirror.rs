@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The mirror's local CA, server certificate and client certificate (D14).
 //!
 //! `speculaire configure` generates them once. The agent's mirror serves with the server certificate and accepts only

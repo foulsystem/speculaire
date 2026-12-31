@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The gate on a cached verdict, on each identity path (D107, D172): its decision alone, and the whole `CreateContainer`
 //! from the request's bytes on NRI's socket to the answer's: `just bench-micro`.
 //!

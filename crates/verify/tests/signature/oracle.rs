@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! What the recording workflow's oracle found (D141), found again under the pinned trusted root: each check of each
 //! case, and the runnable image on each platform it holds.
 

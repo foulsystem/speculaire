@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `registries.conf` and its drop-ins: which registry an image reference belongs to, and where its pulls go (D66).
 //!
 //! Ported from go.podman.io/image v5.40.0 `pkg/sysregistriesv2/system_registries_v2.go`, as vendored by CRI-O v1.37.2

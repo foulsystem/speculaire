@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A pull the suites assert, and what a failed one leaves to find its cause (D347): the pulling node's state at the
 //! failure, saved beside the leg's journals, which CI uploads when a leg fails.
 

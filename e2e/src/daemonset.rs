@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The node helpers' bodies when the agents are the chart's pods (D208).
 //!
 //! A pod's log goes with the pod: before a helper ends an agent's container, it follows the container's log to its end

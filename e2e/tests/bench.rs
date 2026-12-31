@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The bench's check of a node between runs (D35, D178), run on a worker of the e2e cluster: containerd only, as the
 //! bench, and on the IPv4 pass only, since nothing in it depends on the family.
 

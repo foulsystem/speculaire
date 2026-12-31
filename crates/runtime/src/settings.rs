@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! What a runtime's own settings say about the agent: preflight, and the plugins the runtime requires (D15, D54, D55,
 //! D56, D64, D66, D86).
 //!

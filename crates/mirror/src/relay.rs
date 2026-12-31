@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! On CRI-O the mirror sits in every pull's path and relays it (D66, D67, D88).
 //!
 //! A manifest by tag is resolved by the peers that hold the tag, else at upstream (D123); a manifest by digest and the

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The reflector: which agents hold which digests, as each announces for itself over mutual TLS (D2, D16, D97, D105).
 //!
 //! An agent with `role = "reflector"` serves its API, [`Reflector`]; every agent calls it with its [`client::Client`].

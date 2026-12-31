@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The agent's reflector client against two reflectors over real TLS on loopback (D2, D33, D36, D98).
 #![expect(
     clippy::unwrap_used,

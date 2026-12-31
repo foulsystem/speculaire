@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 // Command speculaire-oracle runs containerd's and NRI's own code on the cases the Rust ports also run, so that tests
 // can compare both answers (D29). It is a test tool: no release artifact, package or image contains it.
 //

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The verdict of a container's image, from the identity the gate reads in its `CreateContainer` (D65, D169, D170).
 
 use speculaire_runtime::identity::{Identified, MISMATCH, NOT_CONFIG};

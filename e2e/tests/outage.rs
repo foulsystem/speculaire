@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The peer path degrades to falling through and never fails a pull: reflectors that stop or restart, an agent before
 //! its certificate exists, an agent that stops while it serves (D1, D16, D39, D103).
 //!

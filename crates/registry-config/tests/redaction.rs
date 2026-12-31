@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Tracing a config at `trace` level, or the error of a malformed one, prints no secret (D37).
 //!
 //! A test binary of its own: tracing caches whether a callsite is enabled, so a test that installs a subscriber must run

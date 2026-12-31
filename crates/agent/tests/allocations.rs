@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The gate's fast path allocates nothing (D189): a `CreateContainer` whose identity is in memory and whose verdict is
 //! kept, on each path, from the call's bytes on NRI's socket to the answer's, the runtime's side included. On the
 //! `annotation` path, containerd's `/snapshot/prepare` event has named the snapshot's parent. Each test counts what

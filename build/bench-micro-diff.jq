@@ -1,3 +1,7 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 # Ported from foulwaf `conformance/benches/diff.jq` at 8098fad.
 # One row of `just bench-micro-diff`'s table (D344), from a gungraun summary (`--save-summary=json`, schema 7): the
 # instructions of Callgrind and the bytes and blocks allocated of DHAT, each with its change against the baseline.

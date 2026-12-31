@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 // Writes the files of a node `a` whose kubelet makes its client key with `clientCertificateKeyAlgorithm: ML-DSA-65`,
 // as kubernetes v1.38.0-rc.1 does, under a cluster CA of kubeadm's default RSA-2048:
 //   - kubelet-client.pem: the certificate, then the key as "PRIVATE KEY" PKCS#8

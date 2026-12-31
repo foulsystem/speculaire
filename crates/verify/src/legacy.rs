@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The legacy cosign `.sig` (D8, D147): each layer of its manifest is a simple signing payload, signed by a certificate
 //! or a key, with the Rekor entry cosign logged it under in an annotation.
 //!

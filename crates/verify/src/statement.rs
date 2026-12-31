@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The in-toto statement a Sigstore bundle's DSSE envelope signs (D43, D149): its type and its raw predicate.
 //!
 //! Its subjects are sigstore-verify's to bind to the image (`crates/sigstore-verify/src/artifact.rs:50-101` at

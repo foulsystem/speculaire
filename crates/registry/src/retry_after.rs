@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A registry's refusal to serve more for now, and the `Retry-After` it gives (D38, RFC 9110 § 10.2.3).
 
 use std::time::{Duration, SystemTime};

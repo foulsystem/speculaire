@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The CRI calls the agent makes, which containerd and CRI-O both answer alike (D86): what the runtime says about
 //! itself, what it holds and runs, and pulling an image as the kubelet does.
 //!

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! containerd: what it says about itself, and the files, content, image store and snapshots of its node (D15, D86,
 //! D90).
 //!

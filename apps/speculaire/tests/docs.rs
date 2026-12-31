@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The examples of the user docs, run through `speculaire check-config --no-node` (D30, D142), the CLI table of
 //! `docs/compatibility.md`, read against the help clap prints (D259), and the tables of `docs/support.md`, read
 //! against the `justfile`'s pins and the agent's runtime floors (D266). The relative links of `docs/` and the

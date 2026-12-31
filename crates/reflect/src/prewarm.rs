@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! What a member prewarms: `prewarm.images` as written, and what each resolves to upstream (D51, D185, D186).
 
 use std::error::Error;

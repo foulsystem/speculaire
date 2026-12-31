@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `docs/quickstart.md` as written (D269): its commands, run in order on the cluster of `just e2e-up` with the release
 //! of `docs/examples/quickstart-values.yaml`, bring the outputs the page describes.
 //!

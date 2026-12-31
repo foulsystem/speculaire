@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Which of CRI-O's images a layer of its store is the top of (D390).
 //!
 //! `images.json` holds each image's ID and its top layer, and in `mapped-layers` the copies made for user namespaces

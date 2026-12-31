@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Starts the upstreams of the cluster that `SPECULAIRE_E2E_CLUSTER` names, for `just e2e-up` (D94, D112), and pushes
 //! to the plain one the agent's image that `SPECULAIRE_E2E_IMAGE` names, when it names one (D208).
 

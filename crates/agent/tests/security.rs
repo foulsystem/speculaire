@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `docs/security.md` holds what the code does (AGENTS.md): each boundary names the decision behind it, the threat
 //! model links each asset, entry point and actor to a boundary that exists, and its listeners are the defaults.
 

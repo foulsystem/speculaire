@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The local registry mirror (D5, D14): the pull half of the distribution API, over TLS 1.3 with a client certificate,
 //! from the runtime's own content.
 //!

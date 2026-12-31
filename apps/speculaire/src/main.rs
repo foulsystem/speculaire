@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `speculaire`: the agent and its admin commands (ARCHITECTURE.md § Layout).
 
 // D46, D217: on musl, plain mimalloc replaces musl's allocator.

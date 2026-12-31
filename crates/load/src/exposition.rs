@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! What the load and the e2e suites read of a `/metrics`: gauges from the text format, and native histograms from the
 //! protobuf format (D34), whose quantiles the text format does not carry.
 

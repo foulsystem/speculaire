@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Wiring containerd: the mirror first in every `hosts.toml` of its `config_path` (D32, D55, D56).
 
 use std::path::PathBuf;

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The `WWW-Authenticate` header of a registry's 401: what it asks the client to do (RFC 9110 § 11.6.1).
 //!
 //! A registry answers `Bearer realm="https://auth.example/token",service="registry.example",scope="repository:app:pull"`

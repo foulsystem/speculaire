@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The rows of `docs/metrics.md` (D34): each metric and the runtime whose agents emit it (D182).
 
 use crate::Runtime;

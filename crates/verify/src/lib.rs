@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Verification of the images a node runs (D8, D11): the policy file, parsed into [`Policies`], the globs and identity
 //! patterns it holds, the [`TrustRoot`] it checks against, and the [`Signatures`] check of each authority, with the
 //! in-toto [`statement::Statement`]s its attestations sign and the SBOM it can require ([`sbom`]), and the [`Engine`]

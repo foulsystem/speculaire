@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The agent's log entries, read alike from the journal and from its JSON lines (D200).
 //!
 //! Under systemd the agent logs to the journal, whose fields name its own `F_<FIELD>`; elsewhere it writes JSON lines,

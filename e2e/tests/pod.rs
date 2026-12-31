@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The chart's test file (D211): the twin, on the chart's pods, of each check the suites make of the systemd unit, or
 //! why it has none. These run on clusters whose agents are the chart's pods (D208), one at a time: each acts on a pod
 //! the next one reads.

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The recorded Sigstore fixtures (D139, D141), loaded into an artifact store as discovery records them, for the tests
 //! of any crate.
 //!

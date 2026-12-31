@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The layers of a prewarmed image the node held without a blob, fetched once its pull went through (D195).
 //!
 //! A runtime pulls no blob of a layer it holds unpacked: containerd keeps the snapshots of an image removed while its

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Test helper that runs `speculaire-oracle`, the Go binary that answers with containerd's own code (D29, D70).
 //!
 //! Each subcommand reads cases as JSON lines on stdin and prints one JSON line per case on stdout. A test asks the

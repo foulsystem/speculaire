@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Artifact discovery (D121): a pull of the signed test image puts its Sigstore bundles and its `.sig` manifest, with
 //! their blobs, in the node's artifact store, fetched from the upstream it was pulled from with the node's own
 //! registry config only (D17). Another node reads them, and their referrers, from the node's peer API (D124), and a

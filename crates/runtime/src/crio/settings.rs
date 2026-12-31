@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! CRI-O's settings as the agent depends on them, from its inspect API (D54, D64, D86).
 
 use std::time::Duration;

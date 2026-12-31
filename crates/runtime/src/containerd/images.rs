@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! containerd's images in `k8s.io`, the CRI's namespace, as [`Images`]: CRI `ListImages`, read again at each image
 //! event (D121).
 //!

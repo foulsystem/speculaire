@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Test support: what a test's `tracing` subscriber writes, read back. Each test builds its own subscriber, with the
 //! format and the level it reads, over a [`Capture`] as the writer.
 

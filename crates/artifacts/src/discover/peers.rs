@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Discovery from peers (D126): what the node holds of a root, then what peers list about each target, before upstream.
 //! The walk is upstream's, from `Origin::Peers`; a peer's list is a hint, which `Discovery::referred` checks.
 //!

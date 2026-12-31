@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The gate as the agent starts it, on a node that pulled one image and keeps its verdict, and the runtime's side of
 //! NRI: shared by the benchmarks and the allocation guard (D107, D189).
 
