@@ -18,4 +18,4 @@ jobs:
   security-insights:
     permissions:
       contents: read
-    uses: foulsystem/.github/.github/workflows/security-insights.yml@61c456fee55d1c4dd65f9bd256fcc153dcb89976 # main
+    uses: foulsystem/.github/.github/workflows/security-insights.yml@d623dcc02a0c1c39f05ed4457bfb455279f5d167 # main
