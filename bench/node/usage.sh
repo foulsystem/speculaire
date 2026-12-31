@@ -1,3 +1,7 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 # The usage of the agent named by $1, speculaire or spegel, from its cgroup on this node: speculaire's unit, or Spegel's
 # pod. With $2 = cpu, its CPU time in microseconds. With $2 = memory, "<anon> <file>" in bytes from memory.stat every
 # second, until the output closes or two hours pass: anon is the agent's own memory, file the page cache charged to it

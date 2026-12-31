@@ -16,4 +16,4 @@ Changes reach `main` through pull requests only. Before you open one:
 - Run `just check`, the check CI requires of every change. On macOS, `just dev check` runs it in the Linux dev image.
 - Write commit subjects as [Conventional Commits](https://www.conventionalcommits.org/) (`type(scope)!: description`); CI checks them.
 
-By contributing, you agree that your contribution is licensed under [Apache-2.0](LICENSE), the project's license.
+By contributing, you agree that your contribution is licensed under [MPL-2.0](LICENSE), the project's license. A new source file starts with its notice, which `just license-headers` checks (D398).

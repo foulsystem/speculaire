@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `speculaire verify` (D156): the verdict on one image, by digest, as the agent would reach it, and each check's reason.
 //! It reads the config, the policy and the trust root as the agent does, and asks upstream through the runtime's
 //! registry config, never a peer, into an artifact store of its own: the agent's is the agent's alone.

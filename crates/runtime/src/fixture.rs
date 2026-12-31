@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A node on a temporary tree, with a fake runtime listening on its socket and a `systemctl` that logs, for the tests
 //! of what each runtime does to the files of its node.
 

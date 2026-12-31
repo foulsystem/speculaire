@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A `CreateContainerRequest` read in place: the fields the gate reads, borrowed from the message (D189).
 //!
 //! The runtime sends the container whole, a few KiB of environment, hooks and Linux settings the gate never reads.

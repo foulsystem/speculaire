@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The seeds of a prewarm image: the agents that pull it from upstream before the others (D51, D181).
 
 use std::cmp::Reverse;

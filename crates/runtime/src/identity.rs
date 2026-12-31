@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The image identity of a container the runtime creates, and the names policies match, read from NRI's
 //! `CreateContainer` (D15, D65, D169, D170).
 //!

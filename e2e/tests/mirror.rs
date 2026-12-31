@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The mirror on every node (D14, D45, D66): who it lets in, how fast it falls through, and what it counts.
 
 use e2e::Cluster;

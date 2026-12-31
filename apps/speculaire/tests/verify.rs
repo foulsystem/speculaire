@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `speculaire verify` as a process (D156): the recorded fixtures of step 01 (D141), served by a registry on loopback,
 //! verified against their pinned trusted root under a policy of each test's own.
 #![expect(

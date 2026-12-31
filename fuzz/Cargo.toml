@@ -5,7 +5,7 @@ name = "speculaire-fuzz"
 description = "Fuzz targets: one per parser of outside data"
 version = "0.0.0"
 edition = "2024"
-license = "Apache-2.0"
+license = "MPL-2.0"
 publish = false
 
 [package.metadata]

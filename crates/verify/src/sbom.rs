@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The SBOM a policy can require (D12, D150), in either of two tiers: an attestation of an SBOM predicate type signed
 //! by an authority's signer, or the SBOM a BuildKit attestation manifest of the image's index holds, that index signed
 //! by an authority's signer (D49).

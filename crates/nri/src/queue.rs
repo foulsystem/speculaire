@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A connection's bounded queue of payloads: the trunk's reader pushes without waiting, the connection pops (D163).
 //! Payloads read are handed back, and the reader fills them again (D107).
 

@@ -84,8 +84,9 @@ toolchains:
     rustup toolchain install
     rustup toolchain install {{ nightly }} --profile minimal --component rustfmt,rust-src
 
-# The check of every change (D48): format, spelling, unused dependencies, lint, docs, tests, the fuzz smoke tests.
-check: (rustfmt "--check")
+# The check of every change (D48): format, license notices, spelling, unused dependencies, lint, docs, tests, the fuzz
+# smoke tests.
+check: (rustfmt "--check") license-headers
     taplo fmt --check
     typos
     cargo shear --locked --deny-warnings
@@ -100,6 +101,21 @@ check: (rustfmt "--check")
 # The tests with `cases` cases for each property test instead of the 256 of `check` (D290): the nightly run.
 properties cases="65536":
     PROPTEST_CASES={{ cases }} cargo nextest run --profile properties --workspace --all-features --locked
+
+# Fail on a source file without the notice of the MPL-2.0 at its top (D398), but those copied from other projects and the
+# previous release's `reflect.proto`.
+license-headers:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    status=0
+    while IFS= read -r -d '' file; do
+        if [[ "$(head -n 4 "$file")" != *'If a copy of the MPL was not distributed with this'* ]]; then
+            echo "$file: no license notice: copy the one of another file"
+            status=1
+        fi
+    done < <(git ls-files -z -- '*.rs' '*.go' '*.s' '*.sh' '*.jq' '*.proto' .cargo/lld-cc ':!crates/nri/proto' \
+        ':!crates/reflect/tests/fixtures/previous.proto')
+    exit "$status"
 
 # Format Rust (pinned nightly rustfmt) and TOML.
 fmt: rustfmt

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Config files written from the config's own keys, for `config_values`.
 //!
 //! Raw bytes rarely spell a value the value parsers accept, such as a pinned trusted root or a reflector URL, so what

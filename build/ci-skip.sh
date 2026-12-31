@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 # The jobs of `ci.yml` a pull request skips, as a JSON array, from the paths it changes on stdin, one per line (D374,
 # D377). A path no pattern names skips nothing but `e2e-daemonset`, which runs on main alone.
 set -euo pipefail
@@ -19,7 +23,7 @@ while IFS= read -r path; do
         ;;
     # What `check` and `deps (deny)` cover, which always run.
     *.md | .github/* | docs/* | fuzz/* | supply-chain/* | .bestpractices.json | .cargo/mutants.toml | LICENSE | \
-        NOTICE | _typos.toml | deny.toml | renovate.json5 | rustfmt.toml | security-insights.yml | taplo.toml) ;;
+        LICENSES/* | NOTICE | _typos.toml | deny.toml | renovate.json5 | rustfmt.toml | security-insights.yml | taplo.toml) ;;
     *) binary=true rust=true oracle=true ;;
     esac
 done

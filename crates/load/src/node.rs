@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A node of the runs: `speculaire agent` on a fake containerd, in a process of its own, so that its RSS and its
 //! profile are its own (D33, D116). The reflector under load is one with `role = "reflector"`.
 

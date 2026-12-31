@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Pulls the images members push, through the runtime's CRI as the kubelet would: they land where it looks, and come
 //! through the mirror like any pull (D51, D188).
 //!

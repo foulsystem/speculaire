@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The Sigstore trust root (D26, D143): a pinned `trusted_root.json`, or the one Sigstore's TUF repository serves, with
 //! its hash (D20) and its expiry.
 

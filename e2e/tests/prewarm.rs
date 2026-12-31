@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Prewarm end to end (D51, D181, D185, D186, D188): an image written into both reflectors' `prewarm.images` reaches
 //! every node, only its seeds get its blobs from upstream, and each agent pulls it once, through a reflector's restart
 //! and a seed that can reach nothing. On containerd, each agent pins the image until no list names it, which keeps it

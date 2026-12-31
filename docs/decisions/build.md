@@ -63,7 +63,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - kind nodes run systemd, so the agent runs as a real unit inside them.
 - **Revisit when:** —
 
-## D25: License is Apache-2.0
+## D25: License is Apache-2.0 (amended by D398)
 
 - **Decision:**
   - The project is Apache-2.0 (`LICENSE`).
@@ -1951,3 +1951,15 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - At 64 KiB, an agent reads 0.2 to 0.7 MiB low, and a reflector at D33's load, 235 MiB live, from 1.3 MiB low to 7 MiB high. What remains is mostly blocks of pages not full yet, which mimalloc counts late.
 - **Cost:** the threads take the shared counters more often. D33's load and 64 MiB pulls from a peer showed no difference, on a busy machine: resync 39.4 s against 38.7 s, the means of four runs each.
 - **Revisit when:** mimalloc counts its live bytes exactly, or a profile shows the merge.
+
+## D398: speculaire is under MPL-2.0, with its notice in each source file (amends D25)
+
+- **Decision:** the user chose the Mozilla Public License, Version 2.0, on 2026-12-31, in place of Apache-2.0, as foulwaf did (its D262). The releases up to v0.3.4 stay under Apache-2.0.
+  - **The notice:** each source file of ours (Rust, Go, assembly, shell, jq, protobuf, `.cargo/lld-cc`) starts with the text of the license's Exhibit A, after the `#!` line if it has one. `just license-headers`, a part of `just check`, fails on one without it. A config, a workflow, a recipe, a document or a test's data has none: `LICENSE` covers them.
+  - **Ported code** stays under its upstream's license, which `NOTICE` names with its copyright; the notice of a file that holds some is for our part of it. The files copied whole, `crates/nri/proto/`, get no notice, nor does `previous.proto`, a copy of a release's file (D219).
+  - **The text of Apache-2.0,** which most of the ported code needs, was `LICENSE` and is now `LICENSES/Apache-2.0.txt`.
+  - **Exhibit B is not used,** so the code may be combined with code under the GPL family (section 3.3).
+  - `cargo deny` ignores the license of our own crates, so that MPL-2.0 does not become an accepted license for a dependency.
+- **Because:** the user, who holds the copyright of all that is not ported, wants it. Who distributes a changed speculaire must offer the source of the files they changed, and the rest of a work that holds speculaire may be under other terms.
+- **Cost:** a new file needs the notice. A company that refuses any copyleft may refuse speculaire. What distributes the binary ships `LICENSES/Apache-2.0.txt` beside `LICENSE` and `NOTICE`.
+- **Revisit when:** a project that wants to use speculaire cannot because of the license.

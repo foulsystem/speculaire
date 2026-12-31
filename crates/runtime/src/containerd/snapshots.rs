@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The snapshot a container's root filesystem rests on: the chain ID of its image's layers (D15).
 //!
 //! containerd prepares a container's snapshot, keyed by the container ID, on the chain ID of the image's diff IDs

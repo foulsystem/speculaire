@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `cache.bin` (D31, D165): the verdicts and the signature results, saved across an agent restart.
 //!
 //! The file is a header, the verdicts, the signature results, then the SHA-256 of all before it. Integers are

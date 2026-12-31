@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! What `just bench-micro` measures of the mirror, behind the `bench` feature, since it is private otherwise: blob
 //! hashing (D7, D104) and the relay's known digests (D66).
 

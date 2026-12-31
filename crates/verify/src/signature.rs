@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The signature check (D8, D11, D20, D145): which authorities of a policy the Sigstore bundles that name an image
 //! satisfy, and why the others fail.
 //!

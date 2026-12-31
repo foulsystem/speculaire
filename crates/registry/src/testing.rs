@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A registry address nothing answers on, for tests of what a client does when a registry is down.
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};

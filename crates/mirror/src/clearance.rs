@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Whether a pod with no pull secret could pull a manifest itself (D298). The runtime asks the mirror without the pod's
 //! credentials, so the mirror serves a manifest from the node or from peers only when the node's own credentials pull it
 //! from upstream; else the runtime goes upstream, which checks the pod's. A tag from peers is served only when it names

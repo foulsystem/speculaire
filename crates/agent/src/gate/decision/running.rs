@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The containers the runtime has when the gate registers, as NRI `Synchronize` lists them (D175). The gate asks the
 //! engine to verify each one's image under `trigger="synchronize"`, and warns once of each verdict that lands on one
 //! as anything but `Allow`, again only when it changes. It stops none: the gate only answers `CreateContainer`.

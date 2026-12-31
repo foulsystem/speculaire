@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The agent as `packaging/speculaire.service` on every node (D39, D53, D69): the unit, its endpoints, metrics and logs.
 //! Each test leaves the unit running and unchanged; `unit_reload.rs` and `unit_restart.rs`, test binaries of their
 //! own, reload and stop it.

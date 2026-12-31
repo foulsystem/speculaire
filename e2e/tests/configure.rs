@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `speculaire configure`, `unconfigure` and `check-config` on the nodes (D32, D55, D56, D64, D66).
 //!
 //! `just e2e-up` ran `configure` on every node before it started the agent. These tests change a worker's runtime

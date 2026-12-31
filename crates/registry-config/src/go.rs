@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The pieces of Go's standard library that containerd's registry config code calls, which Rust's has no equal of.
 //!
 //! Ported from Go at go1.27.4 (Copyright 2009 The Go Authors, BSD-3-Clause, `NOTICE`): `net/url/url.go` (`Parse`),

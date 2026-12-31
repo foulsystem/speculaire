@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The triggers of discovery: every manifest digest the runtime's image list names is a root (D121), and so is each
 //! manifest fetched through the mirror before it is listed (D152). The store keeps only what the roots listed name,
 //! and a root fetched for a grace (D131, D153).

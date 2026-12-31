@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! NRI's multiplexer, as `pkg/net/multiplex/mux.go` at v0.12.5 behaves (D9, D163): frames on the trunk, one bounded
 //! queue per ConnID, and the trunk closed on a frame no peer writes or on a full queue.
 

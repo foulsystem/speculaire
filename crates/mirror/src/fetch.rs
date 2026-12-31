@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Fetching a digest the node lacks from the peers that announced it (D7, D24, D52, D73, D102, D244).
 //!
 //! A lookup names the holders, those of the agent's zone first (D196). The fetcher asks them in that order: the first,

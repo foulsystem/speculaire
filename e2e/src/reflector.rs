@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The reflector API as a node reaches it (D2, D97, D105): `Members` and `Lookup` as frames over TLS with
 //! `openssl s_client`, which every node image has.
 

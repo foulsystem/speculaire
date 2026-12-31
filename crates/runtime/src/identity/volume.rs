@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Which of a container's mounts are Kubernetes `image` volumes, and what each says of its image (D390).
 //!
 //! NRI names no volume's image: only where the runtime mounted it. containerd mounts the image at

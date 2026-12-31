@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The reverse half of D34's catalog check, which `just e2e` runs after the IPv4 pass (D182).
 //!
 //! `catalog <runtime> <dir>` reads every scrape in `dir`, a file each of an agent's `/metrics` in the protobuf

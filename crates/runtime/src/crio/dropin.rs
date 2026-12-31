@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! CRI-O: the mirror as a `registries.conf.d` drop-in (D66, D83).
 //!
 //! CRI-O takes the manifest and every blob of an image from the first source that serves the manifest, and has no

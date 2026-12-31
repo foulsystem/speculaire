@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! `hosts.toml`, the per-registry config of containerd (D17).
 //!
 //! Ported from containerd's `core/remotes/docker/config/hosts.go` at v2.4.2 (`hostConfig`, `parseHostsFile`,

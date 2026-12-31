@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A pod without a pull secret cannot run, through the mirror, a private image another pod pulled with one (D298).
 //!
 //! The private registry wants a login that no node holds: only the pull secret of `team-a`'s pods. A, the first

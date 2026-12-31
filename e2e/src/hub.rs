@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Docker Hub's images through its mirrors (D120): an image of Docker Hub comes from `mirror.gcr.io`, then, for an
 //! official image, from `public.ecr.aws/docker`, and from Docker Hub last, whose anonymous pulls a CI runner shares a
 //! rate limit for. Every image is pinned by digest, so each source serves the same bytes or none. The nodes' runtimes

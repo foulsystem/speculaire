@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The registries and the proxy that the suites pull from (D66, D67, D88, D112).
 //!
 //! Each is a container on kind's Docker network, which the nodes reach by name, and each is removed when its guard

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! What the suites do to a node (D94): stop, start, restart, reload or kill its agent, slow its network, cut it off from
 //! a host, corrupt a blob it serves, and read its metrics, logs and audit events.
 //!

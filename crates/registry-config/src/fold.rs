@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Case-insensitive keys: go-toml, which containerd reads TOML with, matches the key of a struct field in any case
 //! (`Server`, `CA` and `Skip_Verify` are `server`, `ca` and `skip_verify`; `unmarshaler.go:2165` in go-toml v2.4.3), and
 //! so does BurntSushi/toml, which CRI-O's image library reads `registries.conf` with. Map keys, such as host names and

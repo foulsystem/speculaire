@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! OCI 1.1 referrers: the index that lists the artifacts of a manifest, and the artifact manifests it lists (D43).
 //!
 //! Discovery asks the referrers API for the index of an image's digest, or pulls the fallback tag when the API answers

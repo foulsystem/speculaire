@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The trust root the agent verifies against (D26, D143): a pinned file read at start, or the root Sigstore's TUF
 //! repository serves, refreshed in the background.
 

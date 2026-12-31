@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The trunk's frames (D9): an 8-byte header, the ConnID then the payload's length, both big-endian, then the payload.
 
 use zerocopy::big_endian::U32;

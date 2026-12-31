@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The gate's verification (D8) against the recorded Sigstore fixtures (D141), which `just e2e-up` pushes to zot and
 //! to the plain upstream, with their trusted root pinned on every node.
 //!

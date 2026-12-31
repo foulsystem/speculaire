@@ -1,6 +1,10 @@
 Spéculaire
 Copyright 2026 Lola Delannoy
 
+Spéculaire is licensed under the Mozilla Public License, Version 2.0 (`LICENSE`). What it ports or copies from the
+projects below stays under the license named with each, in the files that hold it too: the notice at the top of a file is
+for Spéculaire's part of it. The text of the Apache License, Version 2.0, is in `LICENSES/Apache-2.0.txt`.
+
 This product includes software ported from dedens (https://github.com/spnngl/dedens),
 Copyright 2026 Lola Delannoy, licensed under the Apache License, Version 2.0.
 

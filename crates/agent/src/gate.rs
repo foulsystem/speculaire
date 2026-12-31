@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The gate's NRI plugin (D9, D41, D64): it registers with the runtime's NRI, again at once when the runtime closes the
 //! connection, then every second until it succeeds. Each `CreateContainer` gets the [`decision`] of its image.
 

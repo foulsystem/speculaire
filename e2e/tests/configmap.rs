@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The chart's release with `config.source: configMap` (D210): an edit of the policy in the `ConfigMap` reaches the
 //! agents without a restart, and a restart key's change (D47) waits for `kubectl rollout restart`.
 //!

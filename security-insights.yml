@@ -4,7 +4,7 @@
 
 header:
   schema-version: 2.2.0
-  last-updated: "2026-12-25"
+  last-updated: "2026-12-31"
   last-reviewed: "2026-12-22"
   url: https://raw.githubusercontent.com/foulsystem/speculaire/main/security-insights.yml
 
@@ -43,7 +43,7 @@ repository:
       primary: true
   license:
     url: https://github.com/foulsystem/speculaire/blob/main/LICENSE
-    expression: Apache-2.0
+    expression: MPL-2.0
   documentation:
     security-policy: https://github.com/foulsystem/speculaire/blob/main/SECURITY.md
   security:

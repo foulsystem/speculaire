@@ -8,7 +8,7 @@ version = "0.3.4"
 edition = "2024"
 # D57: the oldest stable `just msrv` checks; the build itself uses rust-toolchain.toml's pin.
 rust-version = "1.95"
-license = "Apache-2.0"
+license = "MPL-2.0"
 repository = "https://github.com/foulsystem/speculaire"
 publish = false
 

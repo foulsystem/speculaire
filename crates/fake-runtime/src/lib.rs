@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A fake containerd or CRI-O, for tests that run where there is no runtime (the CI runner, macOS): it answers the CRI's
 //! `Version`, `ListImages`, `ListContainers`, `PullImage` and `ImageFsInfo`, containerd's introspection `Plugins`, content `List`, `Info` and `Write`, images
 //! `List`, `Get` and `Update`, snapshots `Stat` and events `Subscribe`, and CRI-O's `GET /config` on a Unix socket, which is all

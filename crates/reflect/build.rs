@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Generates the reflector API's messages from `proto/` (D2, D105), and those of the latest release from
 //! `tests/fixtures/` into `$OUT_DIR/previous/`, for the tests that read this version's messages with them (D219, D263).
 

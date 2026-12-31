@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The artifact store: content-addressed files in the blob cache's layout, `<dir>/blobs/<alg>/<hex>` written through
 //! `<dir>/tmp/`, and per root the artifacts discovery found for it in `<dir>/roots/<alg>/<hex>.json`.
 //!

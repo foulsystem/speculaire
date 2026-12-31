@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The NRI subcommand (D29): `nri-runtime` is a session with an NRI runtime on `pkg/adaptation`, which drives plugins
 //! as containerd and CRI-O do, or with its raw mode, which writes the two frames `pkg/adaptation` never sends: one over
 //! `maxPayloadSize`, and a stall.

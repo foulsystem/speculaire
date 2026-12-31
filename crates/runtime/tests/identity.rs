@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Each identity path on the `CreateContainer` requests a runtime sent, and the image list it held then.
 //!
 //! `recorded/<runtime>-<version>/` holds what an NRI plugin received for a pod run by tag (`tag.pb`) and by another

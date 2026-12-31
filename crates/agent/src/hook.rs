@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The chart's uninstall hook (D212). Its `DaemonSet` runs `unconfigure` in an init container on every node, then
 //! [`sleep`], which keeps the pod ready; its wait pod runs [`wait_daemonset`], which follows that `DaemonSet` through the
 //! Kubernetes API until every pod is ready, and names the node of each whose init container failed.

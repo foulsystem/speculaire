@@ -46,4 +46,4 @@ It is inspired by [Spegel](https://github.com/spegel-org/spegel), which it is be
 
 ## License
 
-Apache-2.0. See [`LICENSE`](LICENSE).
+[MPL-2.0](LICENSE). The parts ported from other projects stay under their own licenses, which [`NOTICE`](NOTICE) names.

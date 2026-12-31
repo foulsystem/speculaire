@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! D33's simulated agents: each a reflector client of its own (D98), with its own node certificate and zone, announcing
 //! its share of a pool of digests, and the paced lookups and deltas they send.
 

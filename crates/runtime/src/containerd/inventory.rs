@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! containerd's content in `k8s.io`, the CRI's namespace, as an [`Inventory`]: `List`, then the content events (D99).
 //!
 //! containerd publishes `/content/create` when a writer commits (v2.4.2 and v2.3.7 `core/metadata/content.go:632`)

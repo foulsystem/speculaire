@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The agent's state on the node, removed as it stops once `unconfigure` has run (D276): the chart's `pre-delete` hook
 //! runs it while the agents run (D212), and the unit's removal before the agent stops (`docs/install.md` § Removal).
 

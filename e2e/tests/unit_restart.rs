@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Stopping and restarting the unit (D31, D39, D204). A test binary of its own, so that no other suite runs while the
 //! agent is down. Both tests stop the first node's agent, so they run one at a time.
 

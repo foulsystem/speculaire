@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Protobuf's wire format read in place: each field of a message, its bytes borrowed (D189).
 //!
 //! It reads what prost reads, and refuses what prost refuses on the fields its caller reads: a varint over 10 bytes or

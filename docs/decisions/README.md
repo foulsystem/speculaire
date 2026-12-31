@@ -32,7 +32,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D22 [verification](verification.md): verification starts at the manifest fetch (amended by D65, D66, D121, D152, D174, D175)
 - D23 [gate](gate.md): `gate.unmatched` (default `deny`) decides images that no policy matches
 - D24 [distribution](distribution.md): the peer API caps concurrent uploads and answers `503` beyond the cap (amended by D100, D102)
-- D25 [build](build.md): the license is Apache-2.0; ported code names its upstream file, and `NOTICE` keeps upstream copyrights
+- D25 [build](build.md): the license is Apache-2.0; ported code names its upstream file, and `NOTICE` keeps upstream copyrights (amended by D398)
 - D26 [verification](verification.md): the policy and trust root are local files; the reflector pushes only the prewarm list (amended by D210)
 - D27 [build](build.md): CI and release copy dedens' conventions, plus a kind e2e matrix (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252, D290, D294, D315, D316, D338, D339, D376)
 - D28 [build](build.md): release images carry provenance and an SBOM, and e2e checks them with the gate (amended by D157, D194, D199, D252)
@@ -385,3 +385,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D395 [distribution](distribution.md): on CRI-O, a blob larger than 95 % of `blob_cache.max_size` is relayed and not kept (amends D205, D386)
 - D396 [distribution](distribution.md): the agent keeps in memory the first 128 manifests an index names (amends D152)
 - D397 [build](build.md): each scrape reads mimalloc's live bytes on musl, `speculaire_allocator_live_bytes`, whose threads report every 64 KiB (amends D273)
+- D398 [build](build.md): the license is MPL-2.0, with its notice at the top of each source file, which `just license-headers` checks; ported code stays under its upstream's license (amends D25)

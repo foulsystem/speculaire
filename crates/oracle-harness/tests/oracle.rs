@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The NRI subcommand of `speculaire-oracle` against NRI's own code (D29, D70): `nri-runtime` against NRI's own
 //! `pkg/stub` plugin and a client that reads the raw mode's frames. Without `SPECULAIRE_ORACLE` the tests skip, as in `just check`; `just oracle` sets it.
 

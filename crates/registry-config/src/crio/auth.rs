@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Registry credentials from the files CRI-O's image library reads (D66).
 //!
 //! Ported from go.podman.io/image v5.40.0 `pkg/docker/config/config.go`, as vendored by CRI-O v1.37.2

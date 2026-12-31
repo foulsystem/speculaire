@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Where go.podman.io/image looks for a config file and its drop-ins.
 //!
 //! Ported from go.podman.io/storage v1.63.0 `pkg/configfile/parse.go` (`getSearchPaths`, `Read`, `getDropInPaths`,

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A prewarm wave under D33's load (D51, D185, D193): a registry that serves one image manifest, agents that announce
 //! its layers [`PULL`] after their first `Prewarm` as if they had pulled it, and what the wave did, read from each
 //! `Prewarm` the agents received.

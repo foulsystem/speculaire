@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Blob hashing as content arrives (D7, D104), and what the relay remembers of a manifest (D66): `just bench-micro`.
 //!
 //! What a benchmark borrows is built in its setup, outside the count, and leaked, so that no drop is counted either.

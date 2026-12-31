@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The reflector over real TLS on loopback, with certificates of a test cluster CA (D2, D16, D97, D105).
 #![expect(
     clippy::unwrap_used,

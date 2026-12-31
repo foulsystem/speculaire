@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The mirror's TLS: its server certificate, and the clients it accepts (D14).
 //!
 //! Only TLS 1.3 (named in the server config: the upstream client enables `tls12`, D88), and only a client with a certificate that the local CA

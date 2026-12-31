@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A percentile of a native histogram over a bench set, for `bench/bench.sh` (D35, D178).
 //!
 //! `histogram <name> <percent> <before> <after> [<before> <after>]...` reads each pair of files, two readings of one

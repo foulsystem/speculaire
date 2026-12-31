@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The `Link` header of a paginated answer: where the next page is (RFC 8288 § 3).
 //!
 //! The referrers API answers with `Link: </v2/<name>/referrers/<digest>?n=10&last=...>; rel="next"` when its list

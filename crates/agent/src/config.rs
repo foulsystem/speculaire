@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The agent's settings (D30, D47): one TOML file, parsed into these types or refused.
 //!
 //! `packaging/config.toml` lists every key at its default; the tests below hold it equal to [`Config::default`].

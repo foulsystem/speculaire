@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! No credential and no token reaches a log, at the most verbose level (D37). This is a binary of its own because
 //! `tracing` caches whether a call site is enabled, and only the first subscriber a binary sees decides it.
 

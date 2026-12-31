@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The few Kubernetes API calls the agent makes, shared by the uninstall hook (D212) and the zone reader (D219):
 //! anonymous GETs to the API server, bounded in size and time, the token in the client's headers.
 

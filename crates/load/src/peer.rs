@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A blob pulled from a peer, again and again: the run `just profile peer` and `just valgrind` profile (D116).
 //!
 //! [`pull`] starts a reflector and two agents, each a process of its own on a fake containerd: the holder, which holds a

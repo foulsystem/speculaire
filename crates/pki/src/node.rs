@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The node identity (D16, D95): the kubelet client certificate this node presents on both sides of a peer link, the
 //! cluster CA it checks other nodes' certificates against, and the one verifier that checks them.
 //!

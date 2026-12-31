@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The open-file limit (D204): the agent raises its soft `RLIMIT_NOFILE` to the hard limit at start, so that it gets
 //! what the node allows whether a unit's `LimitNOFILE` or a container runtime set the limits.
 

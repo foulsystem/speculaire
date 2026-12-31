@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! What CRI-O says about itself: its merged config, from `GET /config` on its socket (D64).
 //!
 //! CRI-O serves the inspect API on `crio.sock` next to the CRI (v1.37.2 `server/inspect.go:140,153`), and answers the

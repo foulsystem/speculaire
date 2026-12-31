@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The links to peers (D238): one HTTP/1.1 link per holder, kept while idle for [`IDLE`] at most, and never reused once
 //! the identity or the CA is loaded again. A link checks both certificates once, at its handshake, which resumes no
 //! session (D215).

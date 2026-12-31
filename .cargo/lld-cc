@@ -1,4 +1,8 @@
 #!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 # Ported from dedens `.cargo/lld-cc` at v0.1.0-131-gfd00747 (D13).
 # `cc` linking with lld: Rust's own (its `gcc-ld/ld.lld`, found next to the `rust-lld` rustc puts first in the
 # linker's PATH), else the system's. On Alpine the system's: Rust's lld has no zlib, and Alpine's `crt*.o`

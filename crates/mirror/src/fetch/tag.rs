@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Resolving a tag from peers (D123): the first holders of its tag key are asked for the manifest it names.
 //!
 //! Nothing checks the answer against the tag: any node with a node identity can name any manifest for it, as on

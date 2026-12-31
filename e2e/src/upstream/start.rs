@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! What `just e2e-up` starts beside the cluster (D94, D112): the four upstreams, the test images on each, the recorded
 //! Sigstore fixtures on two (D141), and each node's runtime config for them.
 

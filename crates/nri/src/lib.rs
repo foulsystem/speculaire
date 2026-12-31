@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! An NRI plugin without any runtime (D9, D163, D166): the multiplexer that carries two ttrpc connections over the one
 //! socket between a runtime and a plugin, ttrpc's unary calls, and NRI's plugin protocol, answered by a [`Handler`].
 

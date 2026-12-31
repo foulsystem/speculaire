@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The cluster the e2e suites run against, made by `just e2e-up <runtime> <version> [<kubernetes minor>]` (D27, D63).
 //!
 //! Suites live in `tests/`, each test `#[ignore]`d so that `just check` builds them without a cluster;

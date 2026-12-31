@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! containerd 2.3's path, `annotation`: the image name containerd annotates the container with, resolved in its image
 //! store, and checked against the container's snapshot (D15, D170).
 //!

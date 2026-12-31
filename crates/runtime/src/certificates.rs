@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The mirror's certificates in the mirror's directory (D14, D32): the part of wiring that no runtime differs in.
 
 use std::net::SocketAddr;

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Zones end to end (D196, D219–D224): each agent whose `zone` is "auto" reads its own `Node` with the kubelet's
 //! certificate and takes its `topology.kubernetes.io/zone` label; lookups, fetches and prewarm waves then keep to the
 //! asker's zone.

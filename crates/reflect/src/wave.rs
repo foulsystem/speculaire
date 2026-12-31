@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The waves of `prewarm.images`: in each zone, a `Prewarm` to its seeds, then rounds of up to [`FANOUT`] agents per
 //! agent of the zone sent the image before, until every agent streaming has it (D51, D185, D186, D220). The agents
 //! without a zone are one more zone.

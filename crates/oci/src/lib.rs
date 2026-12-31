@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! OCI image references and platforms, as containerd reads them (D81): a [`reference::Reference`] can only be made by
 //! parsing, and a platform is matched as containerd's `platforms.Only` matches it. [`manifest::children`] reads what a
 //! manifest points to (D88). [`referrers`] reads OCI 1.1 referrers and [`index`] an image index's platform and

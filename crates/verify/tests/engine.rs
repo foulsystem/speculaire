@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The verdict engine over the recorded fixtures of step 01, offline, with discovery scripted (D20, D151).
 
 use std::collections::{HashMap, HashSet};

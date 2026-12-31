@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! This version's `configure` and `unconfigure` over the files each earlier release's `configure` wrote, as
 //! `just node-fixtures` keeps them in `fixtures/node/<release>/<node>/` (D262).
 

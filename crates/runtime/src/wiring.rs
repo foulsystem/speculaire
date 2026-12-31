@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Pointing a runtime at the mirror, and back: what `configure`, `unconfigure` and `check` do to a node's files (D14,
 //! D32, D55, D56, D66, D82, D83).
 //!

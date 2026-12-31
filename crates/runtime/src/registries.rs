@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Where an image is, how to trust it and who to be there: the *registry config* of a runtime, behind one trait (D17,
 //! D66, D89).
 //!

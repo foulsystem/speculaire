@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! What the agent tells systemd (D39): readiness, stopping, and the watchdog. Outside systemd, where
 //! `NOTIFY_SOCKET` is unset, each call does nothing.
 

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! What each check of an image came to, part by part (D156): each policy, each of its authorities with the
 //! attestations they require, and the SBOM it requires. The engine's verdict is what these come to, through
 //! `Checked::outcome` and `Outcome::all`; `speculaire verify` prints them as a [`Report`].

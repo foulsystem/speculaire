@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! containerd: the mirror as a `hosts.toml` entry (D14, D32, D56, D82, D123).
 //!
 //! `config_path` names directories, one per registry, each with a `hosts.toml` whose `[host."<url>"]` tables are the

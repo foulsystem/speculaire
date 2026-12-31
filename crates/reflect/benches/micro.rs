@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The reflector's index lookup in D33's fleet at a hundredth (D104, D344), and its reading, parsing and writing of a
 //! message: `just bench-micro`.
 //!

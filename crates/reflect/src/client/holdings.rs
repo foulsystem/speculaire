@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! What the node holds, as the agent announces it: every stream starts from it, then follows its changes (D2, D98).
 //! Each source of keys lists its own: the runtime's content, the artifact store, and the tags under their tag keys
 //! (D123). A key is announced while any source holds it (D124).

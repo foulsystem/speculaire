@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! A node's mirror fetches what its node lacks from the peers a lookup names before falling through (D7, D24, D52,
 //! D73, D102).
 //!

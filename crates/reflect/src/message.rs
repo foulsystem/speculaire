@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! What an agent sends, parsed from its protobuf at the boundary (D2, D97, D105).
 
 use std::net::SocketAddr;

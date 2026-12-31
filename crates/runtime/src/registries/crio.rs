@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! CRI-O's registry config: `registries.conf` and its drop-ins, `certs.d` and the credential files, read as
 //! go.podman.io/image reads them for CRI-O (D66, D80), with the auth file CRI-O names in its own config (D89).
 //!

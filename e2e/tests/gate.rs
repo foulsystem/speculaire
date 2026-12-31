@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The gate on the nodes' real runtimes (D9, D15, D41, D64, D168, D170): containerd's image store and snapshots, the gate's
 //! registration with the runtime's NRI, and from M6's later steps its decisions.
 //!

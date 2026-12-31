@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The chart's upgrade and uninstall (D212), the pod twins of the unit's removal and reinstall in `operations.rs`.
 //!
 //! In order, on the release `just e2e-up` installed: an upgrade of `reflector.image.tag` alone rolls the reflectors

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! The previous release's agent among the agents and reflectors under test (D197, D239): A, the second worker, runs
 //! [`PREVIOUS`]'s. B fetches from A an image A announced, A fetches from B one B announced, a prewarm the reflectors
 //! push reaches A, and A warns about a table it does not know. Then the agent under test starts on the state A's
