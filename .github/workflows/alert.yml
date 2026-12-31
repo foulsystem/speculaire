@@ -18,6 +18,6 @@ jobs:
   alert:
     permissions:
       issues: write
-    uses: foulsystem/.github/.github/workflows/alert.yml@61c456fee55d1c4dd65f9bd256fcc153dcb89976 # main
+    uses: foulsystem/.github/.github/workflows/alert.yml@d623dcc02a0c1c39f05ed4457bfb455279f5d167 # main
     with:
       push: '["ci"]'
