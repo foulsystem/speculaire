@@ -15,4 +15,4 @@ jobs:
   dependency-review:
     permissions:
       contents: read
-    uses: foulsystem/.github/.github/workflows/dependency-review.yml@63994f70504e9ccccd11e2d86a587ea750db253b # main
+    uses: foulsystem/.github/.github/workflows/dependency-review.yml@906d162b67c670a5caa8cb7d2e5ceab4f1be6a2a # main
