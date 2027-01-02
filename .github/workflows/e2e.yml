@@ -15,13 +15,13 @@ on:
         type: string
         default: |
           [
-            {"runtime": "containerd", "version": "2.3", "kubernetes": "1.37", "newest": false},
-            {"runtime": "containerd", "version": "2.4", "kubernetes": "1.37", "newest": true},
+            {"runtime": "containerd", "version": "2.3", "kubernetes": "1.38", "newest": false},
+            {"runtime": "containerd", "version": "2.4", "kubernetes": "1.38", "newest": true},
+            {"runtime": "containerd", "version": "2.4", "kubernetes": "1.37", "newest": false},
             {"runtime": "containerd", "version": "2.4", "kubernetes": "1.36", "newest": false},
-            {"runtime": "containerd", "version": "2.4", "kubernetes": "1.35", "newest": false},
-            {"runtime": "crio", "version": "1.37", "kubernetes": "1.37", "newest": true},
-            {"runtime": "crio", "version": "1.36", "kubernetes": "1.36", "newest": false},
-            {"runtime": "crio", "version": "1.35", "kubernetes": "1.35", "newest": false}
+            {"runtime": "crio", "version": "1.38", "kubernetes": "1.38", "newest": true},
+            {"runtime": "crio", "version": "1.37", "kubernetes": "1.37", "newest": false},
+            {"runtime": "crio", "version": "1.36", "kubernetes": "1.36", "newest": false}
           ]
       exclude:
         description: 'The matrix''s exclude, as JSON: `[{"leg":{"newest":false}}]` keeps the newest containerd and CRI-O (D113)'

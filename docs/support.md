@@ -17,23 +17,23 @@ Each patch release of a minor runs; the last column names the gaps of the minor,
 | --- | --- | --- | --- |
 | containerd | 2.3 | 2028-04-30, LTS | The gate identifies the image by its name annotation, checked by chain ID (D242); the NRI gaps before 2.3.8 (D254) |
 | containerd | 2.4 | 2027-05-16 | The NRI gaps before 2.4.3 (D254) |
-| CRI-O | 1.35 | 2027-02-28, with Kubernetes 1.35 | The NRI gaps (D243) |
 | CRI-O | 1.36 | 2027-06-28, with Kubernetes 1.36 | The NRI gaps (D243) |
 | CRI-O | 1.37 | 2027-10-28, with Kubernetes 1.37 | The NRI gaps (D243) |
+| CRI-O | 1.38 | 2028-02-28, with Kubernetes 1.38 | None (D254) |
 
-CRI-O closes the NRI gaps from 1.38 (D254). Gaps of a runtime rather than of a version are in [Known limits](#known-limits).
+Gaps of a runtime rather than of a version are in [Known limits](#known-limits).
 
 ## Kubernetes
 
 | Minor | Upstream support ends |
 | --- | --- |
-| 1.35 | 2027-02-28 |
 | 1.36 | 2027-06-28 |
 | 1.37 | 2027-10-28 |
+| 1.38 | 2028-02-28 |
 
 - **Runtimes:** each containerd minor above runs on each Kubernetes minor; CRI-O runs on its own minor only (D63).
 - **Distributions:** kubeadm layouts only: the agent reads the kubelet's client certificate and the cluster CA where kubeadm writes them (D16).
-- **The chart's `kubeVersion`** is the oldest minor above (D213, D266), but from chart 0.9.0 it is 1.36, ahead of the release that drops 1.35 (D349).
+- **The chart's `kubeVersion`** is the oldest minor above (D213, D266).
 - **Nodes:** Linux on x86_64 or aarch64 (D252).
 
 ## How the lists move
@@ -113,5 +113,4 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **A renamed metric** is exported under both names, doubling its series, until the old name goes two minors later (D251).
 - **Cache paths:** `verify.tuf_cache`, `verify.cache`, `artifacts.directory` and `blob_cache.directory` lie two directories below `/` at least, three below `/etc`, `/usr` and `/var`, since `unconfigure` removes them (D308).
 - **Removal** leaves the empty directories `/var/lib/speculaire` and `/run/speculaire` on each node; the agent deletes what it kept in them (D276).
-- **Kubernetes 1.35 and the chart:** chart 0.9.0 and later refuse to install on 1.35. There, install chart 0.8.1, which runs speculaire 0.2.1, or the systemd unit; e2e runs the chart on 1.36 and 1.37 only (D349).
 - **The chart** runs the image its version pins: a release reaches chart users once spnngl/images and spnngl/charts have each merged its bump (D213, D228).
